@@ -384,6 +384,23 @@ export function splitAnswers(body) {
   };
 }
 
+/**
+ * Ersetzt die Rückseite (Inhalt zwischen Tag-Zeile und erster `::TT.MM.JJJJ::`-Antwort) durch `back`.
+ * Frontmatter (Lernstand, Status), Tag-Zeile und die notierten Antworten bleiben unverändert.
+ */
+export function setCardBack(text, back) {
+  const nl = text.includes('\r\n') ? '\r\n' : '\n';
+  const { bom, front, body } = splitFrontmatter(text);
+  const lines = body.split(/\r?\n/);
+  const head = lines.length && /^\s*#[^\s#]/.test(lines[0]) ? [lines.shift()] : [];
+  const i = lines.findIndex((l) => ANSWER_RE.test(l));
+  const answers = i < 0 ? [] : lines.slice(i);
+  while (answers.length && !answers.at(-1).trim()) answers.pop();
+  const parts = [...head, ...back.trim().split(/\r?\n/)];
+  if (answers.length) parts.push('', ...answers);
+  return bom + front + parts.join(nl) + nl;
+}
+
 /** Hängt eine Antwort wie das Snippet („New Answer“) ans Dateiende an. */
 export function appendAnswer(text, answer, day) {
   const nl = text.includes('\r\n') ? '\r\n' : '\n';

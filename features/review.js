@@ -7,9 +7,11 @@ import {
   CONFIG_PATH, RESPONSES, parseDecks, buildCards, srState, nextState, writeState, dueDateCounts,
   formatInterval, setReviewed, seedDay, splitAnswers, appendAnswer, cardBody, today, isConfig,
   setReviewState, expectedItems, fixedInterval, reviewedDay, setFixedInterval, markDone, addInterval,
-  formatFixed, formatIntervalShort, sameInterval, intervalTag, dayToGerman,
+  formatFixed, formatIntervalShort, sameInterval, intervalTag, dayToGerman, setCardBack,
 } from './srs.js';
-import { studyOrder } from './studydoc.js';
+import { studyOrder, dayOfNote } from './studydoc.js';
+import { openReviewAI, sheetOpen } from './reviewai.js';
+import { popMenu } from './qeditor.js';
 import { relatedTo } from './similar.js';
 import { relatedRows } from './related.js';
 import { openPeek, closePeek } from './peek.js';
@@ -271,7 +273,9 @@ function renderCard() {
   const header = h('header', { class: 'bar' },
     h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Zurück', onclick: leave }, '←'),
     h('h1', { class: 'ellipsis' }, session.title),
-    h('span', { class: 'count' }, card ? `${session.index + 1} / ${session.queue.length}` : ''));
+    h('span', { class: 'count' }, card ? `${session.index + 1} / ${session.queue.length}` : ''),
+    card && ui.prompts ? h('button', { type: 'button', class: 'icon-btn review-ai', 'aria-label': 'KI zu dieser Karte', title: 'KI zu dieser Karte',
+      onclick: (e) => openAI(e.currentTarget.getBoundingClientRect()) }, '✦') : null);
 
   if (!card) {
     sessionEl.replaceChildren(header,
@@ -343,6 +347,39 @@ function prefetchImages(path) {
     core.resolveAttachment(link, path)
       .then((p) => p && core.fileHandle(p)).then((h) => h && h.getFile()).catch(() => {});
   }
+}
+
+/** ✦-Menü: KI zur aktuellen Karte (features/reviewai.js); neue Rückseite wird wie eine Bewertung rückgängig machbar. */
+function openAI(rect) {
+  const card = current();
+  const note = card && core.get(card.path);
+  if (!note) return;
+  if (!ui.prompts.available()) {
+    popMenu(rect, (box) => box.replaceChildren(h('div', { class: 'qmenu-note' }, 'KI: unter Settings → KI einrichten (Claude, lokal oder Tinfoil)')));
+    return;
+  }
+  const { back, answers } = splitAnswers(cardBody(note.text));
+  const ds = decks();
+  const deck = card.decks?.length ? ds[card.decks[0]] : null;
+  const day = dayOfNote(note);
+  const vl = day == null ? null : dayToGerman(day) + (deck?.titles.get(day) ? ' – ' + deck.titles.get(day) : '');
+  openReviewAI(rect, {
+    card: { title: note.title, back, answers, deck: deck?.name ?? null, vl },
+    prompts: ui.prompts,
+    apply: async (newBack) => {
+      busy = true;
+      let before, after;
+      try {
+        await core.update(card.path, (text) => { before = text; after = setCardBack(text, newBack); return after; });
+      } finally {
+        busy = false;
+      }
+      session.history.push({ path: card.path, index: session.index, before, after, rated: false, revealed: session.revealed });
+      session.revealed = true;
+      renderCard();
+      ui.toast('Rückseite aktualisiert – ↶ Rückgängig stellt sie wieder her', 3500);
+    },
+  });
 }
 
 /**
@@ -651,7 +688,7 @@ export default {
     // Tastatur (Laptop): Leertaste = zeigen, 1/2/3 = Schwer/Gut/Leicht, Enter = Erledigt (bisheriges Intervall),
     // 1–7 = Erledigt mit Intervall aus der Auswahl, u = rückgängig
     document.addEventListener('keydown', (e) => {
-      if (!session || root.hidden || sessionEl.hidden || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (!session || root.hidden || sessionEl.hidden || e.ctrlKey || e.metaKey || e.altKey || sheetOpen()) return;
       if (/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName) || document.activeElement?.isContentEditable) return; // z. B. im Nebenfenster
       if (!document.getElementById('view-editor').hidden) return;
       const card = current();
