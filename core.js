@@ -209,7 +209,13 @@ export const core = {
       if (err.name === 'AbortError') return false;
       throw err;
     }
-    const same = this.vault && (await this.vault.isSameEntry(handle));
+    // isSameEntry fragt den alten Ordner – hängt der Dateizugriff (siehe queryPermission), reicht der gleiche Name
+    let timer;
+    const same = this.vault && (await Promise.race([
+      this.vault.isSameEntry(handle).catch(() => false),
+      new Promise((resolve) => { timer = setTimeout(() => resolve(handle.name === this.vault.name), FS_STUCK_TIMEOUT); }),
+    ]).finally(() => clearTimeout(timer)));
+    this.fsStuck = false;
     this.vault = handle;
     await tx('handles', 'readwrite', (s) => s.put(handle, 'vault'));
     if (!same) {
