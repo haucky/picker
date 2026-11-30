@@ -1,6 +1,6 @@
 // Feature: Notizen wiederholen – Spaced Repetition (Stapel aus Review.md, Stand in der Frontmatter wie beim
 // Obsidian-Plugin) und feste Intervalle (#review/weekly, #review/3m, …). Vorderseite = Dateiname, Rückseite = Inhalt.
-import { parseTags } from '../core.js';
+import { parseTags, splitFrontmatter, setFrontmatterFields } from '../core.js';
 import { h, stableView } from './dom.js';
 import { renderMarkdown } from './markdown.js';
 import {
@@ -379,6 +379,13 @@ function openAI(rect) {
       renderCard();
       ui.toast('Rückseite aktualisiert – ↶ Rückgängig stellt sie wieder her', 3500);
     },
+    rename: (value) => renameCard(card, value),
+    split: (items) => splitCard(card, items),
+    // neue Frage im selben Ordner: gültig und frei? (auch der Name der alten Karte ist belegt – sie wird erst danach entfernt)
+    checkTitle: (title) => {
+      const dir = card.path.includes('/') ? card.path.slice(0, card.path.lastIndexOf('/') + 1) : '';
+      return checkTitle(core, dir + '\u0000.md', title, { question: card.kind === 'sr' }).error || null;
+    },
   });
 }
 
@@ -386,38 +393,95 @@ function openAI(rect) {
  * Frage umbenennen, ohne die Sitzung zu verlassen: Datei bekommt den neuen Namen (Lernstand, Status, Antworten bleiben),
  * [[Links]] in anderen Notizen ziehen mit (vorher Rückfrage mit Anzahl). Karte bleibt an ihrer Stelle, aufgedeckt bleibt aufgedeckt.
  */
+/**
+ * Benennt die Karte `card` um (Rückfrage bei Links in anderen Notizen); stellt die Sitzung auf den neuen Pfad um.
+ * Gibt einen Fehlertext zurück oder null (umbenannt, abgebrochen oder unverändert).
+ */
+async function renameCard(card, value) {
+  if (busy) return 'Einen Moment – es wird gerade gespeichert.';
+  const check = checkTitle(core, card.path, value, { question: card.kind === 'sr' });
+  if (check.error) return check.error;
+  if (check.same) return null;
+  const affected = affectedNotes(core, card.path, check.oldTitle, check.title);
+  if (affected.length && !confirm(`„${check.oldTitle}?“ → „${check.title}?“\n\n` +
+    `Links in ${affected.length === 1 ? '1 Notiz werden' : affected.length + ' Notizen werden'} angepasst:\n` +
+    affected.slice(0, 10).map((n) => '• ' + n.title).join('\n') + (affected.length > 10 ? `\n… und ${affected.length - 10} weitere` : '') +
+    '\n\nUmbenennen?')) return 'Abgebrochen.';
+  busy = true;
+  const old = card.path;
+  try {
+    const res = await renameNote(core, old, check, { step: createSteps(30000) });
+    // Sitzung auf den neuen Pfad umstellen (Warteschlange, Rückgängig)
+    for (const c of session.queue) if (c.path === old) c.path = res.path;
+    for (const e of session.history) if (e.path === old) e.path = res.path;
+    if (res.failed.length) alert(`Umbenannt, aber nicht alle Links angepasst (${res.relinked} ok):\n\n` + res.failed.join('\n'));
+    else ui.toast('Umbenannt ✓' + (res.relinked ? ` · Links in ${res.relinked} Notiz${res.relinked === 1 ? '' : 'en'} angepasst` : ''));
+  } catch (err) {
+    return 'Umbenennen fehlgeschlagen: ' + err.message;
+  } finally {
+    busy = false;
+  }
+  session.renaming = false;
+  renderCard();
+  return null;
+}
+
+/**
+ * Teilt die Karte in neue Fragen auf: legt sie im selben Ordner mit der Tag-Zeile der alten an (Status bereit,
+ * study-order direkt hinter der alten), hängt sie ans Ende der Sitzung und legt die alte in den Papierkorb.
+ * Gibt einen Fehlertext zurück oder null.
+ */
+async function splitCard(card, items) {
+  if (busy) return 'Einen Moment – es wird gerade gespeichert.';
+  const note = core.get(card.path);
+  if (!note) return 'Die Karte gibt es nicht mehr.';
+  const dir = card.path.includes('/') ? card.path.slice(0, card.path.lastIndexOf('/') + 1) : '';
+  const first = splitFrontmatter(note.text).body.split(/\r?\n/)[0] || '';
+  const tagLine = /^\s*#[^\s#]/.test(first) ? first.trim() : '';
+  const order = studyOrder(note.text);
+  const step = createSteps(30000);
+  const created = [];
+  busy = true;
+  try {
+    for (const [i, it] of items.entries()) {
+      let text = (tagLine ? tagLine + '\n' : '') + (it.back ? it.back + '\n' : '');
+      if (Number.isFinite(order)) text = setFrontmatterFields(text, { 'study-order': String(+(order + (i + 1) / 100).toFixed(4)) });
+      text = setReviewState(text, 'ready');
+      const path = dir + it.title + '.md';
+      try {
+        await step(() => core.create(path, text));
+        created.push(path);
+      } catch (err) {
+        // schon angelegte wieder entfernen, damit nichts halb aufgeteilt bleibt
+        for (const p of created) await core.remove(p).catch(() => {});
+        return `„${it.title}?“ konnte nicht angelegt werden: ${err.message}`;
+      }
+    }
+    await step(() => core.trash(card.path)).catch((err) => alert('Neue Fragen angelegt, aber die alte Karte konnte nicht in den Papierkorb: ' + err.message));
+  } finally {
+    busy = false;
+  }
+  // Sitzung: alte Karte raus, neue ans Ende (als Karten wie aus buildCards)
+  const fresh = buildCards(created.map((p) => core.get(p)).filter(Boolean), decks(), today());
+  session.queue.splice(session.index, 1);
+  session.queue.push(...fresh);
+  session.revealed = false;
+  session.answering = false;
+  session.renaming = false;
+  window.scrollTo(0, 0);
+  renderCard();
+  ui.toast(`Aufgeteilt ✓ ${created.length} neue Fragen am Ende dieser Sitzung · alte Karte im Papierkorb`, 4000);
+  return null;
+}
+
 function renameBox(card, note) {
   const input = h('input', { type: 'text', class: 'card-rename-input', value: note.title, 'aria-label': 'Neue Frage', enterkeyhint: 'done' });
   const msg = h('p', { class: 'card-rename-msg', hidden: true });
   const cancel = () => { session.renaming = false; renderCard(); };
   const ok = async () => {
-    if (busy) return;
-    const check = checkTitle(core, card.path, input.value, { question: card.kind === 'sr' });
-    if (check.error) { msg.textContent = check.error; msg.hidden = false; input.focus(); return; }
-    if (check.same) { cancel(); return; }
-    const affected = affectedNotes(core, card.path, check.oldTitle, check.title);
-    if (affected.length && !confirm(`„${check.oldTitle}?“ → „${check.title}?“\n\n` +
-      `Links in ${affected.length === 1 ? '1 Notiz werden' : affected.length + ' Notizen werden'} angepasst:\n` +
-      affected.slice(0, 10).map((n) => '• ' + n.title).join('\n') + (affected.length > 10 ? `\n… und ${affected.length - 10} weitere` : '') +
-      '\n\nUmbenennen?')) return;
-    busy = true;
-    const old = card.path;
-    try {
-      const res = await renameNote(core, old, check, { step: createSteps(30000) });
-      // Sitzung auf den neuen Pfad umstellen (Warteschlange, Rückgängig)
-      for (const c of session.queue) if (c.path === old) c.path = res.path;
-      for (const e of session.history) if (e.path === old) e.path = res.path;
-      session.renaming = false;
-      if (res.failed.length) alert(`Umbenannt, aber nicht alle Links angepasst (${res.relinked} ok):\n\n` + res.failed.join('\n'));
-      else ui.toast('Umbenannt ✓' + (res.relinked ? ` · Links in ${res.relinked} Notiz${res.relinked === 1 ? '' : 'en'} angepasst` : ''));
-    } catch (err) {
-      msg.textContent = 'Umbenennen fehlgeschlagen: ' + err.message;
-      msg.hidden = false;
-      return;
-    } finally {
-      busy = false;
-    }
-    renderCard();
+    const err = await renameCard(card, input.value);
+    if (err) { msg.textContent = err; msg.hidden = false; input.focus(); return; }
+    if (session.renaming) cancel(); // unverändert
   };
   input.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') { e.preventDefault(); ok(); }

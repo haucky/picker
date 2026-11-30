@@ -1022,3 +1022,16 @@ body.peek-open .panel { padding-bottom: calc(58dvh + 24px); } /* Editor lässt s
 .ai-diff-line.add { background: color-mix(in srgb, var(--green, #859900) 16%, transparent); }
 .ai-diff-line.add::before { content: "+"; color: var(--green, #859900); }
 .review-session .bar .review-ai { color: var(--accent); font-size: 1.15rem; }
+.ai-choices { display: flex; flex-direction: column; gap: 8px; }
+.ai-choice { text-align: left; padding: 12px 14px; min-height: 48px; border-radius: 12px; border: 1px solid var(--line);
+  background: var(--bg); color: var(--text); font: inherit; font-weight: 600; line-height: 1.35; }
+.ai-choice:hover, .ai-choice:focus-visible { border-color: var(--accent); }
+.ai-split-list { display: flex; flex-direction: column; gap: 12px; margin-bottom: 8px; }
+.ai-split-item { display: flex; flex-direction: column; gap: 6px; padding: 8px 10px 10px; border: 1px solid var(--line); border-radius: 12px; background: var(--bg); }
+.ai-split-head { display: flex; align-items: center; justify-content: space-between; margin: -4px -6px -4px 0; }
+.ai-split-num { color: var(--muted); font-size: .8rem; font-weight: 600; }
+.ai-split-head .icon-btn { min-width: 36px; min-height: 36px; font-size: 1.1rem; color: var(--muted); }
+.ai-split-title { font: inherit; font-weight: 600; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); color: inherit; }
+.ai-split-back { font: inherit; font-size: .95rem; line-height: 1.4; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line);
+  background: var(--surface); color: inherit; resize: vertical; min-height: 64px; }
+.ai-split-title:focus, .ai-split-back:focus, .ai-choice:focus { outline: none; border-color: var(--accent); }

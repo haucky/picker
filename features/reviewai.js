@@ -4,7 +4,7 @@
 // Änderungsansicht (Diff); Übernehmen speichert (im Review rückgängig machbar), Anpassen öffnet den Vorschlag zum Bearbeiten.
 import { h } from './dom.js';
 import { renderMarkdown } from './markdown.js';
-import { chat } from './llm.js';
+import { chat, extractJSON } from './llm.js';
 import { popMenu, closeMenu } from './qeditor.js';
 import { buildPrompt } from './prompts.js';
 
@@ -16,7 +16,7 @@ const SYSTEM = 'Du bist eine geduldige Tutorin und hilfst beim Lernen mit Kartei
 
 export const ACTIONS = [
   {
-    id: 'explain', label: 'Erklären & korrigieren', title: 'Inhalt verständlich erklären und auf Fehler oder Gewichtung hinweisen',
+    id: 'explain', label: 'Erklären & korrigieren', tier: 'good', title: 'Inhalt verständlich erklären und auf Fehler oder Gewichtung hinweisen',
     task: 'Hilf mir, diese Karte wirklich zu verstehen. Gliedere deine Antwort in genau zwei Abschnitte:\n\n' +
       '## Erklärung\nErkläre den Inhalt der Karte noch einmal in gut verständlicher Sprache: worum es geht, wie die ' +
       'Punkte zusammenhängen und warum. Knapp, aber so, dass man es danach selbst erklären könnte.\n\n' +
@@ -25,16 +25,28 @@ export const ACTIONS = [
       'Sag jeweils kurz, was genau und warum. Stimmt alles, schreib das in einem Satz.',
   },
   {
-    id: 'mnemonic', label: 'Merkhilfe', title: 'Eselsbrücke, Merksatz oder Bild',
+    id: 'mnemonic', label: 'Merkhilfe', tier: 'fast', title: 'Eselsbrücke, Merksatz oder Bild',
     task: 'Gib mir eine Merkhilfe für diese Karte: höchstens drei kurze Vorschläge (Eselsbrücke, Merksatz, Akronym ' +
       'oder ein einprägsames Bild), jeweils mit einem Halbsatz, woran man damit denkt. Lieber treffend als lustig.',
   },
   {
-    id: 'example', label: 'Beispiel', title: 'Konkretes Beispiel oder Anwendungsfall',
+    id: 'example', label: 'Beispiel', tier: 'fast', title: 'Konkretes Beispiel oder Anwendungsfall',
     task: 'Gib ein oder zwei konkrete, möglichst alltagsnahe Beispiele oder Anwendungsfälle, die den Inhalt dieser ' +
       'Karte veranschaulichen. Kurz, und sag jeweils in einem Satz, welcher Punkt der Karte darin steckt.',
   },
 ];
+
+const NAME_RULE = 'Eine Zeile, endet mit „?“, ohne die Zeichen \\ / : * " < > | # ^ [ ] (wird als Dateiname benutzt).';
+
+const REPHRASE = 'Formuliere die Frage (Vorderseite) dieser Karte besser: klar und eindeutig, so dass die Rückseite ' +
+  'genau die Antwort darauf ist, möglichst kurz, in der Sprache der Karte. Mach drei unterschiedliche Vorschläge ' +
+  '(z. B. einer nah am Original, einer präziser, einer kürzer). ' + NAME_RULE + ' Gib NUR ein JSON-Array mit den ' +
+  'drei Fragen als Strings aus, ohne Erklärung.';
+
+const SPLIT = 'Diese Karte fragt zu viel auf einmal. Teile sie in mehrere kleinere Karten auf – eine Frage pro ' +
+  'abgegrenztem Aspekt (meist 2–5). Verteile dabei den vorhandenen Inhalt der Rückseite auf die neuen Karten: ' +
+  'wörtlich, ohne Neues hinzuzufügen und ohne umzuformulieren; jede Zeile (auch Bilder wie ![[…]]) landet in genau ' +
+  'einer Karte. Fragen: ' + NAME_RULE + ' Gib NUR ein JSON-Array aus: [{"frage": "…?", "inhalt": "Markdown der Rückseite"}].';
 
 const IMPROVE = 'Übernimm jetzt nur das Wichtigste aus deinen Hinweisen in die Rückseite der Karte – als minimale ' +
   'Korrektur, nicht als Neufassung:\n' +
@@ -64,11 +76,14 @@ export function cardContext(card) {
 
 /**
  * Menü am ✦: `rect` = Position des Knopfs, `card` = { title, back, answers, deck, vl }, `prompts` = ui.prompts,
- * `apply(newBack)` speichert eine neue Rückseite (async).
+ * `apply(newBack)` speichert eine neue Rückseite, `rename(title)` benennt die Frage um, `split([{ title, back }])`
+ * legt neue Fragen an und entfernt die alte, `checkTitle(title)` → Fehlertext oder null (alle async außer checkTitle;
+ * rename/split geben bei einem Problem einen Fehlertext zurück).
  */
-export function openReviewAI(rect, { card, prompts, apply }) {
+export function openReviewAI(rect, { card, prompts, apply, rename, split, checkTitle }) {
   const item = (label, onclick, title) => h('button', { type: 'button', class: 'qmenu-item', role: 'menuitem', onclick, title }, label);
-  const run = (label, user) => { closeMenu(); openSheet({ label, user, card, apply }); };
+  const run = (label, user, tier = 'good') => { closeMenu(); openSheet({ label, user, tier, card, apply }); };
+  const ctx = cardContext(card);
   const input = h('input', { type: 'text', class: 'qmenu-input', placeholder: '✦ Eigener Prompt oder Abkürzung …', enterkeyhint: 'send',
     onkeydown: (e) => {
       if (e.key !== 'Enter' || !input.value.trim()) return;
@@ -78,7 +93,12 @@ export function openReviewAI(rect, { card, prompts, apply }) {
     } });
   popMenu(rect, (box) => box.replaceChildren(
     h('div', { class: 'qmenu-label' }, 'KI zu dieser Karte'),
-    ...ACTIONS.map((a) => item('✦ ' + a.label, () => run(a.label, cardContext(card) + '\n\n' + a.task), a.title)),
+    item('✦ ' + ACTIONS[0].label, () => run(ACTIONS[0].label, ctx + '\n\n' + ACTIONS[0].task, ACTIONS[0].tier), ACTIONS[0].title),
+    item('✦ Frage besser formulieren', () => { closeMenu(); openRephrase({ card, user: ctx + '\n\n' + REPHRASE, rename }); },
+      'Drei Vorschläge; einer davon wird die neue Frage (Lernstand und Links bleiben)'),
+    item('✦ Frage aufteilen', () => { closeMenu(); openSplit({ card, user: ctx + '\n\n' + SPLIT, split, checkTitle }); },
+      'In mehrere kleinere Fragen aufteilen – du kannst alles vor dem Anlegen bearbeiten'),
+    ...ACTIONS.slice(1).map((a) => item('✦ ' + a.label, () => run(a.label, ctx + '\n\n' + a.task, a.tier), a.title)),
     input), 'review-ai-menu');
 }
 
@@ -93,9 +113,12 @@ function onPop() {
 }
 window.addEventListener('popstate', onPop);
 
-function openSheet({ label, user, card, apply }) {
+/**
+ * Leeres Panel: { s (close), body, foot, title, btn(text, onclick, cls), status(text, err), stream(msgs, render, opts) }.
+ * stream() gibt den Text zurück oder null (Fehler steht dann im Panel, Abbruch still).
+ */
+function createSheet(label) {
   sheet?.close();
-  const messages = [{ role: 'system', content: SYSTEM }, { role: 'user', content: user }];
   const body = h('div', { class: 'ai-sheet-body' });
   const foot = h('div', { class: 'ai-sheet-foot' });
   const title = h('span', { class: 'ai-sheet-label' }, '✦ ' + label);
@@ -126,16 +149,14 @@ function openSheet({ label, user, card, apply }) {
 
   const btn = (text, onclick, cls = '') => h('button', { type: 'button', class: 'btn small' + (cls ? ' ' + cls : ''), onclick }, text);
   const status = (text, err = false) => h('span', { class: 'ai-dialog-note' + (err ? ' err' : ' loading') }, text);
-
-  /** Streamt eine Antwort in `target`; `render(text)` zeigt Zwischenstände. Gibt den Text oder null (Fehler/Abbruch). */
-  const stream = async (msgs, render) => {
+  const stream = async (msgs, render, { tier = 'good', maxTokens = 2500 } = {}) => {
     s.ctrl = new AbortController();
     let raf = 0;
     let latest = '';
     try {
       const text = await chat({
-        messages: msgs, purpose: 'prompt', maxTokens: 2500, temperature: 0.3, timeout: TIMEOUT, signal: s.ctrl.signal,
-        onDelta: (_, all) => { latest = all; if (!raf) raf = requestAnimationFrame(() => { raf = 0; render(latest); }); },
+        messages: msgs, tier, maxTokens, temperature: 0.3, timeout: TIMEOUT, signal: s.ctrl.signal,
+        onDelta: (_, all) => { latest = all; if (render && !raf) raf = requestAnimationFrame(() => { raf = 0; render(latest); }); },
       });
       cancelAnimationFrame(raf);
       return text;
@@ -143,10 +164,18 @@ function openSheet({ label, user, card, apply }) {
       cancelAnimationFrame(raf);
       if (err.name === 'AbortError' || sheet !== s) return null;
       const msg = err.name === 'TimeoutError' ? 'Keine Antwort in 2 Minuten.' : 'Fehlgeschlagen: ' + (err.message || err.name);
-      body.replaceChildren(...(latest.trim() ? [renderMarkdown(latest)] : []), status(msg, true));
+      body.replaceChildren(...(latest.trim() && render ? [renderMarkdown(latest)] : []), status(msg, true));
+      foot.replaceChildren(btn('Schließen', () => s.close()));
       return null;
     }
   };
+  return { s, body, foot, title, btn, status, stream };
+}
+
+function openSheet({ label, user, tier, card, apply }) {
+  const { s, body, foot, title, btn, status, stream: run } = createSheet(label);
+  const messages = [{ role: 'system', content: SYSTEM }, { role: 'user', content: user }];
+  const stream = (msgs, render, opts) => run(msgs, render, { tier, ...opts });
 
   let answer = '';
 
@@ -163,7 +192,7 @@ function openSheet({ label, user, card, apply }) {
     body.replaceChildren(status('Denkt nach …'));
     foot.replaceChildren(btn('Abbrechen', () => s.close()));
     const text = await stream(messages, (t) => body.replaceChildren(renderMarkdown(t)));
-    if (text == null) { foot.replaceChildren(btn('Schließen', () => s.close())); return; }
+    if (text == null) return;
     answer = text;
     if (!answer.trim()) { body.replaceChildren(status('Keine Antwort.', true)); return; }
     showAnswer();
@@ -175,8 +204,9 @@ function openSheet({ label, user, card, apply }) {
     title.textContent = '✦ Vorschlag für die Rückseite';
     body.replaceChildren(status('Überarbeitet die Karte …'));
     foot.replaceChildren(btn('Zurück', () => { s.ctrl?.abort(); showAnswer(); }));
+    // Korrigieren braucht Sorgfalt: immer die Stufe „Gut“, auch nach Merkhilfe/Beispiel
     const text = await stream([...messages, { role: 'assistant', content: answer }, { role: 'user', content: IMPROVE }],
-      (t) => body.replaceChildren(h('pre', { class: 'ai-proposal-raw' }, t)));
+      (t) => body.replaceChildren(h('pre', { class: 'ai-proposal-raw' }, t)), { tier: 'good' });
     if (text == null) return;
     proposal = unfence(text).trim();
     if (proposal === card.back.trim()) {
@@ -220,6 +250,131 @@ function openSheet({ label, user, card, apply }) {
     }
   };
 
+  ask();
+}
+
+/* ---------- Frage besser formulieren ---------- */
+
+const cleanTitle = (t) => String(t || '').replace(/\s+/g, ' ').trim().replace(/\?+$/, '').trim();
+
+/** Drei Vorschläge (Stufe „Schnell“); antippen → im Feld anpassen → Umbenennen (Lernstand und Links bleiben). */
+function openRephrase({ card, user, rename }) {
+  const { s, body, foot, title, btn, status, stream } = createSheet('Frage besser formulieren');
+  let options = [];
+  const showList = () => {
+    title.textContent = '✦ Frage besser formulieren';
+    body.replaceChildren(
+      h('p', { class: 'ai-proposal-hint' }, `Bisher: „${card.title}?“ – Vorschlag antippen, dann kannst du ihn noch anpassen.`),
+      h('div', { class: 'ai-choices' }, ...options.map((o) =>
+        h('button', { type: 'button', class: 'ai-choice', onclick: () => edit(o) }, o + '?'))));
+    foot.replaceChildren(btn('Neue Vorschläge', ask), btn('Schließen', () => s.close()));
+  };
+  const edit = (value) => {
+    const input = h('input', { type: 'text', class: 'card-rename-input', value: value + '?', 'aria-label': 'Neue Frage', enterkeyhint: 'done' });
+    const msg = h('p', { class: 'card-rename-msg', hidden: true });
+    const ok = async () => {
+      for (const b of foot.querySelectorAll('button')) b.disabled = true;
+      const err = await rename(input.value).catch((e) => e.message);
+      if (!err) { s.close(); return; }
+      for (const b of foot.querySelectorAll('button')) b.disabled = false;
+      msg.textContent = err;
+      msg.hidden = false;
+    };
+    input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); ok(); } });
+    body.replaceChildren(h('p', { class: 'ai-proposal-hint' }, 'Neue Frage (Lernstand, Antworten und Links bleiben):'), input, msg);
+    foot.replaceChildren(btn('Zurück', showList), btn('Umbenennen', ok, 'primary'));
+    setTimeout(() => input.focus());
+  };
+  const ask = async () => {
+    body.replaceChildren(status('Formuliert …'));
+    foot.replaceChildren(btn('Abbrechen', () => s.close()));
+    const text = await stream([{ role: 'system', content: SYSTEM }, { role: 'user', content: user }], null, { tier: 'fast', maxTokens: 400 });
+    if (text == null) return;
+    const list = extractJSON(text);
+    options = (Array.isArray(list) ? list : []).map(cleanTitle).filter((t) => t && t !== card.title).slice(0, 3);
+    if (!options.length) { body.replaceChildren(status('Keine brauchbaren Vorschläge bekommen.', true)); foot.replaceChildren(btn('Nochmal', ask), btn('Schließen', () => s.close())); return; }
+    showList();
+  };
+  ask();
+}
+
+/* ---------- Frage aufteilen ---------- */
+
+/**
+ * KI schlägt mehrere Fragen mit ihrem Teil der Rückseite vor (Stufe „Gut“); alles ist bearbeitbar, einzelne lassen
+ * sich entfernen oder ergänzen. „Anlegen“ ruft split([{ title, back }]) auf.
+ */
+function openSplit({ card, user, split, checkTitle }) {
+  const { s, body, foot, title, btn, status, stream } = createSheet('Frage aufteilen');
+  let rows = [];
+  const row = (q = '', back = '') => {
+    const input = h('input', { type: 'text', class: 'ai-split-title', value: q ? q + '?' : '', placeholder: 'Frage?', 'aria-label': 'Frage' });
+    const ta = h('textarea', { class: 'ai-split-back', 'aria-label': 'Rückseite', rows: 3 });
+    ta.value = back;
+    const fit = () => { ta.style.height = 'auto'; ta.style.height = Math.min(ta.scrollHeight + 2, 320) + 'px'; };
+    ta.addEventListener('input', fit);
+    const msg = h('p', { class: 'card-rename-msg', hidden: true });
+    const r = { input, ta, msg };
+    r.el = h('div', { class: 'ai-split-item' },
+      h('div', { class: 'ai-split-head' }, h('span', { class: 'ai-split-num' }),
+        h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Frage entfernen', title: 'Entfernen',
+          onclick: () => { rows = rows.filter((x) => x !== r); r.el.remove(); renumber(); } }, '×')),
+      input, ta, msg);
+    setTimeout(fit);
+    return r;
+  };
+  const list = h('div', { class: 'ai-split-list' });
+  const renumber = () => {
+    rows.forEach((r, i) => { r.el.querySelector('.ai-split-num').textContent = `Frage ${i + 1}`; });
+    create.textContent = `${rows.length} Fragen anlegen`;
+    create.disabled = rows.length < 2;
+  };
+  const create = btn('Anlegen', async () => {
+    let bad = false;
+    const seen = new Set();
+    const items = rows.map((r) => {
+      const t = cleanTitle(r.input.value);
+      const err = !t ? 'Frage fehlt.' : seen.has(t.toLowerCase()) ? 'Diese Frage steht schon weiter oben.' : checkTitle(t);
+      seen.add(t.toLowerCase());
+      r.msg.textContent = err || '';
+      r.msg.hidden = !err;
+      if (err) bad = true;
+      return { title: t, back: r.ta.value.trim() };
+    });
+    if (bad) { body.querySelector('.card-rename-msg:not([hidden])')?.scrollIntoView({ block: 'center' }); return; }
+    for (const b of foot.querySelectorAll('button')) b.disabled = true;
+    const err = await split(items).catch((e) => e.message);
+    if (!err) { s.close(); return; }
+    for (const b of foot.querySelectorAll('button')) b.disabled = false;
+    body.prepend(status(err, true));
+    body.scrollTop = 0;
+  }, 'primary');
+  const ask = async () => {
+    body.replaceChildren(status('Teilt die Karte auf …'));
+    foot.replaceChildren(btn('Abbrechen', () => s.close()));
+    const text = await stream([{ role: 'system', content: SYSTEM }, { role: 'user', content: user }], null, { tier: 'good', maxTokens: 4000 });
+    if (text == null) return;
+    const parsed = extractJSON(text);
+    const items = (Array.isArray(parsed) ? parsed : [])
+      .map((x) => ({ q: cleanTitle(x && (x.frage ?? x.question ?? x.title)), back: String((x && (x.inhalt ?? x.back ?? x.content)) || '').trim() }))
+      .filter((x) => x.q);
+    if (items.length < 2) {
+      body.replaceChildren(status(items.length ? 'Die KI sieht hier nur eine Frage – Aufteilen lohnt sich wohl nicht.' : 'Keine brauchbare Aufteilung bekommen.', true));
+      foot.replaceChildren(btn('Nochmal', ask), btn('Schließen', () => s.close()));
+      return;
+    }
+    rows = items.map((x) => row(x.q, x.back));
+    list.replaceChildren(...rows.map((r) => r.el));
+    const lost = lostEmbeds(card.back, items.map((x) => x.back).join('\n'));
+    body.replaceChildren(
+      h('p', { class: 'ai-proposal-hint' }, 'Alles lässt sich noch ändern. „Anlegen“ erstellt die Fragen (bereit, kommen ans Ende dieser Sitzung) und legt die bisherige Karte in den Papierkorb.'),
+      ...(lost.length ? [h('p', { class: 'ai-dialog-note err' }, '⚠ In keiner neuen Frage steht: ' + lost.join(', '))] : []),
+      list,
+      h('button', { type: 'button', class: 'link', onclick: () => { const r = row(); rows.push(r); list.append(r.el); renumber(); r.input.focus(); } }, '+ Frage hinzufügen'));
+    body.scrollTop = 0;
+    foot.replaceChildren(btn('Abbrechen', () => s.close()), create);
+    renumber();
+  };
   ask();
 }
 
