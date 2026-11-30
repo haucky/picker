@@ -4,6 +4,7 @@
 // Kein Review-Status und keine study-order. Gespeicherte Einträge zeigen verwandte Fragen (↔ N, conflicts.js).
 // Einträge, die sich nicht verlustfrei als Dokument darstellen lassen (Inhalt mit Zeilen, die als Frage gelten
 // würden, gleicher Name wie ein anderer Eintrag), bleiben draußen und werden darunter aufgeführt.
+import { withTimeout } from './backup.js';
 import { h } from './dom.js';
 import { createQuestionEditor, createIssues } from './qeditor.js';
 import { createConflicts } from './conflicts.js';
@@ -98,6 +99,7 @@ function update() {
   issues.show({ ...parsed, errors: [...parsed.errors, ...conflicts.issues(parsed.items)] });
   countEl.textContent = plural(parsed.items.length, 'Eintrag', 'Einträge');
   saveBtn.disabled = busy || !isDirty();
+  saveBtn.textContent = busy ? 'Speichert …' : 'Speichern';
 }
 
 let raf = 0;
@@ -109,7 +111,8 @@ function onInput() {
 /* ---------- Speichern ---------- */
 
 async function save() {
-  if (!ed || busy) return;
+  if (!ed) return;
+  if (busy) { ui.toast('Speichern läuft noch …'); return; }
   const text = cm.value;
   const day = today();
   const exists = (path) => {
@@ -139,13 +142,13 @@ async function save() {
     'in den Papierkorb (.trash) verschoben:\n\n' + deletes.map((d) => `• ${d.title}?`).join('\n') + '\n\nSpeichern?')) return;
 
   busy = true;
-  saveBtn.disabled = true;
+  update();
   try {
     // Wurde etwas außerhalb geändert (Obsidian Sync, anderer Tab)?
     const touched = [...updates, ...deletes].map((c) => ed.originals.find((o) => o.path === c.path)).filter(Boolean);
     const changed = (await Promise.all(touched.map(async (o) => {
       try {
-        return (await core.read(o.path)) !== o.text ? o.title : null;
+        return (await withTimeout(core.read(o.path), 30000, 'Lesen')) !== o.text ? o.title : null;
       } catch (err) {
         if (err.name !== 'NotFoundError') throw err;
         return o.title + ' (gelöscht)';
@@ -161,10 +164,11 @@ async function save() {
         try { await fn(c); done[key]++; } catch (err) { if (err.name !== 'NotFoundError') fail.push(`${c.title}: ${err.message}`); }
       }
     };
-    await run(deletes, (d) => core.trash(d.path), 'deleted');
-    await run(updates, (u) => core.update(u.path, u.text), 'updated');
-    await run(merges, (m) => core.update(m.path, (cur) => applyMerge(cur, m)), 'merged');
-    await run(creates, (c) => core.create(c.path, c.text), 'created');
+    const T = (p) => withTimeout(p, 30000);
+    await run(deletes, (d) => T(core.trash(d.path)), 'deleted');
+    await run(updates, (u) => T(core.update(u.path, u.text)), 'updated');
+    await run(merges, (m) => T(core.update(m.path, (cur) => applyMerge(cur, m))), 'merged');
+    await run(creates, (c) => T(core.create(c.path, c.text)), 'created');
     const summary = [
       done.updated && `${done.updated} geändert`, done.created && `${done.created} neu`, done.deleted && `${done.deleted} gelöscht`,
       done.merged && `${done.merged} als Antwort angehängt`,

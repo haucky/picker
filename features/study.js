@@ -5,6 +5,7 @@ import { createQuestionEditor, createIssues, questionLines, popMenu, closeMenu }
 import { createConflicts } from './conflicts.js';
 import { printVL, exportName, withoutTodos } from './export.js';
 import { openDiagramDialog, openTimelineDialog, isTimelineTitle } from './aidiagram.js';
+import { keepBackup, getBackup, dropBackup, backupTime, withTimeout } from './backup.js';
 import {
   CONFIG_PATH, parseDecks, inDeck, isConfig, today, dayToGerman, reviewState, nextReviewState, countStates, setVLTitle,
 } from './srs.js';
@@ -14,6 +15,7 @@ import {
 } from './studydoc.js';
 
 const DRAFT_PREFIX = 'study-draft:';
+const SAVE_TIMEOUT = 30000; // ms je Dateizugriff beim Speichern
 
 let ui, core, root;
 let listEl, editEl, listView;
@@ -184,10 +186,11 @@ const draftKey = (deck, day) => `${DRAFT_PREFIX}${deck.name}:${day ?? 'ohne'}`;
 function loadDraft(key) {
   try { return JSON.parse(localStorage.getItem(key)); } catch { return null; }
 }
+const draftData = () => ({ text: ed.cm.value, base: ed.base, states: Object.fromEntries(ed.states), renames: Object.fromEntries(ed.renames), conflicts: ed.conflicts.toJSON() });
 function storeDraft() {
   try {
     if (!isDirty()) localStorage.removeItem(ed.draftKey);
-    else localStorage.setItem(ed.draftKey, JSON.stringify({ text: ed.cm.value, base: ed.base, states: Object.fromEntries(ed.states), renames: Object.fromEntries(ed.renames), conflicts: ed.conflicts.toJSON() }));
+    else localStorage.setItem(ed.draftKey, JSON.stringify(draftData()));
   } catch { /* egal */ }
 }
 function dropDraft(key) {
@@ -330,6 +333,8 @@ function renderEditor(text) {
         'gültige Frage-Zeile). Beim Speichern würden sie aufgeteilt: ' + ed.issues.map((t) => `„${t}“`).join(', ') +
         '. Zeile mit „- “ beginnen oder das „?“ am Ende entfernen.')));
   }
+  const backup = backupNotice(text);
+  if (backup) parts.push(backup);
   parts.push(ed.issuesBox.errors, ed.issuesBox.warnings, host);
   editEl.replaceChildren(...parts);
   ed.cm = createQuestionEditor(ui, {
@@ -346,6 +351,36 @@ function renderEditor(text) {
   update();
 }
 
+/** Hinweis auf einen verworfenen Entwurf dieser VL (siehe closeEditor) mit „Wiederherstellen“; null, wenn keiner da. */
+function backupNotice(text) {
+  const b = getBackup(ed.draftKey);
+  if (!b || b.data.text === text || b.data.text === ed.base) return null;
+  const n = parseDoc(b.data.text).items.length;
+  const box = h('div', { class: 'notice backup-notice' },
+    h('strong', {}, `Verworfener Entwurf vom ${backupTime(b.at)} (${plural(n, 'Frage', 'Fragen')})`),
+    h('p', {}, 'Ungespeicherter Stand, der beim Verlassen verworfen wurde. Wiederherstellen ersetzt den Text im Editor; danach Speichern.'),
+    h('div', { class: 'backup-actions' },
+      h('button', { type: 'button', class: 'btn small', onclick: () => { restoreBackup(b); box.remove(); } }, 'Wiederherstellen'),
+      h('button', { type: 'button', class: 'btn small', onclick: () => {
+        if (confirm('Sicherung endgültig löschen?')) { dropBackup(ed.draftKey); box.remove(); }
+      } }, 'Löschen')));
+  return box;
+}
+
+function restoreBackup(b) {
+  if (!ed) return;
+  const d = b.data;
+  ed.cm.set(d.text);
+  ed.states = new Map([...ed.statesBase, ...Object.entries(d.states || {})]);
+  ed.renames = new Map(Object.entries(d.renames || {}));
+  if (d.conflicts) ed.conflicts.load(d.conflicts);
+  storeDraft();
+  dropBackup(ed.draftKey); // steht jetzt wieder als Entwurf im Editor
+  ed.cm.refresh();
+  update();
+  ui.toast('Entwurf wiederhergestellt – jetzt Speichern', 4000);
+}
+
 let raf = 0;
 function onInput() {
   storeDraft();
@@ -360,7 +395,10 @@ function update() {
   const open = parsed.items.filter((it) => stateOf(it.title) === 'open').length;
   ed.count.textContent = (open ? `${open} offen · ` : '') + plural(parsed.items.length, 'Frage', 'Fragen');
   ed.issuesBox.show({ ...parsed, errors: [...parsed.errors, ...ed.conflicts.issues(parsed.items)] });
-  ed.save.disabled = busy || !isDirty();
+  const dirty = isDirty();
+  ed.save.disabled = busy || !dirty;
+  ed.save.textContent = busy ? 'Speichert …' : 'Speichern';
+  ed.save.title = busy ? 'Wird gerade gespeichert' : dirty ? 'Änderungen speichern (Strg+S)' : 'Alles gespeichert';
 }
 
 /* ---------- Review-Status der Fragen (offen → bereit → nicht abfragen) ---------- */
@@ -408,9 +446,18 @@ function jumpTo({ title, todo }) {
 
 const isDirty = () => !!ed && !!ed.cm && (ed.cm.value !== ed.base || statesDiffer(ed.states, ed.statesBase));
 
+/** Rückfrage vor dem Verlassen mit ungespeicherten Änderungen; der Text bleibt danach als Sicherung erhalten. */
+function confirmDiscard() {
+  return confirm((busy ? 'Speichern ist noch nicht fertig. ' : '') +
+    'Ungespeicherte Änderungen verwerfen?\n\n(Sie bleiben als Sicherung erhalten und lassen sich beim nächsten Öffnen dieser VL wiederherstellen.)');
+}
+
 function closeEditor({ discard = false } = {}) {
   closeMenu();
-  if (discard) dropDraft(ed.draftKey);
+  if (discard) {
+    if (isDirty()) keepBackup(ed.draftKey, draftData()); // nie endgültig weg, siehe backupNotice()
+    dropDraft(ed.draftKey);
+  }
   ed.conflicts.destroy();
   ed.cm?.destroy();
   ed = null;
@@ -424,7 +471,7 @@ function closeEditor({ discard = false } = {}) {
 function leave() {
   if (history.state && (history.state.study === 'edit' || history.state.study === 'deck')) { history.back(); return; }
   if (ed) {
-    if (isDirty() && !confirm('Ungespeicherte Änderungen verwerfen?')) return;
+    if (isDirty() && !confirmDiscard()) return;
     closeEditor({ discard: true });
   } else {
     deckIndex = null;
@@ -629,7 +676,8 @@ async function exportPDF() {
 /* ---------- Speichern ---------- */
 
 async function save() {
-  if (!ed || busy) return;
+  if (!ed) return;
+  if (busy) { ui.toast('Speichern läuft noch …'); return; }
   const text = ed.cm.value;
   const exists = (path) => {
     const p = path.toLowerCase();
@@ -660,13 +708,14 @@ async function save() {
     'in den Papierkorb (.trash) verschoben:\n\n' + deletes.map((d) => `• ${d.title}?`).join('\n') + '\n\nSpeichern?')) return;
 
   busy = true;
-  ed.save.disabled = true;
+  update();
+  const ed0 = ed;
   try {
     // Wurde etwas außerhalb geändert (Obsidian Sync, anderer Tab)?
-    const touched = [...updates, ...deletes, ...moves.map((m) => ({ path: m.from }))].map((c) => ed.originals.find((o) => o.path === c.path));
+    const touched = [...updates, ...deletes, ...moves.map((m) => ({ path: m.from }))].map((c) => ed0.originals.find((o) => o.path === c.path));
     const changed = (await Promise.all(touched.map(async (o) => {
       try {
-        return (await core.read(o.path)) !== o.text ? o.title : null;
+        return (await withTimeout(core.read(o.path), SAVE_TIMEOUT, 'Lesen')) !== o.text ? o.title : null;
       } catch (err) {
         if (err.name !== 'NotFoundError') throw err;
         return o.title + ' (gelöscht)';
@@ -680,21 +729,21 @@ async function save() {
     // Erst löschen (frei gewordene Namen, z. B. bei geänderter Groß-/Kleinschreibung), dann ändern, dann anlegen.
     for (const d of deletes) {
       try {
-        await core.trash(d.path);
-        ed.originals = ed.originals.filter((o) => o.path !== d.path);
+        await withTimeout(core.trash(d.path), SAVE_TIMEOUT);
+        ed0.originals = ed0.originals.filter((o) => o.path !== d.path);
         done.deleted++;
       } catch (err) {
-        if (err.name === 'NotFoundError') { ed.originals = ed.originals.filter((o) => o.path !== d.path); continue; }
+        if (err.name === 'NotFoundError') { ed0.originals = ed0.originals.filter((o) => o.path !== d.path); continue; }
         fail.push(`${d.title}: ${err.message}`);
       }
     }
     // Umbenennen: neue Datei mit dem bisherigen Inhalt (Frontmatter, Tags), dann die alte entfernen
     for (const m of moves) {
       try {
-        await core.create(m.path, m.text);
-        await core.remove(m.from);
-        ed.originals = ed.originals.filter((o) => o.path !== m.from);
-        ed.originals.push({ path: m.path, title: m.title, text: m.text });
+        await withTimeout(core.create(m.path, m.text), SAVE_TIMEOUT);
+        await withTimeout(core.remove(m.from), SAVE_TIMEOUT);
+        ed0.originals = ed0.originals.filter((o) => o.path !== m.from);
+        ed0.originals.push({ path: m.path, title: m.title, text: m.text });
         done.moved++;
       } catch (err) {
         fail.push(`${m.oldTitle} → ${m.title}: ${err.message}`);
@@ -702,8 +751,8 @@ async function save() {
     }
     for (const u of updates) {
       try {
-        await core.update(u.path, u.text);
-        ed.originals.find((o) => o.path === u.path).text = u.text;
+        await withTimeout(core.update(u.path, u.text), SAVE_TIMEOUT);
+        ed0.originals.find((o) => o.path === u.path).text = u.text;
         done.updated++;
       } catch (err) {
         fail.push(`${u.title}: ${err.message}`);
@@ -712,7 +761,7 @@ async function save() {
     // Zusammenführen mit Fragen, die es schon gibt (andere VLs): an die vorhandene Notiz anhängen
     for (const m of merges) {
       try {
-        await core.update(m.path, (cur) => applyMerge(cur, m, ed.tags));
+        await withTimeout(core.update(m.path, (cur) => applyMerge(cur, m, ed0.tags)), SAVE_TIMEOUT);
         done.merged++;
       } catch (err) {
         fail.push(`${m.title}: ${err.message}`);
@@ -720,8 +769,8 @@ async function save() {
     }
     for (const c of creates) {
       try {
-        await core.create(c.path, c.text);
-        ed.originals.push({ path: c.path, title: c.title, text: c.text });
+        await withTimeout(core.create(c.path, c.text), SAVE_TIMEOUT);
+        ed0.originals.push({ path: c.path, title: c.title, text: c.text });
         done.created++;
       } catch (err) {
         fail.push(`${c.title}: ${err.message}`);
@@ -734,20 +783,21 @@ async function save() {
     if (fail.length) {
       alert('Nicht alles wurde gespeichert' + (summary ? ` (${summary})` : '') + ':\n\n' + fail.join('\n'));
     } else {
-      ed.base = text;
-      ed.statesBase = states;
-      ed.renames = new Map();
-      ed.conflicts.clear();
-      dropDraft(ed.draftKey);
-      ed.issues = [];
+      ed0.base = text;
+      ed0.statesBase = states;
+      ed0.renames = new Map();
+      ed0.conflicts.clear();
+      dropDraft(ed0.draftKey);
+      if (ed !== ed0) { dropBackup(ed0.draftKey); ui.toast(`Gespeichert ✓ ${summary}`); return; } // Editor inzwischen geschlossen, Sicherung unnötig
+      ed0.issues = [];
       if (plan.redated.length || merges.length) {
         // Fragen mit anderem Datum gehören jetzt zu anderen VLs, zusammengeführte stehen in der vorhandenen Notiz
         // (bzw. sind mit „hierher holen“ jetzt Teil dieser VL): VL neu aufbauen
-        ed.originals = loadOriginals(ed.deck, ed.day);
-        ed.base = buildDoc(ed.originals, ed.tags);
-        ed.states = new Map(ed.originals.map((o) => [o.title, reviewState(o.text)]));
-        ed.statesBase = new Map(ed.states);
-        ed.cm.set(ed.base);
+        ed0.originals = loadOriginals(ed0.deck, ed0.day);
+        ed0.base = buildDoc(ed0.originals, ed0.tags);
+        ed0.states = new Map(ed0.originals.map((o) => [o.title, reviewState(o.text)]));
+        ed0.statesBase = new Map(ed0.states);
+        ed0.cm.set(ed0.base);
         ui.toast(`Gespeichert ✓ ${summary}` + (plan.redated.length ? ` – ${plural(plan.redated.length, 'Frage', 'Fragen')} an einem anderen Tag (andere VL)` : ''), 5000);
       } else {
         ui.toast(`Gespeichert ✓ ${summary}`);
@@ -781,7 +831,7 @@ export default {
     window.addEventListener('popstate', () => {
       const st = history.state && history.state.study;
       if (ed && st !== 'edit') {
-        if (isDirty() && !confirm('Ungespeicherte Änderungen verwerfen?')) {
+        if (isDirty() && !confirmDiscard()) {
           history.pushState({ study: 'edit' }, '');
           return;
         }

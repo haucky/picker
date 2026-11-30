@@ -79,6 +79,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .hint { color: var(--muted); font-size: .9rem; text-align: center; }
 .notice { padding: 14px 16px; border-radius: 12px; border: 1px solid var(--warn); color: var(--warn); }
 .notice p { margin: 6px 0 0; }
+.backup-actions { display: flex; gap: 8px; margin-top: 10px; }
 
 /* Suche */
 .search { position: sticky; top: 0; z-index: 1; background: var(--bg); padding: 20px 0 8px; }
