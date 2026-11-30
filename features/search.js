@@ -74,7 +74,7 @@ export function createSearch(_ui, { onQuery = () => {} } = {}) {
   hits = h('ol', { class: 'hits' });
   const status = h('span', { class: 'status-text' });
   const btnPermission = h('button', { type: 'button', class: 'link accent', hidden: true,
-    onclick: () => core.hasPermission(true) }, 'Zugriff erlauben');
+    onclick: () => core.hasPermission(true).catch((err) => alert(err.message)) }, 'Zugriff erlauben');
 
   let active = false;
   const run = () => {
