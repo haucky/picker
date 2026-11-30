@@ -145,7 +145,7 @@ async function save() {
   update();
   const step = createSteps(30000);
   try {
-    await core.requireAccess(); // zuerst, noch direkt nach dem Klick
+    await step(() => core.requireAccess(), 'Zugriff prüfen'); // zuerst, noch direkt nach dem Klick
     // Wurde etwas außerhalb geändert (Obsidian Sync, anderer Tab)?
     const touched = [...updates, ...deletes].map((c) => ed.originals.find((o) => o.path === c.path)).filter(Boolean);
     const changed = (await Promise.all(touched.map(async (o) => {

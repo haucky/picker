@@ -713,7 +713,7 @@ async function save() {
   const step = createSteps(SAVE_TIMEOUT);
   try {
     // zuerst (noch direkt nach dem Klick) den Vault-Zugriff sicherstellen – sonst fragt jeder Dateizugriff einzeln
-    await core.requireAccess();
+    await step(() => core.requireAccess(), 'Zugriff prüfen');
     // Wurde etwas außerhalb geändert (Obsidian Sync, anderer Tab)?
     const touched = [...updates, ...deletes, ...moves.map((m) => ({ path: m.from }))].map((c) => ed0.originals.find((o) => o.path === c.path));
     const changed = (await Promise.all(touched.map(async (o) => {

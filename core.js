@@ -8,6 +8,7 @@ const CHANGE_LOG_FILE = 'changes.log';
 const LOG_OVERLAP = 60 * 1000;                     // Plugin schreibt gebündelt; Einträge können etwas später ankommen
 const FULL_SYNC_EVERY = 3 * 24 * 60 * 60 * 1000;   // spätestens alle 3 Tage vollständig abgleichen
 const SYNC_META_KEY = 'syncMeta';
+const FS_STUCK_TIMEOUT = 8 * 1000;               // so lange darf queryPermission dauern
 const PERMISSION_TIMEOUT = 60 * 1000;             // unbeantwortete Zugriffsanfrage gilt danach als abgelehnt
 const TAG_RE = /(?:^|[\s(,])#([\p{L}\p{N}_\-/]*[\p{L}_\-][\p{L}\p{N}_\-/]*)/gu;
 const DATE_TAG_RE = /^date\/(\d{4})[/-](\d{1,2})(?:[/-](\d{1,2}))?$/;
@@ -234,7 +235,7 @@ export const core = {
   async hasPermission(request = false) {
     if (!this.vault) return false;
     const opts = { mode: 'readwrite' };
-    let ok = (await this.vault.queryPermission(opts)) === 'granted';
+    let ok = (await this.queryPermission()) === 'granted';
     if (!ok && request) {
       if (!pendingPermission) {
         let timer;
@@ -247,6 +248,32 @@ export const core = {
     }
     this.setPermission(ok);
     return ok;
+  },
+
+  /** true, wenn der Dateizugriff des Browsers nicht mehr antwortet (siehe queryPermission). */
+  fsStuck: false,
+
+  /**
+   * queryPermission mit Zeitlimit. Antwortet nicht einmal das, hängt der Dateizugriff im Browser selbst (z. B. hinter
+   * einem nie beendeten Schreibvorgang) – dann hilft nur, den Browser ganz neu zu starten; das wird gemeldet.
+   */
+  async queryPermission() {
+    let timer;
+    const result = await Promise.race([
+      this.vault.queryPermission({ mode: 'readwrite' }),
+      new Promise((resolve) => { timer = setTimeout(() => resolve(null), FS_STUCK_TIMEOUT); }),
+    ]).finally(() => clearTimeout(timer));
+    const stuck = result === null;
+    if (stuck !== this.fsStuck) {
+      this.fsStuck = stuck;
+      this.setStatus(stuck ? `${this.countLabel()} · Dateizugriff des Browsers antwortet nicht` : this.countLabel());
+    }
+    if (stuck) {
+      const err = new Error('Der Browser antwortet beim Dateizugriff nicht mehr – Chrome ganz beenden (alle Fenster, ⌘Q) und neu starten');
+      err.name = 'TimeoutError';
+      throw err;
+    }
+    return result;
   },
 
   /** Merkt sich, ob Zugriff besteht; meldet Änderungen (Hinweis „Zugriff erlauben“) und gleicht nach Rückkehr ab. */
@@ -263,7 +290,7 @@ export const core = {
   watchPermission() {
     const check = async () => {
       if (!this.vault || document.hidden) return;
-      try { this.setPermission((await this.vault.queryPermission({ mode: 'readwrite' })) === 'granted'); } catch { /* egal */ }
+      try { this.setPermission((await this.queryPermission()) === 'granted'); } catch { /* fsStuck, siehe queryPermission */ }
     };
     document.addEventListener('visibilitychange', check);
     window.addEventListener('focus', check);
@@ -280,7 +307,7 @@ export const core = {
    */
   async sync({ full = false } = {}) {
     if (!this.vault || this.syncing) return;
-    if ((await this.vault.queryPermission({ mode: 'readwrite' })) !== 'granted') {
+    if ((await this.queryPermission().catch(() => null)) !== 'granted') {
       this.needsPermission = true;
       this.setStatus(`${this.countLabel()} · Zugriff nötig für Aktualisierung`);
       return;

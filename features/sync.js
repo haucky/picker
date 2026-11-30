@@ -249,7 +249,10 @@ function similarSection() {
 async function runSimilar(btn) {
   if (simRunning) return;
   if (!localOn()) return ui.toast('Erst oben unter KI den lokalen Server einschalten (Testen).', 4000);
-  if (!(await core.hasPermission(true))) return ui.toast('Zugriff auf den Vault wurde nicht erlaubt.', 4000);
+  if (!(await core.hasPermission(true).catch((err) => (ui.toast(err.message, 6000), null)))) {
+    if (!core.fsStuck) ui.toast('Zugriff auf den Vault wurde nicht erlaubt.', 4000);
+    return;
+  }
   simRunning = true;
   btn.disabled = true;
   const status = h('p', { class: 'hint left' }, 'Lade gespeicherte Vektoren …');
@@ -375,7 +378,10 @@ function renderPromptsInfo() {
 }
 
 async function run(full) {
-  if (!(await core.hasPermission(true))) return ui.toast('Zugriff auf den Vault wurde nicht erlaubt.', 4000);
+  let ok;
+  try { ok = await core.hasPermission(true); } catch (err) { return ui.toast(err.message, 6000); }
+  if (!ok) return ui.toast('Zugriff auf den Vault wurde nicht erlaubt.', 4000);
+  if (core.syncing) return ui.toast('Abgleich läuft bereits …');
   await core.sync({ full });
   renderInfo();
   renderLog();

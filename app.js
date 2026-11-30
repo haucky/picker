@@ -293,12 +293,20 @@ function permissionBar() {
   btn.className = 'btn small';
   btn.textContent = 'Zugriff erlauben';
   btn.addEventListener('click', async () => {
-    if (await core.hasPermission(true)) toast('Zugriff erlaubt ✓');
-    else toast('Zugriff wurde nicht erlaubt.', 4000);
+    try {
+      if (await core.hasPermission(true)) toast('Zugriff erlaubt ✓');
+      else toast('Zugriff wurde nicht erlaubt.', 4000);
+    } catch (err) { toast(err.message, 6000); }
   });
   bar.append(text, btn);
   document.body.prepend(bar);
-  core.on('status', () => { bar.hidden = !core.needsPermission; });
+  core.on('status', () => {
+    bar.hidden = !core.needsPermission && !core.fsStuck;
+    text.textContent = core.fsStuck
+      ? 'Der Browser antwortet beim Dateizugriff nicht mehr – Speichern geht nicht. Text kopieren, dann Chrome ganz beenden (⌘Q, alle Fenster) und neu starten.'
+      : 'Kein Zugriff mehr auf den Vault – Speichern geht erst wieder nach dem Erlauben.';
+    btn.hidden = core.fsStuck;
+  });
 }
 permissionBar();
 
