@@ -1,7 +1,7 @@
 'use strict';
 
 // Version erhöhen, wenn sich die App-Shell ändert.
-const CACHE = 'vault-picker-v68';
+const CACHE = 'vault-picker-v69';
 const SHELL = [
   './',
   './index.html',

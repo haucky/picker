@@ -1,7 +1,7 @@
 // KI im Review (✦ in der Kopfzeile): Erklären & korrigieren, Merkhilfe, Beispiel oder eigener Prompt zur aktuellen
 // Karte. Die Antwort erscheint in einem Panel von unten (fürs Handy: Daumen-Reichweite, scrollbar, Zurück-Geste
-// schließt). „Karte verbessern“ lässt die KI daraus eine überarbeitete Rückseite schreiben – als Änderungsansicht
-// (Diff); Übernehmen speichert (im Review rückgängig machbar), Anpassen öffnet den Vorschlag zum Bearbeiten.
+// schließt). „Karte verbessern“ lässt die KI nur das Wichtigste korrigieren (dein Wortlaut bleibt) – als
+// Änderungsansicht (Diff); Übernehmen speichert (im Review rückgängig machbar), Anpassen öffnet den Vorschlag zum Bearbeiten.
 import { h } from './dom.js';
 import { renderMarkdown } from './markdown.js';
 import { chat } from './llm.js';
@@ -36,12 +36,18 @@ export const ACTIONS = [
   },
 ];
 
-const IMPROVE = 'Überarbeite jetzt die Rückseite der Karte mit dem, was du oben geschrieben hast: Korrigiere Fehler, ' +
-  'gewichte wie empfohlen und ergänze nur knapp, was wirklich fehlt (bei Merkhilfe oder Beispiel: baue es kurz ein, ' +
-  'z. B. als eigenen Stichpunkt). Behalte Stil, Sprache und Format der Karte bei (Stichpunkte, Einrückung, ' +
-  'Hervorhebungen). Übernimm Bilder (![[…]], ![](…)), Links und Code- oder Mermaid-Blöcke unverändert. So knapp wie ' +
-  'möglich – es ist eine Lernkarte. Gib NUR die neue Rückseite aus: ohne Frage, ohne Überschrift, ohne Kommentar, ' +
-  'ohne Codeblock drumherum.';
+const IMPROVE = 'Übernimm jetzt nur das Wichtigste aus deinen Hinweisen in die Rückseite der Karte – als minimale ' +
+  'Korrektur, nicht als Neufassung:\n' +
+  '- Ändere nur, was sachlich falsch oder deutlich ungenau ist, und ergänze nur, was für das Verständnis wirklich ' +
+  'fehlt (bei Merkhilfe oder Beispiel: höchstens ein kurzer zusätzlicher Stichpunkt).\n' +
+  '- Alles andere bleibt Wort für Wort, wie es ist: mein Wortlaut, meine Formulierungen, Reihenfolge, Stichpunkte, ' +
+  'Einrückung, Hervorhebungen und Zeilenumbrüche. Nicht umformulieren, nicht glätten, nicht kürzen, nicht umsortieren, ' +
+  'keine Stilverbesserungen.\n' +
+  '- Eine Korrektur ändert möglichst wenige Wörter in der betroffenen Zeile; eine Ergänzung ist eine eigene, kurze ' +
+  'neue Zeile an passender Stelle.\n' +
+  '- Bilder (![[…]], ![](…)), Links und Code- oder Mermaid-Blöcke bleiben unverändert.\n' +
+  '- Gibt es nichts Wichtiges zu korrigieren, gib die Rückseite unverändert zurück.\n' +
+  'Gib NUR die vollständige Rückseite aus: ohne Frage, ohne Überschrift, ohne Kommentar, ohne Codeblock drumherum.';
 
 /** Karte als Text für den Prompt: Stapel, VL, Frage, Rückseite, eigene Antworten. */
 export function cardContext(card) {
@@ -173,6 +179,11 @@ function openSheet({ label, user, card, apply }) {
       (t) => body.replaceChildren(h('pre', { class: 'ai-proposal-raw' }, t)));
     if (text == null) return;
     proposal = unfence(text).trim();
+    if (proposal === card.back.trim()) {
+      showAnswer();
+      body.prepend(h('p', { class: 'ai-proposal-hint' }, 'Nichts Wichtiges zu korrigieren – die Karte bleibt, wie sie ist.'));
+      return;
+    }
     showProposal();
   };
   const showProposal = () => {
