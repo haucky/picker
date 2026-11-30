@@ -274,6 +274,32 @@ async function init() {
   showApp();
   core.setStatus(core.countLabel());
   core.sync();
+  core.watchPermission();
 }
+
+/**
+ * Leiste oben, sobald der Vault-Zugriff fehlt (überall sichtbar, auch im VL-Editor): Ohne Zugriff kann nichts
+ * gespeichert werden, und fragen darf der Browser nur nach einem Klick.
+ */
+function permissionBar() {
+  const bar = document.createElement('div');
+  bar.className = 'perm-bar';
+  bar.hidden = true;
+  bar.setAttribute('role', 'alert');
+  const text = document.createElement('span');
+  text.textContent = 'Kein Zugriff mehr auf den Vault – Speichern geht erst wieder nach dem Erlauben.';
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'btn small';
+  btn.textContent = 'Zugriff erlauben';
+  btn.addEventListener('click', async () => {
+    if (await core.hasPermission(true)) toast('Zugriff erlaubt ✓');
+    else toast('Zugriff wurde nicht erlaubt.', 4000);
+  });
+  bar.append(text, btn);
+  document.body.prepend(bar);
+  core.on('status', () => { bar.hidden = !core.needsPermission; });
+}
+permissionBar();
 
 init();

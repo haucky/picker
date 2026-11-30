@@ -79,6 +79,10 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .hint { color: var(--muted); font-size: .9rem; text-align: center; }
 .notice { padding: 14px 16px; border-radius: 12px; border: 1px solid var(--warn); color: var(--warn); }
 .notice p { margin: 6px 0 0; }
+.perm-bar { position: sticky; top: 0; z-index: 50; display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  padding: 8px 16px; background: var(--warn); color: var(--bg); font-size: .9rem; }
+.perm-bar[hidden] { display: none; }
+.perm-bar span { flex: 1 1 200px; }
 .backup-actions { display: flex; gap: 8px; margin-top: 10px; }
 
 /* Suche */

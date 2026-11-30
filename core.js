@@ -8,6 +8,7 @@ const CHANGE_LOG_FILE = 'changes.log';
 const LOG_OVERLAP = 60 * 1000;                     // Plugin schreibt gebündelt; Einträge können etwas später ankommen
 const FULL_SYNC_EVERY = 3 * 24 * 60 * 60 * 1000;   // spätestens alle 3 Tage vollständig abgleichen
 const SYNC_META_KEY = 'syncMeta';
+const PERMISSION_TIMEOUT = 60 * 1000;             // unbeantwortete Zugriffsanfrage gilt danach als abgelehnt
 const TAG_RE = /(?:^|[\s(,])#([\p{L}\p{N}_\-/]*[\p{L}_\-][\p{L}\p{N}_\-/]*)/gu;
 const DATE_TAG_RE = /^date\/(\d{4})[/-](\d{1,2})(?:[/-](\d{1,2}))?$/;
 
@@ -118,6 +119,7 @@ function makeNote({ path, size, mtime, text }) {
 /* ---------- IndexedDB ---------- */
 
 let dbPromise;
+let pendingPermission = null; // laufende requestPermission-Anfrage (siehe hasPermission)
 function db() {
   dbPromise ??= new Promise((resolve, reject) => {
     const open = indexedDB.open('vault-picker', 3);
@@ -224,16 +226,48 @@ export const core = {
     return true;
   },
 
+  /**
+   * Zugriff auf den Vault vorhanden? Mit `request` wird bei Bedarf gefragt (braucht einen Klick kurz davor). Gleichzeitige
+   * Anfragen teilen sich eine (mehrere parallele requestPermission-Aufrufe können in Chrome hängen bleiben), und eine
+   * Anfrage, die nicht beantwortet wird, gilt nach PERMISSION_TIMEOUT als abgelehnt.
+   */
   async hasPermission(request = false) {
     if (!this.vault) return false;
     const opts = { mode: 'readwrite' };
     let ok = (await this.vault.queryPermission(opts)) === 'granted';
-    if (!ok && request) ok = (await this.vault.requestPermission(opts)) === 'granted';
-    if (ok && this.needsPermission) {
-      this.needsPermission = false;
-      this.sync();
+    if (!ok && request) {
+      if (!pendingPermission) {
+        let timer;
+        pendingPermission = Promise.race([
+          this.vault.requestPermission(opts).then((r) => r === 'granted', () => false),
+          new Promise((resolve) => { timer = setTimeout(() => resolve(false), PERMISSION_TIMEOUT); }),
+        ]).finally(() => { clearTimeout(timer); pendingPermission = null; });
+      }
+      ok = await pendingPermission;
     }
+    this.setPermission(ok);
     return ok;
+  },
+
+  /** Merkt sich, ob Zugriff besteht; meldet Änderungen (Hinweis „Zugriff erlauben“) und gleicht nach Rückkehr ab. */
+  setPermission(ok) {
+    if (ok === !this.needsPermission) return;
+    this.needsPermission = !ok;
+    if (ok) { this.setStatus(this.countLabel()); this.sync(); } else this.setStatus(`${this.countLabel()} · Zugriff auf den Vault nötig`);
+  },
+
+  /**
+   * Prüft regelmäßig (alle 30 s und beim Zurückkehren in den Tab), ob der Vault-Zugriff noch da ist – Chrome entzieht
+   * ihn z. B. nach längerer Zeit im Hintergrund. Fragen darf nur ein Klick; dafür zeigt die App dann „Zugriff erlauben“.
+   */
+  watchPermission() {
+    const check = async () => {
+      if (!this.vault || document.hidden) return;
+      try { this.setPermission((await this.vault.queryPermission({ mode: 'readwrite' })) === 'granted'); } catch { /* egal */ }
+    };
+    document.addEventListener('visibilitychange', check);
+    window.addEventListener('focus', check);
+    setInterval(check, 30000);
   },
 
   /** Stand des letzten Abgleichs: { lastSync, lastFull, mode: 'log'|'full', changed, duration } */
@@ -573,7 +607,7 @@ export const core = {
 
   async requireAccess() {
     if (!(await this.hasPermission(true))) {
-      const err = new Error('Zugriff auf den Vault wurde nicht erlaubt');
+      const err = new Error('Kein Zugriff auf den Vault – oben „Zugriff erlauben“ antippen und im Browser bestätigen');
       err.name = 'NotAllowedError';
       throw err;
     }

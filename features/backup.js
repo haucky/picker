@@ -58,7 +58,32 @@ export function withTimeout(promise, ms, what = 'Dateizugriff') {
   return Promise.race([
     promise,
     new Promise((_, reject) => {
-      timer = setTimeout(() => reject(new Error(`${what} hängt (keine Antwort nach ${Math.round(ms / 1000)} s) – Vault-Zugriff prüfen`)), ms);
+      timer = setTimeout(() => {
+        const err = new Error(`${what} hängt (keine Antwort nach ${Math.round(ms / 1000)} s) – Vault-Zugriff prüfen`);
+        err.name = 'TimeoutError';
+        reject(err);
+      }, ms);
     }),
   ]).finally(() => clearTimeout(timer));
+}
+
+/**
+ * Für eine Folge von Dateizugriffen beim Speichern: `step(() => core.update(…))` mit Zeitlimit. Hängt ein Zugriff oder
+ * fehlt die Berechtigung, werden die übrigen gar nicht erst versucht (sonst dauert es bei 20 Fragen 20 × das Zeitlimit).
+ */
+export function createSteps(ms) {
+  let stuck = null;
+  return async (fn, what) => {
+    if (stuck) {
+      const err = new Error('nicht versucht: ' + stuck.message);
+      err.name = stuck.name;
+      throw err;
+    }
+    try {
+      return await withTimeout(fn(), ms, what);
+    } catch (err) {
+      if (err.name === 'TimeoutError' || err.name === 'NotAllowedError') stuck = err;
+      throw err;
+    }
+  };
 }

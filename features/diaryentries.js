@@ -4,7 +4,7 @@
 // Kein Review-Status und keine study-order. Gespeicherte Einträge zeigen verwandte Fragen (↔ N, conflicts.js).
 // Einträge, die sich nicht verlustfrei als Dokument darstellen lassen (Inhalt mit Zeilen, die als Frage gelten
 // würden, gleicher Name wie ein anderer Eintrag), bleiben draußen und werden darunter aufgeführt.
-import { withTimeout } from './backup.js';
+import { createSteps } from './backup.js';
 import { h } from './dom.js';
 import { createQuestionEditor, createIssues } from './qeditor.js';
 import { createConflicts } from './conflicts.js';
@@ -143,12 +143,14 @@ async function save() {
 
   busy = true;
   update();
+  const step = createSteps(30000);
   try {
+    await core.requireAccess(); // zuerst, noch direkt nach dem Klick
     // Wurde etwas außerhalb geändert (Obsidian Sync, anderer Tab)?
     const touched = [...updates, ...deletes].map((c) => ed.originals.find((o) => o.path === c.path)).filter(Boolean);
     const changed = (await Promise.all(touched.map(async (o) => {
       try {
-        return (await withTimeout(core.read(o.path), 30000, 'Lesen')) !== o.text ? o.title : null;
+        return (await step(() => core.read(o.path), 'Lesen')) !== o.text ? o.title : null;
       } catch (err) {
         if (err.name !== 'NotFoundError') throw err;
         return o.title + ' (gelöscht)';
@@ -164,11 +166,10 @@ async function save() {
         try { await fn(c); done[key]++; } catch (err) { if (err.name !== 'NotFoundError') fail.push(`${c.title}: ${err.message}`); }
       }
     };
-    const T = (p) => withTimeout(p, 30000);
-    await run(deletes, (d) => T(core.trash(d.path)), 'deleted');
-    await run(updates, (u) => T(core.update(u.path, u.text)), 'updated');
-    await run(merges, (m) => T(core.update(m.path, (cur) => applyMerge(cur, m))), 'merged');
-    await run(creates, (c) => T(core.create(c.path, c.text)), 'created');
+    await run(deletes, (d) => step(() => core.trash(d.path)), 'deleted');
+    await run(updates, (u) => step(() => core.update(u.path, u.text)), 'updated');
+    await run(merges, (m) => step(() => core.update(m.path, (cur) => applyMerge(cur, m))), 'merged');
+    await run(creates, (c) => step(() => core.create(c.path, c.text)), 'created');
     const summary = [
       done.updated && `${done.updated} geändert`, done.created && `${done.created} neu`, done.deleted && `${done.deleted} gelöscht`,
       done.merged && `${done.merged} als Antwort angehängt`,

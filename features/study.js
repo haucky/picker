@@ -5,7 +5,7 @@ import { createQuestionEditor, createIssues, questionLines, popMenu, closeMenu }
 import { createConflicts } from './conflicts.js';
 import { printVL, exportName, withoutTodos } from './export.js';
 import { openDiagramDialog, openTimelineDialog, isTimelineTitle } from './aidiagram.js';
-import { keepBackup, getBackup, dropBackup, backupTime, withTimeout } from './backup.js';
+import { keepBackup, getBackup, dropBackup, backupTime, createSteps } from './backup.js';
 import {
   CONFIG_PATH, parseDecks, inDeck, isConfig, today, dayToGerman, reviewState, nextReviewState, countStates, setVLTitle,
 } from './srs.js';
@@ -710,12 +710,15 @@ async function save() {
   busy = true;
   update();
   const ed0 = ed;
+  const step = createSteps(SAVE_TIMEOUT);
   try {
+    // zuerst (noch direkt nach dem Klick) den Vault-Zugriff sicherstellen – sonst fragt jeder Dateizugriff einzeln
+    await core.requireAccess();
     // Wurde etwas außerhalb geändert (Obsidian Sync, anderer Tab)?
     const touched = [...updates, ...deletes, ...moves.map((m) => ({ path: m.from }))].map((c) => ed0.originals.find((o) => o.path === c.path));
     const changed = (await Promise.all(touched.map(async (o) => {
       try {
-        return (await withTimeout(core.read(o.path), SAVE_TIMEOUT, 'Lesen')) !== o.text ? o.title : null;
+        return (await step(() => core.read(o.path), 'Lesen')) !== o.text ? o.title : null;
       } catch (err) {
         if (err.name !== 'NotFoundError') throw err;
         return o.title + ' (gelöscht)';
@@ -729,7 +732,7 @@ async function save() {
     // Erst löschen (frei gewordene Namen, z. B. bei geänderter Groß-/Kleinschreibung), dann ändern, dann anlegen.
     for (const d of deletes) {
       try {
-        await withTimeout(core.trash(d.path), SAVE_TIMEOUT);
+        await step(() => core.trash(d.path));
         ed0.originals = ed0.originals.filter((o) => o.path !== d.path);
         done.deleted++;
       } catch (err) {
@@ -740,8 +743,8 @@ async function save() {
     // Umbenennen: neue Datei mit dem bisherigen Inhalt (Frontmatter, Tags), dann die alte entfernen
     for (const m of moves) {
       try {
-        await withTimeout(core.create(m.path, m.text), SAVE_TIMEOUT);
-        await withTimeout(core.remove(m.from), SAVE_TIMEOUT);
+        await step(() => core.create(m.path, m.text));
+        await step(() => core.remove(m.from));
         ed0.originals = ed0.originals.filter((o) => o.path !== m.from);
         ed0.originals.push({ path: m.path, title: m.title, text: m.text });
         done.moved++;
@@ -751,7 +754,7 @@ async function save() {
     }
     for (const u of updates) {
       try {
-        await withTimeout(core.update(u.path, u.text), SAVE_TIMEOUT);
+        await step(() => core.update(u.path, u.text));
         ed0.originals.find((o) => o.path === u.path).text = u.text;
         done.updated++;
       } catch (err) {
@@ -761,7 +764,7 @@ async function save() {
     // Zusammenführen mit Fragen, die es schon gibt (andere VLs): an die vorhandene Notiz anhängen
     for (const m of merges) {
       try {
-        await withTimeout(core.update(m.path, (cur) => applyMerge(cur, m, ed0.tags)), SAVE_TIMEOUT);
+        await step(() => core.update(m.path, (cur) => applyMerge(cur, m, ed0.tags)));
         done.merged++;
       } catch (err) {
         fail.push(`${m.title}: ${err.message}`);
@@ -769,7 +772,7 @@ async function save() {
     }
     for (const c of creates) {
       try {
-        await withTimeout(core.create(c.path, c.text), SAVE_TIMEOUT);
+        await step(() => core.create(c.path, c.text));
         ed0.originals.push({ path: c.path, title: c.title, text: c.text });
         done.created++;
       } catch (err) {
