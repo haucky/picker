@@ -21,6 +21,7 @@ Unten wechselst du zwischen den Modulen **Home** (mit der Suche), **Study**, **R
 - Getippter Text wird mit Dateinamen und Inhalt aller Notizen abgeglichen (Teilstring, ohne Groß-/Kleinschreibung; mehrere Wörter müssen alle vorkommen). Treffer im Namen stehen oben, darunter ein Textausschnitt mit markierter Fundstelle. Enter öffnet den ersten Treffer.
 - Treffer antippen → Notiz bearbeiten → **Speichern** schreibt die Datei direkt zurück. Die Android-Zurück-Geste führt zurück zu Home (mit Warnung bei ungespeicherten Änderungen).
 - `.obsidian/`, `.trash/` und `.git/` werden ignoriert.
+- Läuft ein Abgleich länger als einen Moment, zeigt in jedem Tab eine dünne Linie ganz oben mit „Abgleich 40 %“ den Fortschritt – man kann währenddessen schon im Review oder in Study arbeiten.
 
 ### Diary → Schreiben
 
@@ -188,7 +189,9 @@ Notizen ohne diese Felder sind „neu“; die Felder werden beim ersten Bewerten
 - Titel antippen öffnet die Notiz, **Antwort zeigen** deckt die Rückseite auf. Eigene Antworten (`::TT.MM.JJJJ::`-Blöcke) stehen eingeklappt darunter.
 - **✍️ Antwort notieren** hängt `::TT.MM.JJJJ::` + `- Antwort` ans Dateiende (wie „New Answer“ im Obsidian-Snippet).
 - **Listen-Fragen:** `#n/4` hinter der Frage (bzw. in der Tag-Zeile) heißt „4 Punkte erwartet“ – das steht unter der Frage, und beim Antwort-Notieren zählt ein kleiner Zähler „3 / 4“ mit (eine nicht leere Zeile = ein Punkt). In den Tag-Vorschlägen erscheinen `#n/…` erst, wenn man `#n/` tippt.
-- **Schwer / Gut / Leicht** zeigen den nächsten Abstand und schreiben sofort in die Datei. **↶ Rückgängig** stellt die letzte Bewertung wieder her (nur, wenn die Datei seitdem nicht geändert wurde). **↷ Überspringen** lässt die Karte unverändert. **⊘ Aussortieren** setzt den Review-Status auf *nicht abfragen* (z. B. für Orga-Fragen; rückgängig machbar, im Study-Editor wieder änderbar).
+- **Schwer / Gut / Leicht** zeigen den nächsten Abstand und schreiben sofort in die Datei. **↶ Rückgängig** stellt die letzte Bewertung wieder her (nur, wenn die Datei seitdem nicht geändert wurde). **↷ Überspringen** lässt die Karte unverändert. **⊘ Aussortieren** setzt den Review-Status auf *nicht abfragen* (z. B. für Orga-Fragen; rückgängig machbar, im Study-Editor wieder änderbar). Das geht auch bei Karten mit festem Intervall: `#review/…` und `#reviewed/…` bleiben stehen, die Notiz kommt aber in keinem Review mehr vor (zurückholen: Zeile `review-state: skip` in der Frontmatter löschen).
+- **✎ neben der Frage** benennt sie um, ohne die Sitzung zu verlassen: Die Datei bekommt den neuen Namen, Inhalt, Lernstand und Status bleiben, `[[Links]]` (auch mit `|Alias` oder `#Abschnitt`) und Markdown-Links in anderen Notizen werden angepasst (vorher Rückfrage mit den betroffenen Notizen). Die Karte bleibt an ihrer Stelle, eine aufgedeckte Antwort bleibt aufgedeckt. Fragen aus einem Stapel müssen dabei gültige Frage-Zeilen bleiben (wie im Study-Editor).
+- **Bilder** auf der Rückseite werden schon gesucht, sobald die Karte (und die nächste) erscheint. Wo welches Bild liegt, merkt sich die App dauerhaft (Liste aller Anhänge, wird beim vollständigen Abgleich mit erstellt); eingefügte Bilder findet sie direkt in `images/`.
 - Fällige Karten kommen zuerst (am längsten überfällige oben), danach neue: älteste VL (`#date/…`) zuerst, innerhalb einer VL in der Reihenfolge aus dem Study-Editor (`study-order`).
 - Tastatur am Laptop: Leertaste/Enter = Antwort zeigen, 1/2/3 = Schwer/Gut/Leicht, Enter = Erledigt (bisheriges Intervall), 1–7 = Erledigt mit Intervall aus der Auswahl, u = Rückgängig.
 

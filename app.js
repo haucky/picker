@@ -310,4 +310,36 @@ function permissionBar() {
 }
 permissionBar();
 
+/**
+ * Abgleich-Fortschritt als kleine Pille oben rechts – in jedem Tab, damit man währenddessen schon im Review
+ * oder in Study weiterarbeiten kann (auf Home steht der Stand zusätzlich unten).
+ */
+function syncPill() {
+  const pill = document.createElement('div');
+  pill.className = 'sync-pill';
+  pill.hidden = true;
+  pill.setAttribute('role', 'status');
+  const label = document.createElement('span');
+  const bar = document.createElement('span');
+  bar.className = 'sync-pill-bar';
+  const fill = document.createElement('span');
+  bar.append(fill);
+  pill.append(label, bar);
+  document.body.append(pill);
+  let timer = 0;
+  const render = () => {
+    const pr = core.syncProgress;
+    label.textContent = pr ? `Abgleich ${Math.round((pr.done / pr.total) * 100)} %` : 'Abgleich …';
+    bar.classList.toggle('indeterminate', !pr);
+    fill.style.width = pr ? `${(pr.done / pr.total) * 100}%` : '';
+  };
+  core.on('status', ({ syncing }) => {
+    if (!syncing) { clearTimeout(timer); timer = 0; pill.hidden = true; return; }
+    if (!pill.hidden) { render(); return; }
+    // kurze Abgleiche (übers Log, meist < 1 s) nicht aufblitzen lassen; danach mit dem jeweils neuesten Stand
+    timer ||= setTimeout(() => { timer = 0; if (core.syncing) { render(); pill.hidden = false; } }, 800);
+  });
+}
+syncPill();
+
 init();

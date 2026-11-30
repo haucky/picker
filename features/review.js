@@ -13,6 +13,8 @@ import { studyOrder } from './studydoc.js';
 import { relatedTo } from './similar.js';
 import { relatedRows } from './related.js';
 import { openPeek, closePeek } from './peek.js';
+import { checkTitle, affectedNotes, renameNote } from './rename.js';
+import { createSteps } from './backup.js';
 
 const RESPONSE_LABEL = { hard: 'Schwer', good: 'Gut', easy: 'Leicht' };
 // Auswahl beim Erledigen fester Intervalle; die gewählte wird zum neuen Intervall der Notiz.
@@ -170,7 +172,7 @@ function startSession(key, title) {
   const cards = cardsFor(key, buildCards(core.list(), decks(), today()));
   const queue = queueOf(cards);
   if (!queue.length) return;
-  session = { key, title, queue, index: 0, revealed: false, answering: false, editingInterval: false, history: [], rated: 0 };
+  session = { key, title, queue, index: 0, revealed: false, answering: false, editingInterval: false, renaming: false, history: [], rated: 0 };
   overviewEl.hidden = true;
   sessionEl.hidden = false;
   history.pushState({ review: true }, '');
@@ -293,7 +295,10 @@ function renderCard() {
   const parts = [
     header,
     badge(card),
-    h('button', { type: 'button', class: 'card-front', onclick: () => ui.openNote(note.path) }, note.title + '?'),
+    session.renaming ? renameBox(card, note) : h('div', { class: 'card-front-row' },
+      h('button', { type: 'button', class: 'card-front', onclick: () => ui.openNote(note.path) }, note.title + '?'),
+      h('button', { type: 'button', class: 'icon-btn card-rename', 'aria-label': 'Frage umbenennen', title: 'Frage umbenennen (Lernstand bleibt)',
+        onclick: () => { session.renaming = true; renderCard(); } }, '✎')),
   ];
   const expected = expectedItems(note.tags); // #n/4: so viele Punkte soll die Antwort haben
   if (expected) parts.push(h('div', { class: 'card-expected' }, `${expected} Punkte erwartet`));
@@ -317,6 +322,75 @@ function renderCard() {
   }
   parts.push(actions(card));
   sessionEl.replaceChildren(...parts);
+  // Bilder der aktuellen und der nächsten Karte schon suchen, bevor die Rückseite aufgedeckt wird
+  prefetchImages(card.path);
+  const next = session.queue[session.index + 1];
+  if (next) prefetchImages(next.path);
+}
+
+const IMG_LINK_RE = /!\[\[([^\]|#]+)[^\]]*\]\]|!\[[^\]]*\]\(<?([^)\s>]+)/g;
+const prefetched = new Set();
+
+/** Sucht die Bilder einer Notiz im Hintergrund (Pfad bleibt gemerkt), damit die Rückseite sie sofort zeigt. */
+function prefetchImages(path) {
+  const note = core.get(path);
+  if (!note || prefetched.has(path + note.mtime)) return;
+  prefetched.add(path + note.mtime);
+  for (const m of note.text.matchAll(IMG_LINK_RE)) {
+    let link = m[1] || m[2];
+    if (/^[a-z]+:/i.test(link)) continue; // Web-Bilder lädt der Browser selbst
+    try { link = decodeURIComponent(link); } catch { /* so lassen */ }
+    core.resolveAttachment(link, path)
+      .then((p) => p && core.fileHandle(p)).then((h) => h && h.getFile()).catch(() => {});
+  }
+}
+
+/**
+ * Frage umbenennen, ohne die Sitzung zu verlassen: Datei bekommt den neuen Namen (Lernstand, Status, Antworten bleiben),
+ * [[Links]] in anderen Notizen ziehen mit (vorher Rückfrage mit Anzahl). Karte bleibt an ihrer Stelle, aufgedeckt bleibt aufgedeckt.
+ */
+function renameBox(card, note) {
+  const input = h('input', { type: 'text', class: 'card-rename-input', value: note.title, 'aria-label': 'Neue Frage', enterkeyhint: 'done' });
+  const msg = h('p', { class: 'card-rename-msg', hidden: true });
+  const cancel = () => { session.renaming = false; renderCard(); };
+  const ok = async () => {
+    if (busy) return;
+    const check = checkTitle(core, card.path, input.value, { question: card.kind === 'sr' });
+    if (check.error) { msg.textContent = check.error; msg.hidden = false; input.focus(); return; }
+    if (check.same) { cancel(); return; }
+    const affected = affectedNotes(core, card.path, check.oldTitle, check.title);
+    if (affected.length && !confirm(`„${check.oldTitle}?“ → „${check.title}?“\n\n` +
+      `Links in ${affected.length === 1 ? '1 Notiz werden' : affected.length + ' Notizen werden'} angepasst:\n` +
+      affected.slice(0, 10).map((n) => '• ' + n.title).join('\n') + (affected.length > 10 ? `\n… und ${affected.length - 10} weitere` : '') +
+      '\n\nUmbenennen?')) return;
+    busy = true;
+    const old = card.path;
+    try {
+      const res = await renameNote(core, old, check, { step: createSteps(30000) });
+      // Sitzung auf den neuen Pfad umstellen (Warteschlange, Rückgängig)
+      for (const c of session.queue) if (c.path === old) c.path = res.path;
+      for (const e of session.history) if (e.path === old) e.path = res.path;
+      session.renaming = false;
+      if (res.failed.length) alert(`Umbenannt, aber nicht alle Links angepasst (${res.relinked} ok):\n\n` + res.failed.join('\n'));
+      else ui.toast('Umbenannt ✓' + (res.relinked ? ` · Links in ${res.relinked} Notiz${res.relinked === 1 ? '' : 'en'} angepasst` : ''));
+    } catch (err) {
+      msg.textContent = 'Umbenennen fehlgeschlagen: ' + err.message;
+      msg.hidden = false;
+      return;
+    } finally {
+      busy = false;
+    }
+    renderCard();
+  };
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); ok(); }
+    if (e.key === 'Escape') { e.preventDefault(); cancel(); }
+  });
+  setTimeout(() => { input.focus(); input.select(); });
+  return h('div', { class: 'card-rename-box' }, input, msg,
+    h('div', { class: 'card-rename-actions' },
+      h('button', { type: 'button', class: 'btn small', onclick: cancel }, 'Abbrechen'),
+      h('button', { type: 'button', class: 'btn small', onclick: ok }, 'Umbenennen')));
 }
 
 /**
@@ -397,9 +471,9 @@ function actions(card) {
   return h('div', { class: 'card-actions' },
     card ? h('button', { type: 'button', class: 'link', onclick: () => ui.openNote(card.path) }, '✏️ Bearbeiten') : null,
     card ? h('button', { type: 'button', class: 'link', onclick: skip }, '↷ Überspringen') : null,
-    card && card.kind === 'sr'
-      ? h('button', { type: 'button', class: 'link', onclick: retire, title: 'Review-Status „nicht abfragen“ (wieder änderbar im Study-Editor)' }, '⊘ Aussortieren')
-      : null,
+    card ? h('button', { type: 'button', class: 'link', onclick: retire, title: card.kind === 'sr'
+      ? 'Review-Status „nicht abfragen“ (wieder änderbar im Study-Editor)'
+      : 'Review-Status „nicht abfragen“ – Intervall-Tags bleiben stehen (zurück: Zeile review-state: skip in der Frontmatter löschen)' }, '⊘ Aussortieren') : null,
     session.history.length ? h('button', { type: 'button', class: 'link', onclick: undo }, '↶ Rückgängig') : null);
 }
 
@@ -414,6 +488,7 @@ function advance() {
   session.revealed = false;
   session.answering = false;
   session.editingInterval = false;
+  session.renaming = false;
   window.scrollTo(0, 0);
   renderCard();
 }
@@ -523,6 +598,7 @@ async function undo() {
       session.revealed = last.revealed ?? last.rated;
       session.answering = false;
       session.editingInterval = false;
+      session.renaming = false;
       const card = current();
       if (card && card.kind === 'fixed') refreshFixed(card, last.before);
       renderCard();

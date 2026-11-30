@@ -300,6 +300,15 @@ mark { background: var(--mark); color: inherit; border-radius: 3px; }
   display: block; width: 100%; border: 0; background: transparent; padding: 8px 0 0;
   font-size: 1.5rem; font-weight: 600; text-align: center; line-height: 1.3; overflow-wrap: anywhere;
 }
+.card-front-row { position: relative; }
+.card-front-row .card-front { padding-left: 40px; padding-right: 40px; }
+.card-rename { position: absolute; right: -8px; top: 4px; font-size: 1rem; color: var(--muted); opacity: .7; }
+.card-rename:hover, .card-rename:focus-visible { opacity: 1; }
+.card-rename-box { display: flex; flex-direction: column; gap: 8px; padding-top: 8px; }
+.card-rename-input { font: inherit; font-size: 1.2rem; font-weight: 600; padding: 8px 10px; border-radius: 10px;
+  border: 1px solid var(--accent); background: var(--bg); color: inherit; }
+.card-rename-msg { margin: 0; color: var(--red); font-size: .85rem; }
+.card-rename-actions { display: flex; gap: 8px; justify-content: flex-end; }
 .card-path { color: var(--muted); font-size: .75rem; text-align: center; overflow-wrap: anywhere; margin-top: -8px; }
 .review-session > .link.accent { align-self: center; }
 .btn.reveal { margin-top: 8px; }
@@ -968,3 +977,14 @@ body.peek-open .panel { padding-bottom: calc(58dvh + 24px); } /* Editor lässt s
 
 /* ✦ KI für die ganze VL (Study, Leiste im VL-Editor) */
 .bar .vl-ai { color: var(--accent); font-size: 1.15rem; }
+
+/* Abgleich-Fortschritt (app.js, syncPill): dünne Linie ganz oben über allen Tabs, kleines Label oben in der Mitte */
+.sync-pill { position: fixed; top: 0; left: 0; right: 0; z-index: 60; pointer-events: none; height: 0; }
+.sync-pill[hidden] { display: none; }
+.sync-pill > span:first-child { position: absolute; top: 3px; left: 50%; transform: translateX(-50%); padding: 1px 8px 2px;
+  border-radius: 0 0 8px 8px; font-size: .7rem; line-height: 1.3; white-space: nowrap;
+  background: var(--surface); color: var(--muted); border: 1px solid var(--line); border-top: 0; }
+.sync-pill-bar { position: absolute; top: 0; left: 0; right: 0; height: 3px; background: var(--line); overflow: hidden; }
+.sync-pill-bar > span { position: absolute; top: 0; bottom: 0; left: 0; background: var(--accent); transition: width .3s; }
+.sync-pill-bar.indeterminate > span { width: 30%; animation: sync-slide 1.2s ease-in-out infinite; }
+@keyframes sync-slide { from { left: -30%; } to { left: 100%; } }

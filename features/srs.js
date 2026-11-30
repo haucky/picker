@@ -335,7 +335,8 @@ export const isConfig = (path) => path.toLowerCase() === CONFIG_PATH.toLowerCase
 
 /**
  * Alle Karten am Tag `day`. Feste Intervalle haben Vorrang: eine Notiz mit #review/<intervall>
- * ist nie zusätzlich eine SR-Karte. Aus den Stapeln zählen nur Notizen mit Review-Status ready.
+ * ist nie zusätzlich eine SR-Karte. Aus den Stapeln zählen nur Notizen mit Review-Status ready;
+ * Notizen mit Status skip (aussortiert) kommen gar nicht vor – auch nicht mit festem Intervall.
  * Karte: { path, kind: 'sr'|'fixed', decks: [Index], isNew, due, overdue, interval, unseeded }
  */
 export function buildCards(notes, decks, day) {
@@ -344,6 +345,7 @@ export function buildCards(notes, decks, day) {
     if (isConfig(n.path)) continue;
     const iv = fixedInterval(n.tags);
     if (iv) {
+      if (reviewState(n.text) === 'skip') continue;
       const last = reviewedDay(n.tags);
       const due = last == null ? day : addInterval(last, iv);
       cards.push({ path: n.path, kind: 'fixed', decks: [], interval: iv, isNew: false,

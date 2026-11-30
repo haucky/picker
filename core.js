@@ -8,6 +8,8 @@ const CHANGE_LOG_FILE = 'changes.log';
 const LOG_OVERLAP = 60 * 1000;                     // Plugin schreibt gebündelt; Einträge können etwas später ankommen
 const FULL_SYNC_EVERY = 3 * 24 * 60 * 60 * 1000;   // spätestens alle 3 Tage vollständig abgleichen
 const SYNC_META_KEY = 'syncMeta';
+const ATTACH_KEY = 'attachIndex';               // Dateiname (klein) -> Pfade aller Nicht-Notizen, siehe resolveAttachment
+const IMAGE_DIR = 'images';                      // dorthin legt die App eingefügte Bilder (app.js)
 const FS_STUCK_TIMEOUT = 8 * 1000;               // so lange darf queryPermission dauern
 const PERMISSION_TIMEOUT = 60 * 1000;             // unbeantwortete Zugriffsanfrage gilt danach als abgelehnt
 const TAG_RE = /(?:^|[\s(,])#([\p{L}\p{N}_\-/]*[\p{L}_\-][\p{L}\p{N}_\-/]*)/gu;
@@ -155,7 +157,31 @@ const persist = (puts, dels = []) => tx('notes', 'readwrite', (s) => {
 
 const listeners = { change: new Set(), status: new Set() };
 const handles = new Map(); // path -> FileSystemFileHandle
-const attachments = { index: null, at: 0, loading: null }; // Dateiname (klein) -> [Pfade], für Bilder
+const attachments = { index: null, at: 0, loading: null, stored: null, resolved: new Map() }; // siehe resolveAttachment
+
+/** Anhang-Index aus einer Dateiliste (ohne Notizen) setzen und dauerhaft speichern. */
+function setAttachments(files) {
+  const index = new Map();
+  for (const f of files) {
+    const k = f.name.toLowerCase();
+    if (!index.has(k)) index.set(k, []);
+    index.get(k).push(f.path);
+    if (f.handle) handles.set(f.path, f.handle);
+  }
+  attachments.index = index;
+  attachments.at = Date.now();
+  attachments.resolved.clear();
+  tx('kv', 'readwrite', (s) => s.put({ at: attachments.at, entries: [...index] }, ATTACH_KEY)).catch(() => {});
+}
+
+/** Gespeicherten Anhang-Index einmal laden (falls im Speicher noch keiner ist). */
+function loadAttachments(core) {
+  if (attachments.index) return Promise.resolve();
+  attachments.stored ??= core.kv.get(ATTACH_KEY).then((v) => {
+    if (v && !attachments.index) { attachments.index = new Map(v.entries); attachments.at = v.at; }
+  }).catch(() => {});
+  return attachments.stored;
+}
 let syncRun = 0;
 
 export const core = {
@@ -172,9 +198,13 @@ export const core = {
   on(event, fn) { listeners[event].add(fn); return () => listeners[event].delete(fn); },
   emit(event, data) { for (const fn of listeners[event]) fn(data); },
 
-  setStatus(text) {
+  /** Fortschritt des laufenden Abgleichs: { done, total } oder null (unbekannt, z. B. beim Abgleich übers Log). */
+  syncProgress: null,
+
+  setStatus(text, progress = null) {
     this.statusText = text;
-    this.emit('status', { text, needsPermission: this.needsPermission, syncing: this.syncing });
+    this.syncProgress = this.syncing ? progress : null;
+    this.emit('status', { text, needsPermission: this.needsPermission, syncing: this.syncing, progress: this.syncProgress });
   },
   countLabel() {
     const n = this.notes.size;
@@ -223,7 +253,9 @@ export const core = {
       this.syncing = false;
       this.notes.clear();
       handles.clear();
-      attachments.index = null;
+      Object.assign(attachments, { index: null, at: 0, stored: Promise.resolve() });
+      attachments.resolved.clear();
+      await this.kv.del(ATTACH_KEY).catch(() => {});
       await tx('notes', 'readwrite', (s) => s.clear());
       this.syncMeta = null;
       await this.kv.del(SYNC_META_KEY);
@@ -361,8 +393,11 @@ export const core = {
   /** Vollständiger Abgleich: prüft jede Datei (Größe/Änderungsdatum). Gibt die Zahl geänderter Dateien zurück. */
   async fullScan(run) {
     const first = this.notes.size === 0;
-    const found = await listFiles(this.vault, '', []);
+    // alle Dateien in einem Durchgang: Notizen abgleichen, den Rest als Anhang-Index merken (Bilder im Review)
+    const all = await listFiles(this.vault, '', [], true);
     if (run !== syncRun) return 0;
+    const found = all.filter((f) => f.name.toLowerCase().endsWith('.md'));
+    setAttachments(all.filter((f) => !f.name.toLowerCase().endsWith('.md')));
     const seen = new Set();
     let pending = [];
     let changed = 0;
@@ -391,7 +426,8 @@ export const core = {
           if (pending.length >= 200) await flush();
         }
         if (++done % 100 === 0) {
-          this.setStatus(first ? `Indexiere ${done} / ${found.length} …` : `${this.countLabel()} · prüfe ${done} / ${found.length} …`);
+          this.setStatus(first ? `Indexiere ${done} / ${found.length} …` : `${this.countLabel()} · prüfe ${done} / ${found.length} …`,
+            { done, total: found.length });
         }
       }
     };
@@ -547,34 +583,44 @@ export const core = {
    * Löst einen Link auf einen Anhang auf wie Obsidian: Pfad relativ zur Notiz, ab Vault-Wurzel,
    * sonst irgendwo im Vault per Dateiname (kürzester Pfad). Gibt den Pfad oder null zurück.
    */
+  /**
+   * Pfad eines Anhangs (Bild) zu einem Link in `fromPath`. Reihenfolge: neben der Notiz, ab Vault-Wurzel, im Ordner
+   * für eingefügte Bilder, dann über den Anhang-Index (Dateiname → Pfade). Der Index wird beim vollständigen Abgleich
+   * mit aufgebaut und dauerhaft gespeichert – früher wurde dafür nach jedem App-Start der ganze Vault aufgelistet,
+   * was auf Android lange dauert. Neu aufgelistet wird nur, wenn ein Name fehlt und der Index älter als 1 min ist.
+   */
   async resolveAttachment(link, fromPath) {
     const clean = link.split(/[#|]/)[0].trim().replace(/^\/+/, '');
     if (!clean) return null;
     const dir = fromPath.includes('/') ? fromPath.slice(0, fromPath.lastIndexOf('/')) : '';
+    const key = dir + '\n' + clean;
+    if (attachments.resolved.has(key)) return attachments.resolved.get(key);
+    const name = clean.split('/').at(-1).toLowerCase();
+    const remember = (p) => { if (p) attachments.resolved.set(key, p); return p; };
+    // schon bekannt (Index aus dem Speicher): ohne Dateizugriff
+    await loadAttachments(this);
+    const find = () => {
+      const list = attachments.index?.get(name) || [];
+      const want = clean.toLowerCase();
+      return list.find((p) => p.toLowerCase() === want || p.toLowerCase().endsWith('/' + want)) ||
+        [...list].sort((a, b) => a.length - b.length)[0] || null;
+    };
+    if (!clean.includes('/') && find()) return remember(find());
     const tries = [];
     if (dir) tries.push(normalizePath(dir + '/' + clean));
     tries.push(normalizePath(clean));
+    if (!clean.includes('/')) tries.push(normalizePath(IMAGE_DIR + '/' + clean));
     for (const p of tries) {
       if (!p) continue;
-      try { await this.fileHandle(p); return p; } catch { /* weiter */ }
+      try { await this.fileHandle(p); return remember(p); } catch { /* weiter */ }
     }
-    const name = clean.split('/').at(-1).toLowerCase();
-    const find = () => [...(attachments.index?.get(name) || [])].sort((a, b) => a.length - b.length)[0] || null;
-    if (!attachments.index || (!find() && Date.now() - attachments.at > 60 * 1000)) {
-      attachments.loading ??= listFiles(this.vault, '', [], true).then((files) => {
-        const index = new Map();
-        for (const f of files) {
-          const k = f.name.toLowerCase();
-          if (!index.has(k)) index.set(k, []);
-          index.get(k).push(f.path);
-          if (!f.path.toLowerCase().endsWith('.md')) handles.set(f.path, f.handle);
-        }
-        attachments.index = index;
-        attachments.at = Date.now();
-      }).finally(() => { attachments.loading = null; });
+    if (!find() && Date.now() - attachments.at > 60 * 1000) {
+      attachments.loading ??= listFiles(this.vault, '', [], true)
+        .then((files) => setAttachments(files.filter((f) => !f.name.toLowerCase().endsWith('.md'))))
+        .finally(() => { attachments.loading = null; });
       await attachments.loading;
     }
-    return find();
+    return remember(find());
   },
 
   /** Object-URL für eine Datei im Vault (z. B. Bild). Mit URL.revokeObjectURL wieder freigeben. */
