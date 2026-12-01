@@ -1035,3 +1035,18 @@ body.peek-open .panel { padding-bottom: calc(58dvh + 24px); } /* Editor lässt s
 .ai-split-back { font: inherit; font-size: .95rem; line-height: 1.4; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line);
   background: var(--surface); color: inherit; resize: vertical; min-height: 64px; }
 .ai-split-title:focus, .ai-split-back:focus, .ai-choice:focus { outline: none; border-color: var(--accent); }
+
+/* Listen-Marker (- [*] Merke, - [!] wichtig, - [e] Beispiel) wie im Obsidian-Theme „Minimal“ – Editor, Review, PDF */
+.list-marker { display: inline-block; width: 1.15em; text-align: center; font-weight: 600; line-height: 1;
+  font-family: system-ui, -apple-system, "Segoe UI", sans-serif; font-variant-emoji: text; }
+.list-marker.star { color: var(--yellow, #b58900); }
+.list-marker.warn { color: var(--orange, #cb4b16); }
+.list-marker.example { color: var(--violet, #6c71c4); }
+.md li.marked { list-style: none; margin-left: -20px; }
+.md li.marked > .list-marker { margin-right: .15em; }
+.md-editor .list-marker { margin-right: .3em; }
+.print-doc .md li.marked > .list-marker { color: #000; }
+
+/* Pfeile (Smart Typography): in Systemschriften klein und tief – etwas größer, auf Höhe der Kleinbuchstaben */
+.sym-arrow { font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; font-size: 1.15em; line-height: 0;
+  position: relative; top: -.04em; font-weight: 500; }

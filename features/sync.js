@@ -3,6 +3,7 @@
 import { h } from './dom.js';
 import { THEMES, getTheme, setTheme } from './theme.js';
 import { exportName, setExportName } from './export.js';
+import { typographyOn, setTypographyOn } from './typography.js';
 import {
   apiKey, setApiKey, chat, listModels, listLocalModels, TIERS, TIER_LABEL, DEFAULT_LOCAL_URL, DEFAULT_LOCAL,
   DEFAULT_TINFOIL, localOn, setLocalOn, localUrl, setLocalUrl, localModel, setLocalModel, tinfoilOn, setTinfoilOn,
@@ -441,6 +442,8 @@ export default {
       h('h2', { class: 'section' }, 'Darstellung'),
       themeRow(),
       h('p', { class: 'hint left' }, 'Solarized hell/dunkel. „Automatisch“ folgt der Einstellung des Handys.'),
+      toggle('Smart Typography beim Tippen', typographyOn(), (on) => { setTypographyOn(on); ui.toast('Gilt für neu geöffnete Editoren'); }),
+      h('p', { class: 'hint left' }, '-> → · <- ← · >= ≥ · <= ≤ · /= ≠ · ... … · -- – · –- — · "…" „…“ · geht\'s geht’s. Backspace direkt danach macht es rückgängig; in Code nie.'),
       h('h2', { class: 'section' }, 'Abgleich'),
       info,
       h('div', { class: 'btn-row' }, btnSync, btnFull),

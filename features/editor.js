@@ -13,6 +13,7 @@ import { parseSize, splitAlt, sizeImage } from './image.js';
 import { sentenceAround } from './aicorrect.js';
 import { HIGHLIGHT_COLORS, HIGHLIGHT_EMOJI_RE, splitHighlight } from './highlight.js';
 import { isMermaidFence, mermaidElement } from './mermaid.js';
+import { smartTypography } from './typography.js';
 
 const IMAGE_EXT = /\.(png|jpe?g|gif|webp|svg|bmp|avif)$/i;
 const WIKI_RE = /(!?)\[\[([^\]\n]+?)\]\]/g;
@@ -63,6 +64,26 @@ class CheckboxWidget extends WidgetType {
     return box;
   }
   ignoreEvent() { return true; }
+}
+
+/** Listen-Marker wie im Obsidian-Theme „Minimal“: - [*] Merke, - [!] wichtig, - [e] Beispiel. */
+export const LIST_MARKERS = {
+  '*': { icon: '★', cls: 'star', title: 'Merke' },
+  '!': { icon: '⚠\uFE0E', cls: 'warn', title: 'Wichtig' },
+  e: { icon: '✎\uFE0E', cls: 'example', title: 'Beispiel' },
+};
+
+class MarkerWidget extends WidgetType {
+  constructor(kind) { super(); this.kind = kind; }
+  eq(o) { return o.kind === this.kind; }
+  toDOM() {
+    const m = LIST_MARKERS[this.kind];
+    const s = document.createElement('span');
+    s.className = 'list-marker ' + m.cls;
+    s.title = m.title;
+    s.textContent = m.icon;
+    return s;
+  }
 }
 
 class LinkWidget extends WidgetType {
@@ -269,6 +290,9 @@ function livePreview({ openLink, resolveImage }) {
             }
             if (name === 'Link') {
               if (touches(node.from, node.to)) return false;
+              // - [*] / - [!] / - [e]: Listen-Marker, kein Link (der Parser liest [*] als Link ohne Ziel)
+              if (/^\[[*!e]\]$/.test(state.doc.sliceString(node.from, node.to)) &&
+                state.doc.sliceString(state.doc.lineAt(node.from).from, node.from).match(/^\s*[-*+]\s$/)) return false;
               const c = node.node.cursor();
               let textEnd = null;
               let href = '';
@@ -300,7 +324,15 @@ function livePreview({ openLink, resolveImage }) {
             if (name === 'ListMark') {
               const mark = state.doc.sliceString(node.from, node.to);
               const task = state.doc.sliceString(node.to, node.to + 5);
-              if (/^ \[[ xX]\]/.test(task)) {
+              const marker = /^ \[([*!e])\]/.exec(task);
+              if (marker) {
+                if (!lineActive(node.from)) {
+                  hide(node.from, node.to + 1);
+                  out.push(Decoration.replace({ widget: new MarkerWidget(marker[1]) }).range(node.to + 1, node.to + 4));
+                } else {
+                  out.push(Decoration.mark({ class: 'cm-listmark' }).range(node.from, node.to));
+                }
+              } else if (/^ \[[ xX]\]/.test(task)) {
                 if (!lineActive(node.from)) {
                   hide(node.from, node.to + 1);
                   out.push(Decoration.replace({ widget: new CheckboxWidget(task[2] !== ' ', node.to + 1) }).range(node.to + 1, node.to + 4));
@@ -1166,7 +1198,7 @@ function continueList(view) {
  *         locked(text) → [{ from, to }] + onLocked() (gesperrte Stellen, siehe lockedRanges),
  *         onCursorLine(line) (Zeile mit dem Cursor hat gewechselt, -1 = ohne Fokus),
  *         notes() → [{ title }] (Vorschläge für Notiz-Links bei Strg/Cmd+K),
- *         saveImage(file) → Promise<Markdown-Link> }
+ *         saveImage(file) → Promise<Markdown-Link>, typography (false = keine Smart Typography, z. B. Tag-Feld) }
  * Gibt { view, value, set(text), focus(), jumpToLine(i), refresh(), destroy() } zurück.
  */
 export function createEditor(opts) {
@@ -1205,6 +1237,7 @@ export function createEditor(opts) {
     opts.locked ? lockedRanges(opts.locked, opts.onLocked) : [],
     opts.saveImage ? imagePaste(opts.saveImage) : [],
     linkInsert(opts.notes),
+    opts.typography === false ? [] : smartTypography(),
     EditorView.updateListener.of((u) => { if (u.docChanged) opts.onChange?.(u.state.doc.toString()); }),
     // Zeile mit dem Cursor (-1 = Editor ohne Fokus), z. B. um eine Frage erst nach dem Verlassen der Zeile zu prüfen
     opts.onCursorLine ? EditorView.updateListener.of((u) => {

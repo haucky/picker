@@ -123,7 +123,14 @@ function list(lines, i, parent, ctx) {
     const li = h('li', {});
     let content = m[3];
     const task = /^\[( |x|X)\]\s+(.*)$/.exec(content);
-    if (task) {
+    const marker = !task && /^\[([*!e])\]\s+(.*)$/.exec(content);
+    if (marker) {
+      // - [*] Merke, - [!] wichtig, - [e] Beispiel (wie im Obsidian-Theme „Minimal“)
+      const m = { '*': ['★', 'star', 'Merke'], '!': ['⚠\uFE0E', 'warn', 'Wichtig'], e: ['✎\uFE0E', 'example', 'Beispiel'] }[marker[1]];
+      li.classList.add('marked', 'marked-' + m[1]);
+      li.append(h('span', { class: 'list-marker ' + m[1], title: m[2] }, m[0]), ' ');
+      content = marker[2];
+    } else if (task) {
       li.classList.add('task');
       li.append(h('input', { type: 'checkbox', disabled: true, checked: task[1] !== ' ' }), ' ');
       content = task[2];
@@ -167,12 +174,29 @@ const INLINE_RE = new RegExp([
   /(?<=^|[\s(])(?<tag>#[\p{L}\p{N}_\-/]*[\p{L}_\-][\p{L}\p{N}_\-/]*)/.source,
 ].join('|'), 'gu');
 
+const SYMBOL_RE = /[←→↔⇒⇔]/g;
+
+/** Text mit Pfeilen (Smart Typography) – die Pfeile bekommen eine eigene Klasse (etwas größer, mittig, siehe .sym-arrow). */
+function symbols(text) {
+  if (!SYMBOL_RE.test(text)) return text;
+  SYMBOL_RE.lastIndex = 0;
+  const frag = document.createDocumentFragment();
+  let last = 0;
+  for (let m; (m = SYMBOL_RE.exec(text)); ) {
+    if (m.index > last) frag.append(text.slice(last, m.index));
+    frag.append(h('span', { class: 'sym-arrow' }, m[0]));
+    last = m.index + 1;
+  }
+  if (last < text.length) frag.append(text.slice(last));
+  return frag;
+}
+
 function inline(text, ctx) {
   const frag = document.createDocumentFragment();
   let last = 0;
   const re = new RegExp(INLINE_RE.source, 'gu'); // eigene Instanz, weil rekursiv aufgerufen
   for (let m; (m = re.exec(text)); ) {
-    if (m.index > last) frag.append(text.slice(last, m.index));
+    if (m.index > last) frag.append(symbols(text.slice(last, m.index)));
     last = m.index + m[0].length;
     const g = m.groups;
     if (g.codeText != null) frag.append(h('code', {}, g.codeText.trim()));
@@ -190,7 +214,7 @@ function inline(text, ctx) {
     else if (g.em != null || g.em2 != null) frag.append(h('em', {}, inline(g.em ?? g.em2, ctx)));
     else if (g.tag != null) frag.append(h('span', { class: 'md-tag' }, g.tag));
   }
-  if (last < text.length) frag.append(text.slice(last));
+  if (last < text.length) frag.append(symbols(text.slice(last)));
   return frag;
 }
 
