@@ -16,7 +16,7 @@ import { relatedTo } from './similar.js';
 import { relatedRows } from './related.js';
 import { openPeek, closePeek } from './peek.js';
 import { checkTitle, affectedNotes, renameNote } from './rename.js';
-import { createSteps } from './backup.js';
+import { createSteps, withTimeout } from './backup.js';
 
 const RESPONSE_LABEL = { hard: 'Schwer', good: 'Gut', easy: 'Leicht' };
 // Auswahl beim Erledigen fester Intervalle; die gewählte wird zum neuen Intervall der Notiz.
@@ -168,9 +168,65 @@ async function seed(cards) {
   renderOverview();
 }
 
+/* ---------- Speichern im Hintergrund ---------- */
+
+// Bewertungen (und Aussortieren) werden der Reihe nach im Hintergrund geschrieben – die nächste Karte kommt sofort.
+// Was davon abhängt (Rückgängig, Umbenennen, Aufteilen, neue Sitzung), wartet vorher mit writesIdle().
+let writeChain = Promise.resolve();
+let pendingWrites = 0;
+let failedWrites = []; // [{ entry, fn, title, error }]
+
+/**
+ * Hängt eine Änderung an die Schreib-Warteschlange: `fn(aktueller Text) → neuer Text` läuft auf dem frischen Stand der
+ * Datei `entry.path` (Pfad zur Ausführungszeit – Umbenennen zieht ihn nach). Danach stehen in entry.before/after die
+ * tatsächlichen Texte (für Rückgängig); entry.write ist ein Promise → true/false.
+ */
+function queueWrite(entry, fn, title) {
+  pendingWrites++;
+  saveState();
+  entry.write = writeChain.then(() => withTimeout(core.update(entry.path, (text) => {
+    const out = fn(text);
+    entry.before = text;
+    entry.after = out;
+    return out;
+  }), 30000, 'Speichern'))
+    .then(() => true, (err) => {
+      failedWrites.push({ entry, fn, title, error: err.message });
+      ui.toast(`„${title}?“ nicht gespeichert: ${err.message}`, 5000);
+      return false;
+    })
+    .finally(() => { pendingWrites--; saveState(); });
+  writeChain = entry.write;
+  return entry.write;
+}
+
+/** Wartet, bis alle Hintergrund-Schreibvorgänge durch sind. */
+const writesIdle = () => writeChain;
+
+/** Fehlgeschlagene Schreibvorgänge erneut versuchen. */
+function retryWrites() {
+  const list = failedWrites;
+  failedWrites = [];
+  for (const f of list) queueWrite(f.entry, f.fn, f.title);
+  saveState();
+}
+
+/** Anzeige in der Kopfzeile: „speichert …“ bzw. „⚠ N nicht gespeichert“ (antippen = nochmal). */
+function saveState() {
+  const el = sessionEl?.querySelector('.review-save-state');
+  if (!el) return;
+  if (failedWrites.length) {
+    el.replaceChildren(h('button', { type: 'button', class: 'link save-failed', title: failedWrites.map((f) => f.title + ': ' + f.error).join('\n'),
+      onclick: retryWrites }, `⚠ ${failedWrites.length} nicht gespeichert – nochmal`));
+  } else {
+    el.replaceChildren(pendingWrites ? h('span', { class: 'save-pending', title: 'Bewertungen werden gespeichert' }, '●') : '');
+  }
+}
+
 /* ---------- Sitzung ---------- */
 
-function startSession(key, title) {
+async function startSession(key, title) {
+  if (pendingWrites) await writesIdle(); // sonst käme eine gerade bewertete Karte noch einmal
   const cards = cardsFor(key, buildCards(core.list(), decks(), today()));
   const queue = queueOf(cards);
   if (!queue.length) return;
@@ -273,6 +329,7 @@ function renderCard() {
   const header = h('header', { class: 'bar' },
     h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Zurück', onclick: leave }, '←'),
     h('h1', { class: 'ellipsis' }, session.title),
+    h('span', { class: 'review-save-state' }),
     h('span', { class: 'count' }, card ? `${session.index + 1} / ${session.queue.length}` : ''),
     card && ui.prompts ? h('button', { type: 'button', class: 'icon-btn review-ai', 'aria-label': 'KI zu dieser Karte', title: 'KI zu dieser Karte',
       onclick: (e) => openAI(e.currentTarget.getBoundingClientRect()) }, '✦') : null);
@@ -284,6 +341,7 @@ function renderCard() {
         h('p', { class: 'hint' }, `${session.rated} Notiz${session.rated === 1 ? '' : 'en'} wiederholt.`),
         h('button', { type: 'button', class: 'btn', onclick: leave }, 'Zurück zur Übersicht')),
       actions(null));
+    saveState();
     return;
   }
 
@@ -326,6 +384,7 @@ function renderCard() {
   }
   parts.push(actions(card));
   sessionEl.replaceChildren(...parts);
+  saveState();
   // Bilder der aktuellen und der nächsten Karte schon suchen, bevor die Rückseite aufgedeckt wird
   prefetchImages(card.path);
   const next = session.queue[session.index + 1];
@@ -367,6 +426,7 @@ function openAI(rect) {
     card: { title: note.title, back, answers, deck: deck?.name ?? null, vl },
     prompts: ui.prompts,
     apply: async (newBack) => {
+      await writesIdle();
       busy = true;
       let before, after;
       try {
@@ -399,6 +459,7 @@ function openAI(rect) {
  */
 async function renameCard(card, value) {
   if (busy) return 'Einen Moment – es wird gerade gespeichert.';
+  await writesIdle();
   const check = checkTitle(core, card.path, value, { question: card.kind === 'sr' });
   if (check.error) return check.error;
   if (check.same) return null;
@@ -433,6 +494,7 @@ async function renameCard(card, value) {
  */
 async function splitCard(card, items) {
   if (busy) return 'Einen Moment – es wird gerade gespeichert.';
+  await writesIdle();
   const note = core.get(card.path);
   if (!note) return 'Die Karte gibt es nicht mehr.';
   const dir = card.path.includes('/') ? card.path.slice(0, card.path.lastIndexOf('/') + 1) : '';
@@ -600,32 +662,19 @@ function skip() {
 
 let busy = false;
 /** Bewertung; bei festem Intervall `response` = 'done' und `iv` = gewähltes Intervall (ohne = bisheriges). */
-async function rate(response, iv) {
+function rate(response, iv) {
   const card = current();
   if (!card || busy) return;
-  busy = true;
   const day = today();
-  let before, after;
-  try {
-    await core.update(card.path, (text) => {
-      before = text;
-      if (card.kind === 'fixed') {
-        // Intervall aus der aktuellen Datei (kann inzwischen im Editor geändert worden sein)
-        after = markDone(text, iv || fixedInterval(parseTags(text)) || card.interval, day);
-      } else {
-        const dd = dueDateCounts(core.list(), day, card.path);
-        after = writeState(text, nextState(srState(text), response, day, dd));
-      }
-      return after;
-    });
-    session.history.push({ path: card.path, index: session.index, before, after, rated: true });
-    session.rated++;
-    advance();
-  } catch (err) {
-    ui.toast('Speichern fehlgeschlagen: ' + err.message, 5000);
-  } finally {
-    busy = false;
-  }
+  const fn = card.kind === 'fixed'
+    // Intervall aus der aktuellen Datei (kann inzwischen im Editor geändert worden sein)
+    ? (text) => markDone(text, iv || fixedInterval(parseTags(text)) || card.interval, day)
+    : (text) => writeState(text, nextState(srState(text), response, day, dueDateCounts(core.list(), day, card.path)));
+  const entry = { path: card.path, index: session.index, rated: true };
+  session.history.push(entry);
+  session.rated++;
+  queueWrite(entry, fn, core.get(card.path)?.title ?? card.path); // im Hintergrund – nicht darauf warten
+  advance();
 }
 
 /** Fälligkeit einer Karte mit festem Intervall aus dem (neuen) Text. */
@@ -646,6 +695,7 @@ async function changeInterval(iv) {
   const card = current();
   if (!card || card.kind !== 'fixed' || busy) return;
   if (sameInterval(iv, card.interval)) { session.editingInterval = false; renderCard(); return; }
+  await writesIdle();
   busy = true;
   let before, after;
   try {
@@ -663,21 +713,14 @@ async function changeInterval(iv) {
 }
 
 /** Karte nicht mehr abfragen (Review-Status skip), z. B. Orga-Fragen; Rückgängig wie bei einer Bewertung. */
-async function retire() {
+function retire() {
   const card = current();
   if (!card || busy) return;
-  busy = true;
-  let before, after;
-  try {
-    await core.update(card.path, (text) => { before = text; after = setReviewState(text, 'skip'); return after; });
-    session.history.push({ path: card.path, index: session.index, before, after, rated: false });
-    ui.toast('Aussortiert – wird nicht mehr abgefragt');
-    advance();
-  } catch (err) {
-    ui.toast('Speichern fehlgeschlagen: ' + err.message, 5000);
-  } finally {
-    busy = false;
-  }
+  const entry = { path: card.path, index: session.index, rated: false };
+  session.history.push(entry);
+  queueWrite(entry, (text) => setReviewState(text, 'skip'), core.get(card.path)?.title ?? card.path);
+  ui.toast('Aussortiert – wird nicht mehr abgefragt');
+  advance();
 }
 
 async function undo() {
@@ -686,6 +729,18 @@ async function undo() {
   busy = true;
   let changed = false;
   try {
+    if (last.write && !(await last.write)) {
+      // nie gespeichert: nur aus der Sitzung nehmen
+      failedWrites = failedWrites.filter((f) => f.entry !== last);
+      saveState();
+      session.history.pop();
+      if (last.rated) session.rated--;
+      session.index = last.index;
+      session.revealed = last.rated;
+      session.answering = session.editingInterval = session.renaming = false;
+      renderCard();
+      return;
+    }
     await core.update(last.path, (text) => {
       if (text !== last.after) { changed = true; return text; }
       return last.before;
@@ -725,6 +780,9 @@ export default {
     sessionEl = h('div', { class: 'review-session', hidden: true });
     overviewView = stableView(overviewEl);
     root.append(overviewEl, sessionEl);
+
+    // App schließen, während Bewertungen noch gespeichert werden (oder nicht gespeichert werden konnten): nachfragen
+    window.addEventListener('beforeunload', (e) => { if (pendingWrites || failedWrites.length) e.preventDefault(); });
 
     // Zurück-Geste beendet die Sitzung (der Editor legt seinen eigenen Eintrag darüber).
     window.addEventListener('popstate', () => {

@@ -1050,3 +1050,9 @@ body.peek-open .panel { padding-bottom: calc(58dvh + 24px); } /* Editor lässt s
 /* Pfeile (Smart Typography): in Systemschriften klein und tief – etwas größer, auf Höhe der Kleinbuchstaben */
 .sym-arrow { font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; font-size: 1.15em; line-height: 0;
   position: relative; top: -.04em; font-weight: 500; }
+
+/* Review: Bewertungen werden im Hintergrund gespeichert – kleiner Punkt, solange etwas aussteht; Fehler mit „nochmal“ */
+.review-save-state { display: inline-flex; align-items: center; }
+.review-save-state .save-pending { color: var(--accent); font-size: .6rem; opacity: .8; animation: save-pulse 1s ease-in-out infinite alternate; }
+.review-save-state .save-failed { color: var(--red); font-size: .8rem; min-height: 0; text-align: right; }
+@keyframes save-pulse { from { opacity: .25; } to { opacity: .9; } }
