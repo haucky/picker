@@ -112,34 +112,6 @@ export function createQuestionEditor(ui, opts) {
   return cm;
 }
 
-/* ---------- Kleines Menü (z. B. am Punkt oder am „!“ einer Frage) ---------- */
+/* ---------- Kleines Menü: liegt in dom.js (auch für das Kontextmenü im Editor) ---------- */
 
-let menuEl = null;
-
-export function closeMenu() {
-  if (!menuEl) return;
-  menuEl.remove();
-  document.removeEventListener('pointerdown', menuEl._outside, true);
-  document.removeEventListener('keydown', menuEl._key, true);
-  menuEl = null;
-}
-
-/**
- * Öffnet ein Menü unter `rect`; `fill(el)` setzt den Inhalt (und darf ihn später austauschen), `cls` = zusätzliche
- * Klasse, `keep(node)` → true für Stellen außerhalb, an denen ein Klick das Menü nicht schließt. Gibt das Element zurück.
- */
-export function popMenu(rect, fill, cls = '', keep = () => false) {
-  closeMenu();
-  const el = h('div', { class: 'qmenu' + (cls ? ' ' + cls : ''), role: 'menu' });
-  fill(el);
-  document.body.append(el);
-  const w = el.offsetWidth;
-  el.style.left = Math.max(8, Math.min(rect.left, window.innerWidth - w - 8)) + 'px';
-  el.style.top = Math.max(8, Math.min(rect.bottom + 6, window.innerHeight - el.offsetHeight - 8)) + 'px';
-  el._outside = (e) => { if (!el.contains(e.target) && !keep(e.target)) closeMenu(); };
-  el._key = (e) => { if (e.key === 'Escape') { e.preventDefault(); closeMenu(); } };
-  document.addEventListener('pointerdown', el._outside, true);
-  document.addEventListener('keydown', el._key, true);
-  menuEl = el;
-  return el;
-}
+export { popMenu, closeMenu } from './dom.js';

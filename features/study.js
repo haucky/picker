@@ -1,6 +1,6 @@
 // Feature: Vorlesungen durcharbeiten. Stapel aus Review.md → VLs (Datum) → alle TILs einer VL als ein
 // Fließtext-Dokument („Frage?“-Zeile + Inhalt). Speichern ändert, legt an und verschiebt in den Papierkorb.
-import { h, stableView } from './dom.js';
+import { h, stableView, copyQuestionLink } from './dom.js';
 import { createQuestionEditor, createIssues, questionLines, popMenu, closeMenu } from './qeditor.js';
 import { createConflicts } from './conflicts.js';
 import { printVL, exportName, withoutTodos } from './export.js';
@@ -563,7 +563,9 @@ function openQuestionMenu(line, rect) {
     } else if (ui.prompts) {
       parts.push(h('div', { class: 'qmenu-note' }, 'KI: unter Settings → KI einrichten (Claude, lokal oder Tinfoil)'));
     }
-    parts.push(h('div', { class: 'qmenu-sep' }), item('✎ Umbenennen', showRename));
+    parts.push(h('div', { class: 'qmenu-sep' }),
+      item('🔗 Link kopieren', () => { closeMenu(); copyQuestionLink(ui, title); }, { title: `[[${title}]] in die Zwischenablage – woanders einfügen` }),
+      item('✎ Umbenennen', showRename));
     el.replaceChildren(...parts);
   };
   const showRename = () => {

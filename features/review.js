@@ -1,7 +1,7 @@
 // Feature: Notizen wiederholen – Spaced Repetition (Stapel aus Review.md, Stand in der Frontmatter wie beim
 // Obsidian-Plugin) und feste Intervalle (#review/weekly, #review/3m, …). Vorderseite = Dateiname, Rückseite = Inhalt.
 import { parseTags, splitFrontmatter, setFrontmatterFields } from '../core.js';
-import { h, stableView } from './dom.js';
+import { h, stableView, copyQuestionLink } from './dom.js';
 import { renderMarkdown } from './markdown.js';
 import {
   CONFIG_PATH, RESPONSES, parseDecks, buildCards, srState, nextState, writeState, dueDateCounts,
@@ -11,7 +11,7 @@ import {
 } from './srs.js';
 import { studyOrder, dayOfNote } from './studydoc.js';
 import { openReviewAI, sheetOpen } from './reviewai.js';
-import { popMenu } from './qeditor.js';
+import { popMenu, closeMenu } from './qeditor.js';
 import { relatedTo } from './similar.js';
 import { relatedRows } from './related.js';
 import { openPeek, closePeek } from './peek.js';
@@ -309,7 +309,8 @@ function mdContext(path) {
       const notes = core.list();
       const hit = notes.find((n) => n.path.toLowerCase().replace(/\.md$/, '') === want)
         || notes.filter((n) => n.nameLower === want.split('/').at(-1)).sort((a, b) => a.path.length - b.path.length)[0];
-      if (hit) ui.openNote(hit.path); else ui.toast(`„${target}“ nicht gefunden`);
+      // im Nebenfenster öffnen – Zurück, × oder Esc führt genau an dieselbe Stelle im Review zurück
+      if (hit) openPeek(ui, hit, { label: 'Verlinkt' }); else ui.toast(`„${target}“ nicht gefunden`);
     },
     resolveImage: async (link) => {
       if (!(await core.hasPermission())) throw new Error('kein Zugriff');
@@ -358,7 +359,8 @@ function renderCard() {
     header,
     badge(card),
     session.renaming ? renameBox(card, note) : h('div', { class: 'card-front-row' },
-      h('button', { type: 'button', class: 'card-front', onclick: () => ui.openNote(note.path) }, note.title + '?'),
+      h('button', { type: 'button', class: 'card-front', onclick: () => ui.openNote(note.path),
+        oncontextmenu: (e) => { e.preventDefault(); cardMenu(card, note, { left: e.clientX, top: e.clientY, bottom: e.clientY }); } }, note.title + '?'),
       h('button', { type: 'button', class: 'icon-btn card-rename', 'aria-label': 'Frage umbenennen', title: 'Frage umbenennen (Lernstand bleibt)',
         onclick: () => { session.renaming = true; renderCard(); } }, '✎')),
   ];
@@ -406,6 +408,14 @@ function prefetchImages(path) {
     core.resolveAttachment(link, path)
       .then((p) => p && core.fileHandle(p)).then((h) => h && h.getFile()).catch(() => {});
   }
+}
+
+/** Rechtsklick auf die Frage: Link kopieren, Umbenennen. */
+function cardMenu(card, note, rect) {
+  const item = (label, run, title) => h('button', { type: 'button', class: 'qmenu-item', role: 'menuitem', title, onclick: () => { closeMenu(); run(); } }, label);
+  popMenu(rect, (box) => box.replaceChildren(
+    item('🔗 Link kopieren', () => copyQuestionLink(ui, note.title), `[[${note.title}]] in die Zwischenablage`),
+    item('✎ Umbenennen', () => { session.renaming = true; renderCard(); })));
 }
 
 /** ✦-Menü: KI zur aktuellen Karte (features/reviewai.js); neue Rückseite wird wie eine Bewertung rückgängig machbar. */
@@ -812,6 +822,7 @@ export default {
     document.addEventListener('keydown', (e) => {
       if (!session || root.hidden || sessionEl.hidden || e.ctrlKey || e.metaKey || e.altKey || sheetOpen()) return;
       if (/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName) || document.activeElement?.isContentEditable) return; // z. B. im Nebenfenster
+      if (document.querySelector('aside.peek')) return; // verlinkte Frage im Nebenfenster offen
       if (!document.getElementById('view-editor').hidden) return;
       const card = current();
       if (!card) return;

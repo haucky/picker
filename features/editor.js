@@ -14,6 +14,7 @@ import { sentenceAround } from './aicorrect.js';
 import { HIGHLIGHT_COLORS, HIGHLIGHT_EMOJI_RE, splitHighlight } from './highlight.js';
 import { isMermaidFence, mermaidElement } from './mermaid.js';
 import { smartTypography } from './typography.js';
+import { h, popMenu, closeMenu } from './dom.js';
 
 const IMAGE_EXT = /\.(png|jpe?g|gif|webp|svg|bmp|avif)$/i;
 const WIKI_RE = /(!?)\[\[([^\]\n]+?)\]\]/g;
@@ -947,7 +948,7 @@ function closeLinkBox(view) {
  * Feld unter dem Cursor: eine URL ergibt [Text](URL), ein Notizname (Vorschläge aus `notes()`) [[Notiz]] bzw.
  * [[Notiz|Text]]. Markierter Text wird zum Linktext; steht der Cursor in einem [Text](URL), wird dessen URL bearbeitet.
  */
-function openLinkBox(view, notes) {
+function openLinkBox(view, notes, { placeholder = 'URL oder Notiz …' } = {}) {
   closeLinkBox();
   const { state } = view;
   const sel = state.selection.main;
@@ -967,7 +968,7 @@ function openLinkBox(view, notes) {
   const input = document.createElement('input');
   input.type = 'text';
   input.className = 'cm-linkbox-input';
-  input.placeholder = 'URL oder Notiz …';
+  input.placeholder = placeholder;
   input.value = value;
   input.setAttribute('aria-label', 'Link: URL oder Notiz');
   const list = document.createElement('div');
@@ -1189,6 +1190,46 @@ function continueList(view) {
   return true;
 }
 
+/* ---------- Kontextmenü (Rechtsklick, nur mit Maus) ---------- */
+
+/**
+ * Rechtsklick in den Text: „Link zu Frage einfügen …“ (Suche wie Strg/Cmd+K; markierter Text wird der Linktext),
+ * dazu Ausschneiden/Kopieren/Einfügen. Shift+Rechtsklick zeigt das Menü des Browsers (z. B. Rechtschreibung).
+ * Auf Touch-Geräten bleibt das lange Drücken, wie es ist. Widgets mit eigenem Menü (Punkt an der Frage) gehen vor.
+ */
+function contextMenu(notes) {
+  return EditorView.domEventHandlers({
+    contextmenu(e, view) {
+      if (e.defaultPrevented || e.shiftKey) return false;
+      if (e.sourceCapabilities?.firesTouchEvents || !window.matchMedia('(any-pointer: fine)').matches) return false;
+      if (e.target.closest?.('input, button, img, .cm-mermaid')) return false;
+      e.preventDefault();
+      const pos = view.posAtCoords({ x: e.clientX, y: e.clientY });
+      const sel = view.state.selection.main;
+      if (pos != null && (sel.empty || pos < sel.from || pos > sel.to)) view.dispatch({ selection: { anchor: pos } });
+      view.focus();
+      const range = view.state.selection.main;
+      const selected = view.state.sliceDoc(range.from, range.to);
+      const item = (label, run, title) => h('button', { type: 'button', class: 'qmenu-item', role: 'menuitem', title,
+        onmousedown: (ev) => ev.preventDefault(), onclick: () => { closeMenu(); run(); } }, label);
+      const clip = navigator.clipboard;
+      popMenu({ left: e.clientX, top: e.clientY, bottom: e.clientY }, (box) => box.replaceChildren(...[
+        item('🔗 Link zu Frage einfügen …', () => openLinkBox(view, notes, { placeholder: 'Frage oder Notiz suchen …' }),
+          selected ? `Markierter Text „${selected.slice(0, 40)}“ wird der Linktext` : 'Frage suchen, Enter fügt [[Frage]] ein'),
+        h('div', { class: 'qmenu-sep' }),
+        selected ? item('Ausschneiden', () => clip?.writeText(selected).then(() =>
+          view.dispatch({ ...view.state.replaceSelection(''), userEvent: 'delete.cut' }), () => {})) : null,
+        selected ? item('Kopieren', () => clip?.writeText(selected).catch(() => {})) : null,
+        item('Einfügen', () => clip?.readText().then((t) => {
+          if (t) view.dispatch({ ...view.state.replaceSelection(t), scrollIntoView: true, userEvent: 'input.paste' });
+          view.focus();
+        }, () => {})),
+        h('div', { class: 'qmenu-note' }, 'Shift+Rechtsklick: Browser-Menü')].filter(Boolean)), 'editor-menu');
+      return true;
+    },
+  });
+}
+
 /* ---------- Editor ---------- */
 
 /**
@@ -1237,6 +1278,7 @@ export function createEditor(opts) {
     opts.locked ? lockedRanges(opts.locked, opts.onLocked) : [],
     opts.saveImage ? imagePaste(opts.saveImage) : [],
     linkInsert(opts.notes),
+    opts.notes ? contextMenu(opts.notes) : [],
     opts.typography === false ? [] : smartTypography(),
     EditorView.updateListener.of((u) => { if (u.docChanged) opts.onChange?.(u.state.doc.toString()); }),
     // Zeile mit dem Cursor (-1 = Editor ohne Fokus), z. B. um eine Frage erst nach dem Verlassen der Zeile zu prüfen
