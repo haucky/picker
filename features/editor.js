@@ -1190,6 +1190,74 @@ function continueList(view) {
   return true;
 }
 
+/* ---------- Format-Leiste über der Tastatur (Handy) ---------- */
+
+// Eine Leiste für alle Editoren: erscheint, solange ein Editor auf einem Touch-Gerät den Fokus hat, und sitzt über
+// der Bildschirmtastatur (visualViewport). Knöpfe nehmen dem Editor den Fokus nicht (Tastatur bleibt offen).
+let fmtBar = null;
+let fmtView = null;
+let fmtNotes = null;
+const isTouch = () => window.matchMedia('(pointer: coarse)').matches;
+
+function placeFormatBar() {
+  if (!fmtBar || fmtBar.hidden) return;
+  const vv = window.visualViewport;
+  const bottom = vv ? vv.offsetTop + vv.height : window.innerHeight;
+  fmtBar.style.top = Math.max(0, bottom - fmtBar.offsetHeight) + 'px';
+  if (vv) { fmtBar.style.left = vv.offsetLeft + 'px'; fmtBar.style.width = vv.width + 'px'; }
+}
+
+function formatBar() {
+  if (fmtBar) return fmtBar;
+  const btn = (label, cls, title, run) => {
+    const b = h('button', { type: 'button', class: 'fmt-btn ' + cls, title, 'aria-label': title }, label);
+    b.addEventListener('pointerdown', (e) => e.preventDefault());
+    b.addEventListener('mousedown', (e) => e.preventDefault());
+    b.addEventListener('click', () => { if (fmtView) { run(fmtView); if (cls !== 'link') fmtView.focus(); } });
+    return b;
+  };
+  const link = btn('🔗', 'link', 'Link (Notiz oder URL)', (view) => openLinkBox(view, fmtNotes, { placeholder: 'Frage, Notiz oder URL …' }));
+  fmtBar = h('div', { class: 'fmt-bar', role: 'toolbar', 'aria-label': 'Formatieren', hidden: true },
+    btn('B', 'bold', 'Fett', toggleMark('**')),
+    btn('I', 'italic', 'Kursiv', toggleMark('*')),
+    btn(h('span', {}, 'H'), 'mark', 'Markieren (==)', toggleMark('==')),
+    link);
+  fmtBar._link = link;
+  document.body.append(fmtBar);
+  window.visualViewport?.addEventListener('resize', placeFormatBar);
+  window.visualViewport?.addEventListener('scroll', placeFormatBar);
+  return fmtBar;
+}
+
+function formatBarExt(notes) {
+  return [
+    EditorView.domEventHandlers({
+      focus(e, view) {
+        if (!isTouch()) return false;
+        const bar = formatBar();
+        fmtView = view;
+        fmtNotes = notes;
+        bar._link.hidden = !notes;
+        bar.hidden = false;
+        placeFormatBar();
+        return false;
+      },
+      blur(e, view) {
+        // kurz warten: Fokus wandert evtl. nur in einen anderen Editor (oder ins Link-Feld)
+        setTimeout(() => {
+          if (fmtView === view && !view.hasFocus && !document.activeElement?.classList.contains('cm-linkbox-input') && fmtBar) {
+            fmtBar.hidden = true;
+            fmtView = null;
+          }
+        }, 150);
+        return false;
+      },
+    }),
+    // Cursor nicht hinter der Leiste verstecken
+    EditorView.scrollMargins.of(() => (fmtBar && !fmtBar.hidden ? { bottom: fmtBar.offsetHeight + 8 } : null)),
+  ];
+}
+
 /* ---------- Kontextmenü (Rechtsklick, nur mit Maus) ---------- */
 
 /**
@@ -1239,7 +1307,7 @@ function contextMenu(notes) {
  *         locked(text) → [{ from, to }] + onLocked() (gesperrte Stellen, siehe lockedRanges),
  *         onCursorLine(line) (Zeile mit dem Cursor hat gewechselt, -1 = ohne Fokus),
  *         notes() → [{ title }] (Vorschläge für Notiz-Links bei Strg/Cmd+K),
- *         saveImage(file) → Promise<Markdown-Link>, typography (false = keine Smart Typography, z. B. Tag-Feld) }
+ *         saveImage(file) → Promise<Markdown-Link>, typography / formatBar (false = aus, z. B. Tag-Feld) }
  * Gibt { view, value, set(text), focus(), jumpToLine(i), refresh(), destroy() } zurück.
  */
 export function createEditor(opts) {
@@ -1279,6 +1347,7 @@ export function createEditor(opts) {
     opts.saveImage ? imagePaste(opts.saveImage) : [],
     linkInsert(opts.notes),
     opts.notes ? contextMenu(opts.notes) : [],
+    opts.formatBar === false ? [] : formatBarExt(opts.notes),
     opts.typography === false ? [] : smartTypography(),
     EditorView.updateListener.of((u) => { if (u.docChanged) opts.onChange?.(u.state.doc.toString()); }),
     // Zeile mit dem Cursor (-1 = Editor ohne Fokus), z. B. um eine Frage erst nach dem Verlassen der Zeile zu prüfen
