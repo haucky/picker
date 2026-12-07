@@ -932,6 +932,15 @@ export default {
       if (e.key === 'Escape' && kbdNav) { e.preventDefault(); kbdNav = false; renderList(); return; }
       if (e.key === 'Backspace' && filter) { e.preventDefault(); setFilter(filter.slice(0, -1)); return; }
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { if (matchCount) { e.preventDefault(); moveActive(e.key === 'ArrowDown' ? 1 : -1); } return; }
+      // ← eine Ebene hoch (VLs → Fächer; in der Fächer-Liste nichts), → öffnet den markierten Eintrag
+      // (ohne Markierung: setzt sie wie ↓ auf den ersten – es öffnet sich nichts Ungesehenes)
+      if (e.key === 'ArrowLeft') { if (deckIndex != null) { e.preventDefault(); leave(); } return; }
+      if (e.key === 'ArrowRight') {
+        if (!matchCount) return;
+        e.preventDefault();
+        if ((filter || kbdNav) && firstMatch) firstMatch(active); else moveActive(1);
+        return;
+      }
       if (e.key === 'Enter' && (filter || kbdNav) && firstMatch) { e.preventDefault(); firstMatch(active); return; }
       // Enter ohne Filter in einem Fach: VL von heute öffnen bzw. anlegen (wie „Heutige VL öffnen“ / „+ Neue VL heute“)
       if (e.key === 'Enter' && !filter && deckIndex != null) {

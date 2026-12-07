@@ -1124,3 +1124,10 @@ body.collection-open { overflow: hidden; }
 .type-filter .icon-btn { min-width: 36px; min-height: 32px; font-size: 1.1rem; color: var(--muted); }
 /* markierter Treffer beim Tippen-Filtern (↑/↓, Enter öffnet) */
 .deck.kbd-active { background: color-mix(in srgb, var(--green) 16%, transparent); box-shadow: inset 3px 0 0 var(--green); border-radius: 8px; }
+
+/* Home: „Wichtige Todos“ eingeklappt */
+.todos-fold > summary { list-style: none; cursor: pointer; font-weight: 700; display: flex; align-items: baseline; gap: 2px; }
+.todos-fold > summary::-webkit-details-marker { display: none; }
+.todos-fold > summary::before { content: "▸"; display: inline-block; width: 1em; color: var(--muted); transition: transform .15s; }
+.todos-fold[open] > summary::before { transform: rotate(90deg); }
+.todos-fold .todos-urgent { color: var(--red); font-weight: 600; font-size: .9rem; }

@@ -24,6 +24,8 @@ const PIN = 'pinned';
 const PIN_RECENT = 'pinned/recent-answer';
 const PIN_ALWAYS = 'pinned/always'; // feste Intervalle auch zeigen, wenn nicht fällig
 
+let todosOpen = false; // „Wichtige Todos“ aufgeklappt? (merkt sich Home, solange die App offen ist)
+
 /** Todos ab „wichtig“ aus allen Notizen: dringendste zuerst, dann älteste Notiz zuerst. */
 function importantTodos() {
   const notes = core.list();
@@ -155,16 +157,20 @@ function render() {
     return;
   }
 
+  // Wichtige Todos: eingeklappt (nehmen sonst viel Platz); die Überschrift zeigt, wie viele ganz dringend sind
   const items = importantTodos();
-  children.push(h('h2', { class: 'section first' }, items.length ? `Wichtige Todos (${items.length})` : 'Wichtige Todos'));
-  if (!items.length) {
-    children.push(h('p', { class: 'hint left' }, 'Nichts Dringendes 🎉 – wichtige Todos mit !!!!, ganz dringende mit !!!!!.'));
-  } else {
-    children.push(h('ul', { class: 'todo-list' }, ...items.map((it) => h('li', {},
-      h('button', { type: 'button', class: 'todo-item', onclick: () => open(it) },
-        h('span', { class: 'todo-text prio-' + it.prio }, h('span', { class: 'prio-tag' }, PRIO_LABEL[it.prio]), it.text || '(ohne Text)'),
-        h('span', { class: 'todo-where' }, where(it)))))));
-  }
+  const urgent = items.filter((it) => it.prio >= 3).length;
+  const todos = h('details', { class: 'todos-fold', open: todosOpen },
+    h('summary', { class: 'section first' }, items.length ? `Wichtige Todos (${items.length})` : 'Wichtige Todos',
+      urgent ? h('span', { class: 'todos-urgent' }, ` · ${urgent} dringend`) : null),
+    !items.length
+      ? h('p', { class: 'hint left' }, 'Nichts Dringendes 🎉 – wichtige Todos mit !!!!, ganz dringende mit !!!!!.')
+      : h('ul', { class: 'todo-list' }, ...items.map((it) => h('li', {},
+        h('button', { type: 'button', class: 'todo-item', onclick: () => open(it) },
+          h('span', { class: 'todo-text prio-' + it.prio }, h('span', { class: 'prio-tag' }, PRIO_LABEL[it.prio]), it.text || '(ohne Text)'),
+          h('span', { class: 'todo-where' }, where(it)))))));
+  todos.addEventListener('toggle', () => { todosOpen = todos.open; });
+  children.push(todos);
 
   const day = today();
   const pins = pinnedNotes(day);
