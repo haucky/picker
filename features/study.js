@@ -27,6 +27,8 @@ let filter = '';        // Tippen in der Fächer- bzw. VL-Liste filtert (nur Anz
 let firstMatch = null;  // öffnet den markierten Treffer (Enter): firstMatch(index)
 let active = 0;         // markierter Treffer (↑/↓), 0 = erster
 let kbdNav = false;     // ohne Filter erscheint die Markierung erst mit dem ersten Pfeil
+let deckPushed = false; // hat das geöffnete Fach einen eigenen Verlaufseintrag (openDeck)?
+let markDeck = null;    // nach Esc aus dem Editor: dieses Fach in der Übersicht markieren
 let matchCount = 0;
 
 /* ---------- Daten ---------- */
@@ -141,6 +143,8 @@ function renderList() {
       `Die Stapel kommen aus ${CONFIG_PATH} (Tab Review). Dort ist noch kein Stapel mit „tag:“ eingetragen.`));
   } else {
     const shown = ds.map((d, i) => ({ d, i })).filter(({ d }) => matches(d.name + ' #' + d.tag));
+    if (markDeck != null && !filter) { kbdNav = true; active = Math.max(0, shown.findIndex((x) => x.i === markDeck)); }
+    markDeck = null;
     if (filter) children.push(filterBar(shown.length, ds.length));
     matchCount = shown.length;
     if (active >= shown.length) active = Math.max(0, shown.length - 1);
@@ -166,6 +170,7 @@ function renderList() {
 
 function openDeck(i) {
   deckIndex = i;
+  deckPushed = true;
   filter = ''; kbdNav = false; active = 0;
   history.pushState({ study: 'deck' }, '');
   window.scrollTo(0, 0);
@@ -913,6 +918,7 @@ export default {
       }
       if (!ed && deckIndex != null && st !== 'deck' && st !== 'edit') {
         deckIndex = null;
+        deckPushed = false;
         filter = ''; kbdNav = false; active = 0;
         renderList();
       }
@@ -920,6 +926,21 @@ export default {
     window.addEventListener('beforeunload', (e) => { if (isDirty()) e.preventDefault(); });
     document.addEventListener('keydown', (e) => {
       if ((e.ctrlKey || e.metaKey) && e.key === 's' && ed && !root.hidden) { e.preventDefault(); save(); }
+    });
+    // Esc im VL-Editor: speichern und zur Fächer-Übersicht (das Fach ist dort markiert) – aber nur, wenn Esc nicht schon
+    // etwas anderes geschlossen hat (Tag-Vorschläge, Link-Feld, Menüs, KI-Dialog, Nebenfenster …)
+    document.addEventListener('keydown', async (e) => {
+      if (e.key !== 'Escape' || e.defaultPrevented || !ed || root.hidden || busy) return;
+      if (document.body.classList.contains('collection-open') || document.querySelector('aside.peek, .qmenu, .ai-sheet, .ai-dialog, .cm-linkbox')) return;
+      e.preventDefault();
+      if (isDirty()) {
+        await save();
+        if (!ed || isDirty()) return; // Speichern nicht durchgegangen (Fehler, Rückfrage abgebrochen): im Editor bleiben
+      }
+      markDeck = deckIndex;
+      // Verlauf: VL-Eintrag (und den des Fachs) zurück – popstate schließt den Editor und zeigt die Übersicht
+      if (history.state && history.state.study === 'edit') history.go(deckPushed ? -2 : -1);
+      else { closeEditor(); deckIndex = null; renderList(); }
     });
     // Fächer- bzw. VL-Liste: einfach lostippen filtert (Enter öffnet den ersten Treffer, Esc hebt auf)
     document.addEventListener('keydown', (e) => {
@@ -980,7 +1001,7 @@ export default {
     const i = ds.findIndex((d) => inDeck(n, d));
     if (i < 0) { ui.openNote(path); return; }
     // direct: ohne eigenen Verlaufseintrag für den Stapel – Zurück aus der VL führt dann gleich dorthin, woher man kam
-    if (direct) deckIndex = i;
+    if (direct) { deckIndex = i; deckPushed = false; }
     else if (deckIndex !== i) openDeck(i);
     openVL(ds[i], dayOfNote(n), { title: n.title, todo });
   },
