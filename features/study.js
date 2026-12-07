@@ -24,7 +24,9 @@ let deckIndex = null;   // geöffneter Stapel (Index in decks())
 let ed = null;          // offener VL-Editor, siehe openVL()
 let busy = false;
 let filter = '';        // Tippen in der Fächer- bzw. VL-Liste filtert (nur Anzeige, Reihenfolge bleibt)
-let firstMatch = null;  // öffnet den ersten Treffer (Enter)
+let firstMatch = null;  // öffnet den markierten Treffer (Enter): firstMatch(index)
+let active = 0;         // markierter Treffer (↑/↓), 0 = erster
+let matchCount = 0;
 
 /* ---------- Daten ---------- */
 
@@ -99,14 +101,25 @@ const matches = (text) => !filter || text.toLowerCase().includes(filter.toLowerC
 /** Hinweis über der gefilterten Liste: „🔎 soz · 2 von 7 ✕“. */
 function filterBar(shown, total) {
   return h('div', { class: 'type-filter' }, h('span', { 'aria-hidden': 'true' }, '🔎 '), h('strong', {}, filter),
-    h('span', { class: 'muted' }, ` · ${shown} von ${total}` + (shown ? ' · Enter öffnet den ersten' : '')),
+    h('span', { class: 'muted' }, ` · ${shown} von ${total}` + (shown ? ' · ↑/↓ wählen, Enter öffnet' : '')),
     h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Filter aufheben', onclick: () => setFilter('') }, '×'));
 }
 
 function setFilter(value) {
   filter = value;
+  active = 0;
   renderList();
 }
+
+/** Markierung mit ↑/↓ verschieben (bleibt in der Liste). */
+function moveActive(delta) {
+  if (!matchCount) return;
+  active = Math.max(0, Math.min(matchCount - 1, active + delta));
+  renderList();
+  requestAnimationFrame(() => listEl.querySelector('.deck.kbd-active')?.scrollIntoView({ block: 'nearest' }));
+}
+
+const activeCls = (k) => (filter && k === active ? ' kbd-active' : '');
 
 function renderList() {
   if (ed) return;
@@ -126,12 +139,14 @@ function renderList() {
   } else {
     const shown = ds.map((d, i) => ({ d, i })).filter(({ d }) => matches(d.name + ' #' + d.tag));
     if (filter) children.push(filterBar(shown.length, ds.length));
-    if (shown.length) firstMatch = () => openDeck(shown[0].i);
+    matchCount = shown.length;
+    if (active >= shown.length) active = Math.max(0, shown.length - 1);
+    if (shown.length) firstMatch = (k) => openDeck(shown[k].i);
     else if (filter) children.push(h('p', { class: 'hint left' }, `Kein Fach passt zu „${filter}“.`));
-    children.push(h('ul', { class: 'decks' }, ...shown.map(({ d, i }) => {
+    children.push(h('ul', { class: 'decks' }, ...shown.map(({ d, i }, k) => {
       const groups = groupByDay(notes, d);
       const all = groups.flatMap((g) => g.notes);
-      return h('li', {}, h('button', { type: 'button', class: 'deck' + (allSet(all) ? ' all-set' : ''), onclick: () => openDeck(i) },
+      return h('li', {}, h('button', { type: 'button', class: 'deck' + (allSet(all) ? ' all-set' : '') + activeCls(k), onclick: () => openDeck(i) },
         h('div', { class: 'deck-main' },
           h('div', { class: 'deck-title' }, d.name),
           h('div', { class: 'deck-sub' }, '#' + d.tag)),
@@ -193,12 +208,14 @@ function renderDeck(deck, notes) {
 
   const shown = groups.filter((g) => matches(`${dayLabel(g.day)} ${deck.titles.get(g.day) || ''}`));
   if (filter) children.splice(1, 0, filterBar(shown.length, groups.length));
-  if (shown.length && filter) firstMatch = () => openVL(deck, shown[0].day, null);
+  matchCount = shown.length;
+  if (active >= shown.length) active = Math.max(0, shown.length - 1);
+  if (shown.length && filter) firstMatch = (k) => openVL(deck, shown[k].day, null);
   children.push(h('h2', { class: 'section' }, 'Vorlesungen'));
   if (!groups.length) children.push(h('p', { class: 'hint left' }, `Noch keine Notizen mit #${deck.tag}.`));
   else if (!shown.length) children.push(h('p', { class: 'hint left' }, `Keine VL passt zu „${filter}“.`));
-  children.push(h('ul', { class: 'decks' }, ...shown.map((g) => h('li', {},
-    h('button', { type: 'button', class: 'deck' + (allSet(g.notes) ? ' all-set' : ''), onclick: (e) => openVL(deck, g.day, null, e.currentTarget) },
+  children.push(h('ul', { class: 'decks' }, ...shown.map((g, k) => h('li', {},
+    h('button', { type: 'button', class: 'deck' + (allSet(g.notes) ? ' all-set' : '') + activeCls(k), onclick: (e) => openVL(deck, g.day, null, e.currentTarget) },
       h('div', { class: 'deck-main' },
         h('div', { class: 'deck-title' }, dayLabel(g.day),
           deck.titles.get(g.day) ? h('span', { class: 'vl-title' }, ' · ' + deck.titles.get(g.day)) : null),
@@ -910,7 +927,8 @@ export default {
       if (!document.getElementById('view-editor')?.hidden) return;
       if (e.key === 'Escape' && filter) { e.preventDefault(); setFilter(''); return; }
       if (e.key === 'Backspace' && filter) { e.preventDefault(); setFilter(filter.slice(0, -1)); return; }
-      if (e.key === 'Enter' && filter && firstMatch) { e.preventDefault(); firstMatch(); return; }
+      if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && filter) { e.preventDefault(); moveActive(e.key === 'ArrowDown' ? 1 : -1); return; }
+      if (e.key === 'Enter' && filter && firstMatch) { e.preventDefault(); firstMatch(active); return; }
       // Enter ohne Filter in einem Fach: VL von heute öffnen bzw. anlegen (wie „Heutige VL öffnen“ / „+ Neue VL heute“)
       if (e.key === 'Enter' && !filter && deckIndex != null) {
         const deck = decks()[deckIndex];

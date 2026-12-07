@@ -1122,3 +1122,5 @@ body.collection-open { overflow: hidden; }
 .type-filter strong { color: var(--accent); }
 .type-filter .muted { flex: 1; }
 .type-filter .icon-btn { min-width: 36px; min-height: 32px; font-size: 1.1rem; color: var(--muted); }
+/* markierter Treffer beim Tippen-Filtern (↑/↓, Enter öffnet) */
+.deck.kbd-active { background: color-mix(in srgb, var(--green) 16%, transparent); box-shadow: inset 3px 0 0 var(--green); border-radius: 8px; }
