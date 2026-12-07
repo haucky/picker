@@ -573,7 +573,8 @@ function browse(delta) {
   const qs = questionLines(ed.cm.value.split('\n'));
   if (!qs.length) return;
   const cur = ed.browse ?? -1;
-  const next = cur < 0 ? (delta > 0 ? 0 : qs.length - 1) : Math.max(0, Math.min(qs.length - 1, cur + delta));
+  // im Kreis: nach der letzten wieder die erste (Shift+Tab: vor der ersten die letzte)
+  const next = cur < 0 ? (delta > 0 ? 0 : qs.length - 1) : (cur + delta + qs.length) % qs.length;
   ed.browse = next;
   ed.cm.reveal(qs[next].line);
 }
