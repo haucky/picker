@@ -89,6 +89,16 @@ export function srState(text) {
   return { due, interval, ease };
 }
 
+/**
+ * „Neu lernen“: Lernstand (sr-due/-interval/-ease) entfernen – die Karte kommt im Review wieder als neue. Der
+ * Review-Status bleibt „bereit“ (ohne Lernstand gälte sie sonst als offen und fiele aus dem Review).
+ */
+export function resetLearning(text) {
+  const st = reviewState(text);
+  const out = setFrontmatterFields(text, { 'sr-due': null, 'sr-interval': null, 'sr-ease': null });
+  return setReviewState(out, st === 'open' ? 'ready' : st);
+}
+
 /** Nächster Stand einer Karte nach einer Bewertung. */
 export function nextState(state, response, day, dueDates) {
   const interval = state ? state.interval : 1;

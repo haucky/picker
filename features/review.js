@@ -7,7 +7,7 @@ import {
   CONFIG_PATH, RESPONSES, parseDecks, buildCards, srState, nextState, writeState, dueDateCounts,
   formatInterval, setReviewed, seedDay, splitAnswers, appendAnswer, cardBody, today, isConfig,
   setReviewState, expectedItems, fixedInterval, reviewedDay, setFixedInterval, markDone, addInterval,
-  formatFixed, formatIntervalShort, sameInterval, intervalTag, dayToGerman, setCardBack,
+  formatFixed, formatIntervalShort, sameInterval, intervalTag, dayToGerman, setCardBack, resetLearning,
 } from './srs.js';
 import { studyOrder, dayOfNote } from './studydoc.js';
 import { openReviewAI, sheetOpen } from './reviewai.js';
@@ -644,6 +644,8 @@ function actions(card) {
   return h('div', { class: 'card-actions' },
     card ? h('button', { type: 'button', class: 'link', onclick: () => ui.openNote(card.path) }, '✏️ Bearbeiten') : null,
     card ? h('button', { type: 'button', class: 'link', onclick: skip }, '↷ Überspringen') : null,
+    card && card.kind === 'sr' && !card.isNew ? h('button', { type: 'button', class: 'link', onclick: relearn,
+      title: 'Lernstand zurücksetzen – die Karte kommt in der nächsten Sitzung wieder als neue (z. B. nach großer Überarbeitung)' }, '⟲ Neu lernen') : null,
     card ? h('button', { type: 'button', class: 'link', onclick: retire, title: card.kind === 'sr'
       ? 'Review-Status „nicht abfragen“ (wieder änderbar im Study-Editor)'
       : 'Review-Status „nicht abfragen“ – Intervall-Tags bleiben stehen (zurück: Zeile review-state: skip in der Frontmatter löschen)' }, '⊘ Aussortieren') : null,
@@ -723,6 +725,17 @@ async function changeInterval(iv) {
 }
 
 /** Karte nicht mehr abfragen (Review-Status skip), z. B. Orga-Fragen; Rückgängig wie bei einer Bewertung. */
+/** Lernstand zurücksetzen (im Hintergrund gespeichert, rückgängig machbar); weiter zur nächsten Karte. */
+function relearn() {
+  const card = current();
+  if (!card || busy) return;
+  const entry = { path: card.path, index: session.index, rated: false };
+  session.history.push(entry);
+  queueWrite(entry, resetLearning, core.get(card.path)?.title ?? card.path);
+  ui.toast('Lernstand zurückgesetzt – kommt in der nächsten Sitzung als neue Karte');
+  advance();
+}
+
 function retire() {
   const card = current();
   if (!card || busy) return;

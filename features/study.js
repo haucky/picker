@@ -8,6 +8,7 @@ import { openDiagramDialog, openTimelineDialog, isTimelineTitle } from './aidiag
 import { keepBackup, getBackup, dropBackup, backupTime, createSteps } from './backup.js';
 import {
   CONFIG_PATH, parseDecks, inDeck, isConfig, today, dayToGerman, reviewState, nextReviewState, countStates, setVLTitle,
+  srState, resetLearning,
 } from './srs.js';
 import {
   todos, todoItems, todoText, groupByDay, dayOfNote, PRIO_LABEL, buildDoc, parseDoc, planSave, roundtripIssues, baseTags, parseQuestion,
@@ -563,10 +564,13 @@ function openQuestionMenu(line, rect) {
     } else if (ui.prompts) {
       parts.push(h('div', { class: 'qmenu-note' }, 'KI: unter Settings → KI einrichten (Claude, lokal oder Tinfoil)'));
     }
+    const orig = ed.originals.find((o) => o.title === (ed.renames.get(title) ?? title));
     parts.push(h('div', { class: 'qmenu-sep' }),
       item('🔗 Link kopieren', () => { closeMenu(); copyQuestionLink(ui, title); }, { title: `[[${title}]] in die Zwischenablage – woanders einfügen` }),
+      orig && srState(orig.text) ? item('⟲ Neu lernen', () => { closeMenu(); relearn(orig); },
+        { title: 'Lernstand zurücksetzen – kommt im Review wieder als neue Karte (sofort gespeichert)' }) : null,
       item('✎ Umbenennen', showRename));
-    el.replaceChildren(...parts);
+    el.replaceChildren(...parts.filter(Boolean));
   };
   const showRename = () => {
     const input = h('input', { type: 'text', class: 'qmenu-input', value: title, 'aria-label': 'Neue Frage' });
@@ -633,6 +637,21 @@ function applyTimeline(title, block) {
   ed.cm.refresh();
   update();
   ui.toast(existing ? 'Zeitstrahl ersetzt – Speichern nicht vergessen' : 'Zeitstrahl-Frage oben eingefügt – Speichern nicht vergessen', 3500);
+}
+
+/**
+ * „Neu lernen“: Lernstand der Datei sofort zurücksetzen (nur Frontmatter; der Text im Editor bleibt, wie er ist).
+ * ed.originals bekommt den neuen Stand, damit Speichern das nicht als „außerhalb geändert“ meldet.
+ */
+async function relearn(orig) {
+  try {
+    let after;
+    await core.update(orig.path, (text) => (after = resetLearning(text)));
+    orig.text = after;
+    ui.toast(`„${orig.title}?“ kommt im Review wieder als neue Karte`, 3500);
+  } catch (err) {
+    ui.toast('Zurücksetzen fehlgeschlagen: ' + err.message, 5000);
+  }
 }
 
 /** Benennt eine Frage im Text um; beim Speichern zieht die Notiz mit Frontmatter (SR-Stand, Status) und Tags um. */

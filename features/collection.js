@@ -15,7 +15,7 @@ import { createQuestionEditor, createIssues, questionLines } from './qeditor.js'
 import {
   buildDoc, parseDoc, roundtripIssues, setContent, setTagLine, tagLineTags, dayOfNote, newNoteText, studyOrder, titleProblem,
 } from './studydoc.js';
-import { reviewState, nextReviewState, setReviewState, parseDecks, isConfig } from './srs.js';
+import { reviewState, nextReviewState, setReviewState, parseDecks, isConfig, srState, resetLearning } from './srs.js';
 import { renameNote, checkTitle } from './rename.js';
 import { createSteps, keepBackup } from './backup.js';
 import { openPeek } from './peek.js';
@@ -355,6 +355,18 @@ export function openCollection(ui, paths, { keepOrder = false } = {}) {
       e ? h('div', { class: 'qmenu-label' }, e.path ? `${e.id} · ${e.path}` : 'Neue Frage') : null,
       item('🔗 Link kopieren', () => copyQuestionLink(ui, title), `[[${title}]] in die Zwischenablage`),
       e ? item('🏷 Tags / VL ändern', () => editTags(line, rect)) : null,
+      e?.path && srState(e.text) ? item('⟲ Neu lernen', async () => {
+        try {
+          let after;
+          await core.update(e.path, (t) => (after = resetLearning(t)));
+          e.text = after; // sonst meldet Speichern „außerhalb geändert“
+          v.states.set(e.id, v.states.get(e.id) === 'open' ? 'ready' : v.states.get(e.id));
+          v.statesBase.set(e.id, reviewState(after));
+          v.cm.refresh();
+          update();
+          ui.toast(`„${e.title}?“ kommt im Review wieder als neue Karte`, 3500);
+        } catch (err) { ui.toast('Zurücksetzen fehlgeschlagen: ' + err.message, 5000); }
+      }, 'Lernstand zurücksetzen – kommt im Review wieder als neue Karte (sofort gespeichert)') : null,
       e?.path ? item('↗ Im Nebenfenster öffnen', () => { const n = core.get(e.path); if (n) openPeek(ui, n, { label: 'Datei' }); }) : null,
       ...(ai ? ui.prompts.list().slice(0, 3).map((pr) => item('✦ ' + pr.name, () => ui.prompts.run({
         input: pr.name, text: block().text,
@@ -406,8 +418,17 @@ function closeView({ force = false } = {}) {
   return true;
 }
 
-window.addEventListener('popstate', () => {
+// Zurück schließt die Ansicht. Die anderen Module (Study, Review, Notiz-Editor) bekommen dieses Zurück nicht mit –
+// es gehört der Ansicht (dieses Modul wird vor ihnen geladen, sein Listener läuft zuerst).
+window.addEventListener('popstate', (e) => {
   if (!view || (history.state && (history.state.collection || history.state.peek))) return;
+  e.stopImmediatePropagation();
+  if (saving) {
+    // während des Speicherns nicht schließen und nicht „verwerfen?“ fragen – gleich danach geht es normal weiter
+    history.pushState({ collection: true }, '');
+    view.ui.toast('Wird gespeichert … gleich nochmal Zurück', 2500);
+    return;
+  }
   if (!closeView()) history.pushState({ collection: true }, '');
 });
 window.addEventListener('beforeunload', (e) => { if (isDirty()) e.preventDefault(); });
