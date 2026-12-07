@@ -1407,6 +1407,11 @@ export function createEditor(opts) {
       view.dispatch({ effects: EditorView.scrollIntoView(view.state.doc.line(n).from, { y: 'center' }) });
       this.flashLine(i, 'text');
     },
+    /** Zeile `i` in die Mitte scrollen, ohne Cursor, Fokus und Aufleuchten. */
+    scrollToLine(i) {
+      const n = Math.min(Math.max(1, i + 1), view.state.doc.lines);
+      view.dispatch({ effects: EditorView.scrollIntoView(view.state.doc.line(n).from, { y: 'center' }) });
+    },
     /** Hat der Editor den Fokus? */
     get focused() { return view.hasFocus; },
     /** decorate() neu auswerten (wenn sich etwas außerhalb des Texts geändert hat). */

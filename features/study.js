@@ -367,6 +367,9 @@ function renderEditor(text) {
     titleLine);
   ed.save = h('button', { type: 'button', class: 'btn small', onclick: save }, 'Speichern');
   const pdf = h('button', { type: 'button', class: 'btn small', onclick: exportPDF, title: 'Als PDF exportieren (Drucken → Als PDF speichern)' }, 'PDF');
+  // erscheint nach dem ersten Blättern mit Tab (siehe browse)
+  ed.rvBtn = h('button', { type: 'button', class: 'btn small rv-btn', hidden: !ed.rvShown, onclick: () => setReview(!ed.review),
+    title: 'Review-Modus: VL grob wiederholen – alles verschwommen, Tab deckt Frage, dann Antwort auf (Shift+Tab zurück, Esc beendet)' }, '◐ Review');
   const vlAi = h('button', { type: 'button', class: 'icon-btn vl-ai', 'aria-label': 'KI für die ganze VL', title: 'KI für die ganze VL',
     onclick: (e) => openVLMenu(e.currentTarget.getBoundingClientRect()) }, '✦');
   ed.issuesBox = createIssues(jumpToLine);
@@ -376,7 +379,7 @@ function renderEditor(text) {
   const parts = [
     h('header', { class: 'bar' },
       h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Zurück', onclick: leave }, '←'),
-      title, vlAi, pdf, ed.save),
+      title, ed.rvBtn, vlAi, pdf, ed.save),
     h('p', { class: 'path' }, ...info),
   ];
   if (ed.issues.length) {
@@ -400,7 +403,10 @@ function renderEditor(text) {
     onLocked: () => lockedHint(),
     folder: () => ed?.folder,
     conflicts: ed.conflicts,
+    decorateExtra: reviewMarks,
   });
+  // in den Text klicken = schreiben wollen: Review-Modus aus
+  host.addEventListener('focusin', () => { if (ed?.review) setReview(false); });
   update();
 }
 
@@ -500,11 +506,70 @@ function jumpTo({ title, todo }) {
   ed.browse = questionLines(lines).findIndex((q) => q.line === start); // Blättern (Tab) geht von hier aus weiter
 }
 
+/* ---------- Review-Modus: VL grob wiederholen (Tab deckt Frage, dann Antwort auf) ---------- */
+
+/** Fragen mit ihren Zeilen: [{ line, end (exkl., ohne Leerzeilen am Ende) }]. */
+function questionBlocks() {
+  const lines = ed.cm.value.split('\n');
+  const qs = questionLines(lines);
+  return qs.map((q, k) => {
+    let end = k + 1 < qs.length ? qs[k + 1].line : lines.length;
+    while (end > q.line + 1 && !lines[end - 1].trim()) end--;
+    return { line: q.line, end };
+  });
+}
+
+/** Zeilen-Markierungen im Review-Modus: noch nicht aufgedeckt = verschwommen, aktueller Schritt hervorgehoben. */
+function reviewMarks(text) {
+  if (!ed || !ed.review) return [];
+  const n = text.split('\n').length;
+  const blocks = ed.cm ? questionBlocks() : [];
+  const shown = new Set();
+  let current = [];
+  const step = ed.rvStep;
+  blocks.forEach((b, k) => {
+    const qStep = 2 * k;
+    if (step >= qStep) { shown.add(b.line); if (step === qStep) current = [b.line]; }
+    if (step >= qStep + 1) {
+      for (let i = b.line + 1; i < b.end; i++) shown.add(i);
+      if (step === qStep + 1) current = Array.from({ length: b.end - b.line - 1 }, (_, i) => b.line + 1 + i);
+    }
+  });
+  const out = [];
+  for (let i = 0; i < n; i++) {
+    if (!shown.has(i)) out.push({ line: i, class: 'cm-rv-hide' });
+    else if (current.includes(i)) out.push({ line: i, class: 'cm-rv-cur' });
+  }
+  return out;
+}
+
+function setReview(on) {
+  if (!ed) return;
+  ed.review = on;
+  ed.rvStep = -1;
+  ed.rvBtn?.classList.toggle('on', on);
+  editEl.querySelector('.md-editor')?.classList.toggle('rv-on', on);
+  if (on) { document.activeElement?.blur?.(); window.scrollTo(0, 0); ui.toast('Review-Modus: Tab deckt Frage, dann Antwort auf · Shift+Tab zurück · Esc beendet', 3500); }
+  ed.cm.refresh();
+}
+
+function reviewStep(delta) {
+  const blocks = questionBlocks();
+  if (!blocks.length) return;
+  ed.rvStep = Math.max(0, Math.min(2 * blocks.length - 1, ed.rvStep + delta));
+  ed.cm.refresh();
+  const b = blocks[Math.floor(ed.rvStep / 2)];
+  if (ed.rvStep % 2 === 0) ed.cm.reveal(b.line);
+  else ed.cm.scrollToLine(Math.min(b.end - 1, b.line + Math.floor((b.end - b.line) / 2)));
+}
+
 /**
  * Blättern ohne Cursor (Editor nicht fokussiert): nächste bzw. vorherige Frage in die Mitte scrollen und dezent
  * aufleuchten lassen. `ed.browse` = Index der zuletzt gezeigten Frage (-1 = noch keine).
  */
 function browse(delta) {
+  if (ed.review) { reviewStep(delta); return; }
+  if (!ed.rvShown) { ed.rvShown = true; if (ed.rvBtn) ed.rvBtn.hidden = false; } // Review-Modus anbieten
   const qs = questionLines(ed.cm.value.split('\n'));
   if (!qs.length) return;
   const cur = ed.browse ?? -1;
@@ -958,6 +1023,7 @@ export default {
       if (e.key !== 'Escape' || e.defaultPrevented || !ed || root.hidden || busy) return;
       if (document.body.classList.contains('collection-open') || document.querySelector('aside.peek, .qmenu, .ai-sheet, .ai-dialog, .cm-linkbox')) return;
       e.preventDefault();
+      if (ed.review) { setReview(false); return; } // erstes Esc beendet nur den Review-Modus
       if (isDirty()) {
         await save();
         if (!ed || isDirty()) return; // Speichern nicht durchgegangen (Fehler, Rückfrage abgebrochen): im Editor bleiben

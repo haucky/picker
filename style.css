@@ -1136,3 +1136,10 @@ body.collection-open { overflow: hidden; }
 @keyframes cm-flash-text {
   0%, 20% { color: var(--accent); text-shadow: 0 0 8px color-mix(in srgb, var(--accent) 45%, transparent); }
 }
+
+/* VL Review-Modus (study.js): noch nicht Aufgedecktes verschwommen und grau – grob sichtbar, aber nicht lesbar */
+.md-editor.rv-on .cm-line.cm-rv-hide { filter: blur(4px) grayscale(1); opacity: .45; transition: filter .25s, opacity .25s; }
+.md-editor.rv-on .cm-line { transition: filter .25s, opacity .25s; }
+.md-editor.rv-on .cm-line.cm-rv-cur { box-shadow: inset 3px 0 0 var(--accent); }
+.rv-btn.on { background: var(--accent); border-color: var(--accent); color: var(--bg); }
+.rv-btn { white-space: nowrap; }
