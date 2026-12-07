@@ -264,6 +264,21 @@ async function init() {
   });
   window.addEventListener('beforeunload', (e) => { if (isDirty()) e.preventDefault(); });
 
+  // Tab / Shift+Tab: nächster bzw. vorheriger Bereich (Home, Study, Review, Diary, Settings) – nur außerhalb von
+  // Text- und Eingabefeldern (im Editor rückt Tab ein) und wenn keine Ansicht darüber offen ist
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Tab' || e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented) return;
+    const a = document.activeElement;
+    if (a && (/^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) || a.isContentEditable)) return;
+    if (el.app.hidden || !el.viewEditor.hidden || document.body.classList.contains('study-editing') ||
+      document.body.classList.contains('collection-open') || document.querySelector('aside.peek, .qmenu, .ai-sheet, .ai-dialog')) return;
+    e.preventDefault();
+    const ids = FEATURES.map((f) => f.id);
+    const i = Math.max(0, ids.indexOf(activeTab));
+    selectTab(ids[(i + (e.shiftKey ? ids.length - 1 : 1)) % ids.length]);
+    a?.blur?.();
+  });
+
   const known = await core.init();
   buildTabs();
   if (!known) {
