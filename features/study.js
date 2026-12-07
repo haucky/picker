@@ -26,6 +26,7 @@ let busy = false;
 let filter = '';        // Tippen in der Fächer- bzw. VL-Liste filtert (nur Anzeige, Reihenfolge bleibt)
 let firstMatch = null;  // öffnet den markierten Treffer (Enter): firstMatch(index)
 let active = 0;         // markierter Treffer (↑/↓), 0 = erster
+let kbdNav = false;     // ohne Filter erscheint die Markierung erst mit dem ersten Pfeil
 let matchCount = 0;
 
 /* ---------- Daten ---------- */
@@ -108,18 +109,20 @@ function filterBar(shown, total) {
 function setFilter(value) {
   filter = value;
   active = 0;
+  kbdNav = false;
   renderList();
 }
 
 /** Markierung mit ↑/↓ verschieben (bleibt in der Liste). */
 function moveActive(delta) {
   if (!matchCount) return;
-  active = Math.max(0, Math.min(matchCount - 1, active + delta));
+  if (!filter && !kbdNav) { kbdNav = true; active = delta > 0 ? 0 : matchCount - 1; } // erster Pfeil: Markierung erscheint
+  else active = Math.max(0, Math.min(matchCount - 1, active + delta));
   renderList();
   requestAnimationFrame(() => listEl.querySelector('.deck.kbd-active')?.scrollIntoView({ block: 'nearest' }));
 }
 
-const activeCls = (k) => (filter && k === active ? ' kbd-active' : '');
+const activeCls = (k) => ((filter || kbdNav) && k === active ? ' kbd-active' : '');
 
 function renderList() {
   if (ed) return;
@@ -163,7 +166,7 @@ function renderList() {
 
 function openDeck(i) {
   deckIndex = i;
-  filter = '';
+  filter = ''; kbdNav = false; active = 0;
   history.pushState({ study: 'deck' }, '');
   window.scrollTo(0, 0);
   renderList();
@@ -210,7 +213,7 @@ function renderDeck(deck, notes) {
   if (filter) children.splice(1, 0, filterBar(shown.length, groups.length));
   matchCount = shown.length;
   if (active >= shown.length) active = Math.max(0, shown.length - 1);
-  if (shown.length && filter) firstMatch = (k) => openVL(deck, shown[k].day, null);
+  if (shown.length) firstMatch = (k) => openVL(deck, shown[k].day, null);
   children.push(h('h2', { class: 'section' }, 'Vorlesungen'));
   if (!groups.length) children.push(h('p', { class: 'hint left' }, `Noch keine Notizen mit #${deck.tag}.`));
   else if (!shown.length) children.push(h('p', { class: 'hint left' }, `Keine VL passt zu „${filter}“.`));
@@ -259,7 +262,7 @@ function folderFor(deck, originals) {
 /** Öffnet den Editor einer VL; `focus` = { title, todo } springt zu einem Todo. */
 async function openVL(deck, day, focus, btn) {
   if (busy) return;
-  filter = '';
+  filter = ''; kbdNav = false; active = 0;
   busy = true;
   btn?.classList.add('loading'); // sofort sichtbar: das Einlesen dauert auf dem Handy etwas
   let originals;
@@ -522,7 +525,7 @@ function leave() {
     closeEditor({ discard: true });
   } else {
     deckIndex = null;
-    filter = '';
+    filter = ''; kbdNav = false; active = 0;
     renderList();
   }
 }
@@ -910,7 +913,7 @@ export default {
       }
       if (!ed && deckIndex != null && st !== 'deck' && st !== 'edit') {
         deckIndex = null;
-        filter = '';
+        filter = ''; kbdNav = false; active = 0;
         renderList();
       }
     });
@@ -926,9 +929,10 @@ export default {
       if (document.body.classList.contains('collection-open') || document.querySelector('aside.peek, .qmenu, .ai-sheet')) return;
       if (!document.getElementById('view-editor')?.hidden) return;
       if (e.key === 'Escape' && filter) { e.preventDefault(); setFilter(''); return; }
+      if (e.key === 'Escape' && kbdNav) { e.preventDefault(); kbdNav = false; renderList(); return; }
       if (e.key === 'Backspace' && filter) { e.preventDefault(); setFilter(filter.slice(0, -1)); return; }
-      if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && filter) { e.preventDefault(); moveActive(e.key === 'ArrowDown' ? 1 : -1); return; }
-      if (e.key === 'Enter' && filter && firstMatch) { e.preventDefault(); firstMatch(active); return; }
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { if (matchCount) { e.preventDefault(); moveActive(e.key === 'ArrowDown' ? 1 : -1); } return; }
+      if (e.key === 'Enter' && (filter || kbdNav) && firstMatch) { e.preventDefault(); firstMatch(active); return; }
       // Enter ohne Filter in einem Fach: VL von heute öffnen bzw. anlegen (wie „Heutige VL öffnen“ / „+ Neue VL heute“)
       if (e.key === 'Enter' && !filter && deckIndex != null) {
         const deck = decks()[deckIndex];
@@ -951,7 +955,7 @@ export default {
   },
 
   hide() {
-    filter = ''; // beim nächsten Besuch ungefiltert
+    filter = ''; kbdNav = false; active = 0; // beim nächsten Besuch ungefiltert
   },
 
   /**
