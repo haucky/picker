@@ -1,18 +1,21 @@
 // „Gemeinsam bearbeiten“: frei gewählte Fragen (z. B. aus der Suche, auch aus verschiedenen VLs) in einem Fragen-Editor
 // wie Study. Jede Frage bleibt ihre eigene Datei: Ordner, Tag-Zeile, Frontmatter (Lernstand) und Antworten bleiben,
-// auch wenn sie nicht angezeigt werden. Am Rand steht pro Frage eine Nummer mit Herkunft (Stapel · Datum).
+// auch wenn sie nicht angezeigt werden. Am Rand steht pro Frage eine Nummer mit Herkunft (Stapel · Datum); antippen
+// zeigt und ändert die ganze Tag-Zeile (z. B. in eine andere VL verschieben).
 //
 // Zuordnung Frage ↔ Datei: Jede Frage-Zeile hat eine unsichtbare Markierung, die beim Tippen mitwandert
 // (CodeMirror-Positionen). Dadurch ist eindeutig, welche Frage umbenannt und welche gelöscht wurde – die Nummer am Rand
 // zeigt die Zuordnung live. Fehlt eine Nummer, kommt die Datei beim Speichern (nach Rückfrage) in den Papierkorb.
-// Die Frage-Zeile umschreiben = Datei umbenennen (Lernstand bleibt, [[Links]] ziehen mit). Reihenfolge und
-// study-order bleiben, neue Fragen gibt es hier nicht.
-import { StateField } from '../vendor/codemirror.js';
-import { addTagsToText } from '../core.js';
+// Die Frage-Zeile umschreiben = Datei umbenennen (Lernstand bleibt, [[Links]] ziehen mit). Eine neue Frage-Zeile wird
+// eine neue Frage mit Ordner und Tags der Frage darüber (Rand in derselben Farbe, „neu“).
+import { StateField, StateEffect } from '../vendor/codemirror.js';
+import { parseTags } from '../core.js';
 import { h, copyQuestionLink, popMenu, closeMenu } from './dom.js';
 import { createQuestionEditor, createIssues, questionLines } from './qeditor.js';
-import { buildDoc, parseDoc, roundtripIssues, setContent, tagLineTags, dayOfNote } from './studydoc.js';
-import { reviewState, nextReviewState, setReviewState, parseDecks, inDeck, isConfig } from './srs.js';
+import {
+  buildDoc, parseDoc, roundtripIssues, setContent, setTagLine, tagLineTags, dayOfNote, newNoteText, studyOrder, titleProblem,
+} from './studydoc.js';
+import { reviewState, nextReviewState, setReviewState, parseDecks, isConfig } from './srs.js';
 import { renameNote, checkTitle } from './rename.js';
 import { createSteps, keepBackup } from './backup.js';
 import { openPeek } from './peek.js';
@@ -21,121 +24,158 @@ const DRAFT_KEY = 'collection-draft';
 const STATE_LABEL = { open: 'offen', ready: 'bereit', skip: 'nicht abfragen' };
 const COLORS = 6;
 
-let view = null; // { el, ui, originals: [{ id, path, title, text, label }], cm, states: Map id→state, ... }
+let view = null; // siehe openCollection
 
 /* ---------- Markierungen der Frage-Zeilen ---------- */
 
-/**
- * StateField mit [{ id, pos }] – Positionen wandern mit jeder Änderung mit. Wird der Anfang einer Frage-Zeile zusammen
- * mit einem Zeilenumbruch gelöscht (die Frage ist weg), fällt ihre Markierung weg; wird nur Text innerhalb der Zeile
- * ersetzt (Frage umschreiben), bleibt sie.
- */
-function markerField(initial) {
-  return StateField.define({
-    create: () => initial,
-    update(markers, tr) {
-      if (!tr.docChanged) return markers;
-      const out = [];
-      for (const m of markers) {
-        let dead = false;
-        tr.changes.iterChangedRanges((fromA, toA) => {
-          if (fromA <= m.pos && m.pos < toA && tr.startState.doc.sliceString(fromA, toA).includes('\n')) dead = true;
-        });
-        if (!dead) out.push({ id: m.id, pos: tr.changes.mapPos(m.pos, -1) });
-      }
-      return out;
-    },
-  });
-}
-
-/** Ähnlichkeit zweier Titel (0…1): gemeinsame Wörter – für den seltenen Fall, dass zwei Markierungen auf einer Zeile landen. */
+/** Ähnlichkeit zweier Titel (0…1): gemeinsame Wörter. */
 function similarity(a, b) {
-  const wa = new Set(a.toLowerCase().split(/\W+/u).filter(Boolean));
-  const wb = new Set(b.toLowerCase().split(/\W+/u).filter(Boolean));
+  const wa = new Set(a.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean));
+  const wb = new Set(b.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean));
   if (!wa.size || !wb.size) return 0;
   let n = 0;
   for (const w of wa) if (wb.has(w)) n++;
   return n / Math.max(wa.size, wb.size);
 }
 
+const cleanTitle = (t) => t.replace(/\s#\S.*$/, '').trim().replace(/\?+$/, '').trim();
+
+const addMarker = StateEffect.define();
+
 /**
- * Welche Frage-Zeile gehört zu welcher Datei? → Map Zeilenindex → id. Eine Markierung zählt nur am Anfang einer
- * Frage-Zeile; landen zwei auf derselben (Frage davor gelöscht), gewinnt die mit dem ähnlicheren ursprünglichen Titel.
+ * StateField mit [{ id, pos }] – Positionen wandern mit jeder Änderung mit:
+ * - Anfang der Zeile samt Zeilenumbruch gelöscht → Frage ist weg, Markierung fällt weg.
+ * - Nur Text in der Zeile ersetzt (Frage umschreiben) → Markierung bleibt.
+ * - Zeilenumbruch genau am Zeilenanfang eingefügt (Enter vor der Frage) → Markierung geht mit der Frage nach unten.
+ * - Zeile in der Mitte geteilt → Markierung bleibt bei dem Teil, der dem bisherigen Titel ähnlicher ist.
+ * `titleOf(id)` = Titel, mit dem die Markierung verglichen wird.
  */
-function assign(state, field, originals) {
+function markerField(initial, titleOf) {
+  return StateField.define({
+    create: () => initial,
+    update(markers, tr) {
+      let out = markers;
+      if (tr.docChanged) {
+        out = [];
+        for (const m of markers) {
+          let dead = false;
+          let pos = null;
+          tr.changes.iterChanges((fromA, toA, fromB, toB, inserted) => {
+            const ins = inserted.toString();
+            if (fromA <= m.pos && m.pos < toA && tr.startState.doc.sliceString(fromA, toA).includes('\n')) dead = true;
+            if (fromA !== toA || !ins.includes('\n')) return;
+            if (fromA === m.pos) { pos = tr.changes.mapPos(m.pos, 1); return; }
+            const line = tr.startState.doc.lineAt(m.pos);
+            if (line.from !== m.pos || fromA <= m.pos || fromA > line.to) return;
+            const head = line.text.slice(0, fromA - line.from);
+            const tail = ins.slice(ins.lastIndexOf('\n') + 1) + line.text.slice(fromA - line.from);
+            const t = titleOf(m.id) || '';
+            if (tail.trim() && similarity(t, cleanTitle(tail)) > similarity(t, cleanTitle(head))) pos = fromB + ins.lastIndexOf('\n') + 1;
+          });
+          if (!dead) out.push({ id: m.id, pos: pos ?? tr.changes.mapPos(m.pos, -1) });
+        }
+      }
+      for (const e of tr.effects) if (e.is(addMarker)) out = [...out, e.value];
+      return out;
+    },
+  });
+}
+
+/**
+ * Welche Frage-Zeile gehört zu welcher Frage? → Map Zeilenindex → id. Eine Markierung zählt nur am Anfang einer
+ * Frage-Zeile; landen zwei auf derselben, gewinnt die mit dem ähnlicheren Titel.
+ */
+function assign(state, field, entries) {
   const doc = state.doc;
-  const lines = doc.toString().split('\n');
-  const qs = new Map(questionLines(lines).map((q) => [q.line, q]));
+  const qs = new Map(questionLines(doc.toString().split('\n')).map((q) => [q.line, q]));
   const byLine = new Map();
   for (const m of state.field(field)) {
     const l = doc.lineAt(Math.min(m.pos, doc.length));
     if (l.from !== m.pos || !qs.has(l.number - 1)) continue;
     const i = l.number - 1;
     const title = qs.get(i).title;
-    const o = originals.find((x) => x.id === m.id);
-    const score = o.title === title ? 2 : similarity(o.title, title);
+    const e = entries.get(m.id);
+    const score = !e ? -1 : e.title === title ? 2 : similarity(e.title || '', title);
     const prev = byLine.get(i);
     if (!prev || score > prev.score) byLine.set(i, { id: m.id, score });
   }
   return new Map([...byLine].map(([line, v]) => [line, v.id]));
 }
 
-/* ---------- Öffnen ---------- */
+/* ---------- Herkunft ---------- */
 
 function decks(core) {
   const cfg = core.list().find((n) => isConfig(n.path));
   return cfg ? parseDecks(cfg.text) : [];
 }
 
-/** Herkunft für den Rand: „Soziologie · 21.04.“ (Stapel bzw. erstes Tag, Datum der VL). */
-function originLabel(note, ds) {
-  const deck = ds.find((d) => inDeck(note, d));
-  const tag = deck ? deck.name : (tagLineTags(note.text).find((t) => !/^date\//i.test(t)) || '').split('/').pop();
-  const day = dayOfNote(note);
-  const date = day == null ? '' : new Date(day * 864e5).toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit', timeZone: 'UTC' });
+/** Herkunft aus den Tags: „Soziologie · 21.04.“ (Stapel bzw. erstes Tag, Datum der VL). */
+function labelFor(tags, ds) {
+  const lower = tags.map((t) => t.toLowerCase());
+  const deck = ds.find((d) => { const dt = d.tag.toLowerCase(); return lower.some((t) => t === dt || t.startsWith(dt + '/')); });
+  const tag = deck ? deck.name : (tags.find((t) => !/^date\//i.test(t)) || '').split('/').pop();
+  const dm = tags.map((t) => /^date\/(\d{4})[/-](\d{1,2})[/-](\d{1,2})/i.exec(t)).find(Boolean);
+  const date = dm ? `${dm[3].padStart(2, '0')}.${dm[2].padStart(2, '0')}.` : '';
   const short = tag.length > 18 ? tag.slice(0, 17) + '…' : tag;
   return [short, date].filter(Boolean).join(' · ');
 }
+
+const sameTags = (a, b) => a.map((t) => t.toLowerCase()).join(' ') === b.map((t) => t.toLowerCase()).join(' ');
 
 function loadDraft() {
   try { return JSON.parse(localStorage.getItem(DRAFT_KEY)); } catch { return null; }
 }
 function dropDraft() { try { localStorage.removeItem(DRAFT_KEY); } catch { /* egal */ } }
 
-/** Öffnet die Notizen `paths` zum gemeinsamen Bearbeiten (Reihenfolge: Datum, dann Titel). */
-export function openCollection(ui, paths) {
+/* ---------- Öffnen ---------- */
+
+/** Öffnet die Notizen `paths` zum gemeinsamen Bearbeiten (Reihenfolge: Datum, dann Titel; `keepOrder`: wie übergeben). */
+export function openCollection(ui, paths, { keepOrder = false } = {}) {
   if (view) closeView({ force: true });
   const core = ui.core;
   const ds = decks(core);
-  const notes = paths.map((p) => core.get(p)).filter(Boolean)
-    .sort((a, b) => (dayOfNote(a) ?? Infinity) - (dayOfNote(b) ?? Infinity) || a.title.localeCompare(b.title, 'de'));
+  const notes = paths.map((p) => core.get(p)).filter(Boolean);
+  if (!keepOrder) notes.sort((a, b) => (dayOfNote(a) ?? Infinity) - (dayOfNote(b) ?? Infinity) || a.title.localeCompare(b.title, 'de'));
   // Notizen, deren Inhalt eine Zeile hat, die als Frage gelten würde, könnten nicht sauber zurückgeschrieben werden
   const skipped = notes.filter((n) => roundtripIssues([n], tagLineTags(n.text)).length);
   const usable = notes.filter((n) => !skipped.includes(n));
   if (!usable.length) { ui.toast('Diese Notizen lassen sich hier nicht bearbeiten (Inhalt mit Frage-Zeilen).', 4000); return; }
 
-  const originals = usable.map((n, i) => ({ id: i + 1, path: n.path, title: n.title, text: n.text, label: originLabel(n, ds) }));
-  const parts = originals.map((o) => buildDoc([{ title: o.title, text: o.text }], tagLineTags(o.text)));
+  // Einträge: vorhandene Dateien (id 1…n) und neue Fragen (höhere ids, path null)
+  const entries = new Map();
+  usable.forEach((n, i) => {
+    const tags = tagLineTags(n.text);
+    entries.set(i + 1, { id: i + 1, path: n.path, title: n.title, text: n.text, folder: n.path.includes('/') ? n.path.slice(0, n.path.lastIndexOf('/')) : '',
+      tags, tagsBase: tags, color: i % COLORS, parent: null });
+  });
+  const parts = usable.map((n) => buildDoc([{ title: n.title, text: n.text }], tagLineTags(n.text)));
   const base = parts.join('\n');
   const starts = [];
   let pos = 0;
   for (const p of parts) { starts.push(pos); pos += p.length + 1; }
-  let markers = originals.map((o, i) => ({ id: o.id, pos: starts[i] }));
-  const statesBase = new Map(originals.map((o) => [o.id, reviewState(o.text)]));
-  let states = new Map(statesBase);
+  let markers = usable.map((n, i) => ({ id: i + 1, pos: starts[i] }));
+  const statesBase = new Map(usable.map((n, i) => [i + 1, reviewState(n.text)]));
+  const states = new Map(statesBase);
+  let nextId = usable.length + 1;
   let text = base;
 
-  // Entwurf derselben Auswahl wiederherstellen (Text, Zuordnung, Status)
+  // Entwurf derselben Auswahl wiederherstellen (Text, Zuordnung, neue Fragen, Tags, Status)
+  const key = usable.map((n) => n.path).join('\n');
   const draft = loadDraft();
-  const key = originals.map((o) => o.path).join('\n');
   if (draft && draft.key === key && draft.text !== base) {
     text = draft.text;
     markers = draft.markers;
-    states = new Map([...statesBase, ...Object.entries(draft.states || {}).map(([k, v]) => [Number(k), v])]);
+    for (const [k, st] of Object.entries(draft.states || {})) states.set(Number(k), st);
+    for (const d of draft.entries || []) {
+      const e = entries.get(d.id);
+      if (e) e.tags = d.tags;
+      else entries.set(d.id, { id: d.id, path: null, title: d.title, text: null, folder: d.folder, tags: d.tags, tagsBase: [], color: d.color, parent: d.parent });
+      nextId = Math.max(nextId, d.id + 1);
+    }
     ui.toast('Ungespeicherter Entwurf wiederhergestellt', 3500);
   }
 
-  const field = markerField(markers);
+  const field = markerField(markers, (id) => entries.get(id)?.title);
   const host = h('div', { class: 'md-editor', 'aria-label': 'Fragen' });
   const issues = createIssues((line) => v.cm.jumpToLine(line));
   const save = h('button', { type: 'button', class: 'btn small', onclick: () => saveAll() }, 'Speichern');
@@ -145,26 +185,27 @@ export function openCollection(ui, paths) {
       h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Zurück', onclick: () => history.back() }, '←'),
       h('div', { class: 'bar-title' }, h('h1', { class: 'ellipsis' }, 'Gemeinsam bearbeiten'), h('div', { class: 'bar-sub' }, count)),
       save),
-    h('p', { class: 'path' }, 'Jede Frage bleibt ihre Datei (Nummer am Rand). Frage umschreiben = umbenennen, Frage löschen = Papierkorb. ' +
-      'Punkt antippen = Review-Status, lang drücken bzw. Rechtsklick = Menü.'),
+    h('p', { class: 'path' }, 'Jede Frage bleibt ihre Datei (Nummer am Rand). Frage umschreiben = umbenennen, Frage löschen = Papierkorb, ' +
+      'neue Frage = Ordner und Tags der Frage darüber. Nummer antippen = Tags/VL ändern. Punkt antippen = Review-Status, ' +
+      'lang drücken bzw. Rechtsklick = Menü.'),
     skipped.length ? h('div', { class: 'notice' }, h('strong', {}, 'Nicht im Editor: '),
       skipped.map((n) => n.title + '?').join(', '), ' – ihr Inhalt hat Zeilen, die als Frage gelten würden.') : null,
     issues.errors, issues.warnings, host);
   document.body.append(el);
   document.body.classList.add('collection-open');
 
-  const v = { el, ui, core, originals, field, states, statesBase, base, key, issues, save, count, cm: null };
+  const v = { el, ui, core, ds, entries, field, states, statesBase, base, key, issues, save, count, cm: null };
   view = v;
 
-  const assignment = () => assign(v.cm ? v.cm.view.state : null, field, originals);
-  const idAt = (line) => (v.cm ? assignment().get(line) : originals[questionIndex(line)]?.id);
+  const assignment = () => assign(v.cm.view.state, field, entries);
   // vor dem ersten Aufbau (v.cm noch nicht da): n-te Frage-Zeile = n-te Datei
-  const questionIndex = (line) => questionLines(text.split('\n')).findIndex((q) => q.line === line);
+  const idAt = (line) => (v.cm ? assignment().get(line) : questionLines(text.split('\n')).findIndex((q) => q.line === line) + 1 || undefined);
+  const badgeClick = (line, rect) => editTags(line, rect);
 
   v.cm = createQuestionEditor(ui, {
     parent: host,
     doc: text,
-    onChange: () => { storeDraft(); update(); },
+    onChange: () => { adoptNew(); storeDraft(); update(); },
     questionExtra: (q, line) => {
       const id = idAt(line);
       if (id == null) return [];
@@ -180,30 +221,61 @@ export function openCollection(ui, paths) {
       const hit = core.list().find((n) => n.path.toLowerCase().replace(/\.md$/, '') === want || n.nameLower === want.split('/').at(-1));
       if (hit) openPeek(ui, hit, { label: 'Verlinkt' }); else ui.toast(`„${target}“ nicht gefunden`);
     },
-    resolveImage: (link) => {
-      const o = originals[0];
-      return ui.resolveImage(link, o ? o.path : '_.md');
-    },
+    resolveImage: (link) => ui.resolveImage(link, usable[0].path),
     extensions: [field],
   });
   v.cm.refresh();
 
-  /** Rand: Block jeder Frage farbig, an der Frage „Nummer · Herkunft“; Fragen ohne Datei rot. */
+  /**
+   * Neue Frage-Zeilen (ohne Markierung) werden neue Fragen: Ordner, Tags und Farbe von der Frage darüber
+   * (ganz oben: von der darunter). Läuft nach der Änderung, nicht während.
+   */
+  let adopting = false;
+  function adoptNew() {
+    if (adopting) return;
+    adopting = true;
+    setTimeout(() => {
+      adopting = false;
+      if (view !== v) return;
+      const state = v.cm.view.state;
+      const map = assignment();
+      const qs = questionLines(state.doc.toString().split('\n'));
+      const effects = [];
+      for (const q of qs) {
+        if (map.has(q.line)) continue;
+        const above = [...map].filter(([l]) => l < q.line).sort((a, b) => b[0] - a[0])[0];
+        const below = [...map].filter(([l]) => l > q.line).sort((a, b) => a[0] - b[0])[0];
+        const parent = entries.get((above || below || [])[1]);
+        const id = nextId++;
+        entries.set(id, { id, path: null, title: q.title, text: null, folder: parent ? parent.folder : '', tags: parent ? [...parent.tags] : [],
+          tagsBase: [], color: parent ? parent.color : 0, parent: parent ? parent.id : null });
+        v.states.set(id, 'open');
+        map.set(q.line, id);
+        effects.push(addMarker.of({ id, pos: state.doc.line(q.line + 1).from }));
+      }
+      if (effects.length) { v.cm.view.dispatch({ effects }); v.cm.refresh(); storeDraft(); update(); }
+    });
+  }
+
+  /** Rand: Block jeder Frage farbig, an der Frage „Nummer · Herkunft“ (antippen = Tags); neue Fragen „neu“. */
   function blockMarks(doc) {
     const lines = doc.split('\n');
     const qs = questionLines(lines);
-    const map = v.cm ? assignment() : new Map(qs.map((q, i) => [q.line, originals[i]?.id]));
+    const map = v.cm ? assignment() : new Map(qs.map((q, i) => [q.line, i + 1]));
     const out = [];
     qs.forEach((q, k) => {
-      const id = map.get(q.line);
+      const e = entries.get(map.get(q.line));
       const end = k + 1 < qs.length ? qs[k + 1].line : lines.length;
-      const cls = id == null ? 'cm-origin cm-origin-new' : `cm-origin cm-origin-${(id - 1) % COLORS}`;
+      const cls = e ? `cm-origin cm-origin-${e.color}` : 'cm-origin cm-origin-new';
       for (let i = q.line; i < end; i++) out.push({ line: i, class: cls + (i === q.line ? ' cm-origin-first' : '') });
-      const o = originals.find((x) => x.id === id);
+      if (!e) return;
+      const label = labelFor(e.tags, ds);
+      const moved = e.path && !sameTags(e.tags, e.tagsBase);
       out.push({ line: q.line, badge: {
-        text: id == null ? 'neu – nicht möglich' : `${id}${o.label ? ' · ' + o.label : ''}`,
-        class: 'origin-badge' + (id == null ? ' err' : ''),
-        title: o ? o.path : 'Neue Fragen bitte in ihrer VL anlegen',
+        text: `${e.path ? e.id : 'neu'}${label ? ' · ' + label : ''}${moved ? ' ✎' : ''}`,
+        class: 'origin-badge' + (e.path ? '' : ' new') + (moved ? ' moved' : ''),
+        title: (e.path || `neu in ${e.folder || '(oberster Ordner)'}`) + '\n' + e.tags.map((t) => '#' + t).join(' ') + '\nAntippen: Tags ändern',
+        onClick: badgeClick,
         at: lines[q.line].length,
       } });
     });
@@ -212,14 +284,13 @@ export function openCollection(ui, paths) {
 
   function update() {
     const map = assignment();
-    const gone = originals.filter((o) => ![...map.values()].includes(o.id));
-    count.textContent = `${map.size} von ${originals.length} Fragen` + (gone.length ? ` · ${gone.length} wird gelöscht` : '');
+    const ids = new Set(map.values());
+    const gone = [...entries.values()].filter((e) => e.path && !ids.has(e.id));
+    const fresh = [...entries.values()].filter((e) => !e.path && ids.has(e.id));
+    count.textContent = `${[...ids].filter((id) => entries.get(id)?.path).length} von ${[...entries.values()].filter((e) => e.path).length} Fragen` +
+      (fresh.length ? ` · ${fresh.length} neu` : '') + (gone.length ? ` · ${gone.length} wird gelöscht` : '');
     const parsed = parseDoc(v.cm.value);
-    const errors = [...parsed.errors];
-    for (const q of questionLines(v.cm.value.split('\n'))) {
-      if (!map.has(q.line)) errors.push({ line: q.line, msg: 'Neue Fragen gehen hier nicht – bitte in ihrer VL anlegen (oder die Zeile zurück zu einer bestehenden Frage machen)' });
-    }
-    issues.show({ ...parsed, errors });
+    issues.show(parsed);
     save.disabled = !isDirty();
   }
 
@@ -232,9 +303,43 @@ export function openCollection(ui, paths) {
     update();
   }
 
+  /** Tags einer Frage bearbeiten: die ganze Tag-Zeile, mit Vorschau, wohin die Frage damit gehört. */
+  function editTags(line, rect) {
+    const e = entries.get(assignment().get(line));
+    if (!e) return;
+    const input = h('input', { type: 'text', class: 'qmenu-input tags-input', value: e.tags.map((t) => '#' + t).join(' '),
+      'aria-label': 'Tags', autocapitalize: 'off', spellcheck: 'false' });
+    const preview = h('div', { class: 'qmenu-note' });
+    const msg = h('div', { class: 'card-rename-msg', hidden: true });
+    const show = () => {
+      const tags = parseTags(input.value);
+      const label = labelFor(tags, ds);
+      preview.textContent = tags.length ? `→ ${label || 'ohne Stapel'}` : 'Keine Tags';
+    };
+    const ok = () => {
+      const tags = parseTags(input.value);
+      if (!tags.length) { msg.textContent = 'Mindestens ein Tag (z. B. Stapel und #date/JJJJ/MM/TT).'; msg.hidden = false; return; }
+      e.tags = tags;
+      closeMenu();
+      storeDraft();
+      v.cm.refresh();
+      update();
+    };
+    input.addEventListener('input', show);
+    input.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); ok(); } });
+    const item = (label, run, cls = '') => h('button', { type: 'button', class: 'qmenu-item' + cls, onclick: run }, label);
+    popMenu(rect, (box) => box.replaceChildren(
+      h('div', { class: 'qmenu-label' }, e.path ? `${e.id} · ${e.path}` : `Neue Frage in ${e.folder || '(oberster Ordner)'}`),
+      input, preview, msg,
+      h('div', { class: 'qmenu-row' }, item('Abbrechen', closeMenu),
+        !sameTags(e.tags, e.tagsBase) && e.path ? item('Zurücksetzen', () => { input.value = e.tagsBase.map((t) => '#' + t).join(' '); show(); }) : null,
+        item('Übernehmen', ok, ' accent'))), 'tags-menu');
+    show();
+    setTimeout(() => input.focus());
+  }
+
   function questionMenu(line, rect) {
-    const id = assignment().get(line);
-    const o = originals.find((x) => x.id === id);
+    const e = entries.get(assignment().get(line));
     const title = questionLines(v.cm.value.split('\n')).find((q) => q.line === line)?.title;
     if (!title) return;
     const item = (label, run, t) => h('button', { type: 'button', class: 'qmenu-item', role: 'menuitem', title: t, onclick: () => { closeMenu(); run(); } }, label);
@@ -247,9 +352,10 @@ export function openCollection(ui, paths) {
       return { text: lines.slice(line, end).join('\n').trim(), endPos: lines.slice(0, end).join('\n').replace(/\s+$/, '').length };
     };
     popMenu(rect, (box) => box.replaceChildren(...[
-      o ? h('div', { class: 'qmenu-label' }, `${o.id} · ${o.path}`) : null,
+      e ? h('div', { class: 'qmenu-label' }, e.path ? `${e.id} · ${e.path}` : 'Neue Frage') : null,
       item('🔗 Link kopieren', () => copyQuestionLink(ui, title), `[[${title}]] in die Zwischenablage`),
-      o ? item('↗ Im Nebenfenster öffnen', () => { const n = core.get(o.path); if (n) openPeek(ui, n, { label: 'Datei' }); }) : null,
+      e ? item('🏷 Tags / VL ändern', () => editTags(line, rect)) : null,
+      e?.path ? item('↗ Im Nebenfenster öffnen', () => { const n = core.get(e.path); if (n) openPeek(ui, n, { label: 'Datei' }); }) : null,
       ...(ai ? ui.prompts.list().slice(0, 3).map((pr) => item('✦ ' + pr.name, () => ui.prompts.run({
         input: pr.name, text: block().text,
         insert: (out) => { const b = block(); if (out) v.cm.view.dispatch({ changes: { from: b.endPos, insert: '\n' + out }, scrollIntoView: true }); },
@@ -261,11 +367,14 @@ export function openCollection(ui, paths) {
   function storeDraft() {
     try {
       if (!isDirty()) { dropDraft(); return; }
-      localStorage.setItem(DRAFT_KEY, JSON.stringify({ key, text: v.cm.value, markers: v.cm.view.state.field(field), states: Object.fromEntries(v.states) }));
+      localStorage.setItem(DRAFT_KEY, JSON.stringify({
+        key, text: v.cm.value, markers: v.cm.view.state.field(field), states: Object.fromEntries(v.states),
+        entries: [...entries.values()].filter((e) => !e.path || !sameTags(e.tags, e.tagsBase))
+          .map((e) => ({ id: e.id, title: e.title, folder: e.folder, tags: e.tags, color: e.color, parent: e.parent })),
+      }));
     } catch { /* egal */ }
   }
 
-  v.storeDraft = storeDraft;
   v.update = update;
   history.pushState({ collection: true }, '');
   update();
@@ -273,11 +382,12 @@ export function openCollection(ui, paths) {
 }
 
 function statesDiffer(a, b) {
-  for (const k of new Set([...a.keys(), ...b.keys()])) if ((a.get(k) || 'open') !== (b.get(k) || 'open')) return true;
+  for (const k of b.keys()) if ((a.get(k) || 'open') !== (b.get(k) || 'open')) return true;
   return false;
 }
 
-const isDirty = () => !!view && !!view.cm && (view.cm.value !== view.base || statesDiffer(view.states, view.statesBase));
+const isDirty = () => !!view && !!view.cm && (view.cm.value !== view.base || statesDiffer(view.states, view.statesBase) ||
+  [...view.entries.values()].some((e) => e.path && !sameTags(e.tags, e.tagsBase)));
 
 /* ---------- Schließen ---------- */
 
@@ -312,92 +422,120 @@ let saving = false;
 async function saveAll() {
   const v = view;
   if (!v || saving) return;
-  const { core, ui, originals } = v;
-  const doc = v.cm.value;
-  const parsed = parseDoc(doc);
-  const map = assign(v.cm.view.state, v.field, originals);
+  const { core, ui, entries } = v;
+  const parsed = parseDoc(v.cm.value);
+  const map = assign(v.cm.view.state, v.field, entries);
   const items = parsed.items.map((it) => ({ ...it, id: map.get(it.line) }));
   if (parsed.errors.length || items.some((it) => it.id == null)) {
     v.update();
-    ui.toast('So kann nicht gespeichert werden – siehe oben.', 4000);
+    ui.toast(parsed.errors.length ? 'So kann nicht gespeichert werden – siehe oben.' : 'Einen Moment …', 3000);
     return;
   }
+  const exists = (path) => { const p = path.toLowerCase(); for (const k of core.notes.keys()) if (k.toLowerCase() === p) return true; return false; };
+  const fail = (line, msg) => { ui.toast(msg, 5000); v.cm.jumpToLine(line); };
+
   const plan = [];
+  const creates = [];
   const deletes = [];
-  for (const o of originals) {
-    const it = items.find((x) => x.id === o.id);
-    if (!it) { deletes.push(o); continue; }
-    let text = setContent(o.text, it.body);
-    const own = new Set(tagLineTags(o.text).map((t) => t.toLowerCase()));
+  const newPaths = new Set();
+  for (const e of entries.values()) {
+    const it = items.find((x) => x.id === e.id);
+    if (!e.path) {
+      if (!it) continue;
+      // neue Frage: Ordner und Tags (von der Frage darüber bzw. geändert), Reihenfolge direkt hinter der Frage darüber
+      const problem = titleProblem(it.title);
+      if (problem) return fail(it.line, `„${it.title}?“: ${problem}`);
+      const path = (e.folder ? e.folder + '/' : '') + it.title + '.md';
+      if (exists(path) || newPaths.has(path.toLowerCase())) return fail(it.line, `„${it.title}?“ gibt es in ${e.folder || 'diesem Ordner'} schon`);
+      newPaths.add(path.toLowerCase());
+      const parent = entries.get(e.parent);
+      const po = parent?.text ? studyOrder(parent.text) : Infinity;
+      const order = Number.isFinite(po) ? +(po + 0.01 * (creates.filter((c) => c.parent === e.parent).length + 1)).toFixed(4) : null;
+      const own = new Set(e.tags.map((t) => t.toLowerCase()));
+      const tags = [...e.tags, ...it.tags.filter((t) => !own.has(t.toLowerCase()))];
+      creates.push({ e, path, parent: e.parent, title: it.title, text: newNoteText(tags, it.body, order, v.states.get(e.id) || 'open') });
+      continue;
+    }
+    if (!it) { deletes.push(e); continue; }
+    let text = setContent(e.text, it.body);
+    if (!sameTags(e.tags, e.tagsBase)) text = setTagLine(text, e.tags);
+    const own = new Set(e.tags.map((t) => t.toLowerCase()));
     const extra = it.tags.filter((t) => !own.has(t.toLowerCase()));
-    if (extra.length) text = addTagsToText(text, extra);
-    const st = v.states.get(o.id) || 'open';
-    if (st !== reviewState(o.text)) text = setReviewState(text, st);
-    const rename = it.title !== o.title ? checkTitle(core, o.path, it.title, { question: true }) : null;
-    if (rename?.error) { ui.toast(`„${it.title}?“: ${rename.error}`, 5000); v.cm.jumpToLine(it.line); return; }
-    plan.push({ o, text, rename: rename && !rename.same ? rename : null });
+    if (extra.length) text = setTagLine(text, [...e.tags, ...extra]);
+    const st = v.states.get(e.id) || 'open';
+    if (st !== reviewState(e.text)) text = setReviewState(text, st);
+    const rename = it.title !== e.title ? checkTitle(core, e.path, it.title, { question: true }) : null;
+    if (rename?.error) return fail(it.line, `„${it.title}?“: ${rename.error}`);
+    if (rename && newPaths.has(rename.path.toLowerCase())) return fail(it.line, `„${it.title}?“ gibt es hier zweimal`);
+    plan.push({ e, text, rename: rename && !rename.same ? rename : null });
   }
-  const changes = plan.filter((p) => p.text !== p.o.text || p.rename);
-  if (!changes.length && !deletes.length) { ui.toast('Nichts zu speichern'); return; }
+  const changes = plan.filter((p) => p.text !== p.e.text || p.rename);
+  if (!changes.length && !deletes.length && !creates.length) { ui.toast('Nichts zu speichern'); return; }
   if (deletes.length && !confirm(`${deletes.length === 1 ? 'Diese Frage kommt' : 'Diese Fragen kommen'} in den Papierkorb (.trash):\n\n` +
-    deletes.map((o) => `• ${o.id}: ${o.title}?  (${o.label || o.path})`).join('\n') + '\n\nSpeichern?')) return;
+    deletes.map((e) => `• ${e.id}: ${e.title}?  (${labelFor(e.tagsBase, v.ds) || e.path})`).join('\n') + '\n\nSpeichern?')) return;
 
   saving = true;
   v.save.disabled = true;
   v.save.textContent = 'Speichert …';
   const step = createSteps(30000);
-  const fail = [];
-  const done = { updated: 0, renamed: 0, deleted: 0, relinked: 0 };
+  const errors = [];
+  const done = { updated: 0, renamed: 0, created: 0, deleted: 0, relinked: 0 };
   try {
     await step(() => core.requireAccess(), 'Zugriff prüfen');
     // außerhalb geändert?
     const changed = [];
-    for (const o of [...changes.map((p) => p.o), ...deletes]) {
-      const cur = await step(() => core.read(o.path), 'Lesen').catch(() => null);
-      if (cur != null && cur !== o.text) changed.push(o.title);
+    for (const e of [...changes.map((p) => p.e), ...deletes]) {
+      const cur = await step(() => core.read(e.path), 'Lesen').catch(() => null);
+      if (cur != null && cur !== e.text) changed.push(e.title);
     }
     if (changed.length && !confirm('Seit dem Öffnen außerhalb geändert:\n\n' + changed.map((t) => `• ${t}`).join('\n') +
       '\n\nTrotzdem mit deinem Stand überschreiben?')) return;
     for (const p of changes) {
       try {
-        if (p.text !== p.o.text) { await step(() => core.update(p.o.path, p.text)); done.updated++; }
+        if (p.text !== p.e.text) { await step(() => core.update(p.e.path, p.text)); done.updated++; }
         if (p.rename) {
-          const res = await renameNote(core, p.o.path, p.rename, { step });
+          const res = await renameNote(core, p.e.path, p.rename, { step });
           done.renamed++;
           done.relinked += res.relinked;
-          fail.push(...res.failed);
-          p.o.path = res.path;
-          p.o.title = p.rename.title;
+          errors.push(...res.failed);
+          p.e.path = res.path;
+          p.e.title = p.rename.title;
         }
-        p.o.text = core.get(p.o.path)?.text ?? p.text;
       } catch (err) {
-        fail.push(`${p.o.title}: ${err.message}`);
+        errors.push(`${p.e.title}: ${err.message}`);
       }
     }
-    for (const o of deletes) {
-      try { await step(() => core.trash(o.path)); done.deleted++; } catch (err) { fail.push(`${o.title}: ${err.message}`); }
+    for (const c of creates) {
+      try {
+        await step(() => core.create(c.path, c.text));
+        c.e.path = c.path;
+        done.created++;
+      } catch (err) {
+        errors.push(`${c.title}: ${err.message}`);
+      }
+    }
+    for (const e of deletes) {
+      try { await step(() => core.trash(e.path)); done.deleted++; } catch (err) { errors.push(`${e.title}: ${err.message}`); }
     }
   } catch (err) {
-    fail.push(err.message);
+    errors.push(err.message);
   } finally {
     saving = false;
     v.save.textContent = 'Speichern';
   }
-  const summary = [done.updated && `${done.updated} geändert`, done.renamed && `${done.renamed} umbenannt`,
+  const summary = [done.updated && `${done.updated} geändert`, done.renamed && `${done.renamed} umbenannt`, done.created && `${done.created} neu`,
     done.deleted && `${done.deleted} gelöscht`, done.relinked && `Links in ${done.relinked} Notizen angepasst`].filter(Boolean).join(', ');
-  if (fail.length) {
-    alert('Nicht alles wurde gespeichert' + (summary ? ` (${summary})` : '') + ':\n\n' + fail.join('\n'));
+  if (errors.length) {
+    alert('Nicht alles wurde gespeichert' + (summary ? ` (${summary})` : '') + ':\n\n' + errors.join('\n'));
     v.update();
     return;
   }
-  // neu aufbauen: übrige Fragen mit frischem Stand
+  // neu aufbauen: übrige und neue Fragen mit frischem Stand, in der Reihenfolge des Dokuments
   dropDraft();
-  const paths = originals.filter((o) => !deletes.includes(o)).map((o) => o.path);
-  v.base = v.cm.value; // nicht mehr „ungespeichert“
-  v.statesBase = new Map(v.states);
+  const order = items.map((it) => entries.get(it.id)).filter((e) => e && e.path).map((e) => e.path);
   closeView({ force: true });
   history.replaceState({ collection: true }, '');
-  if (paths.length) reopen(ui, paths); else history.back();
+  if (order.length) reopen(ui, order); else history.back();
   ui.toast(`Gespeichert ✓ ${summary}`, 4000);
 }
 
@@ -405,5 +543,5 @@ async function saveAll() {
 function reopen(ui, paths) {
   const push = history.pushState;
   history.pushState = () => {};
-  try { openCollection(ui, paths); } finally { history.pushState = push; }
+  try { openCollection(ui, paths, { keepOrder: true }); } finally { history.pushState = push; }
 }

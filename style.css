@@ -1101,3 +1101,9 @@ body.collection-open { overflow: hidden; }
 .select-bar > div { pointer-events: auto; display: flex; gap: 8px; align-items: center; padding: 8px 10px 8px 14px; border-radius: 14px;
   background: var(--surface); border: 1px solid var(--line); box-shadow: 0 6px 24px rgb(0 0 0 / .25); }
 .select-bar .select-count { font-weight: 600; white-space: nowrap; }
+.md-editor .origin-badge { cursor: pointer; }
+.md-editor .origin-badge:hover { color: var(--accent); }
+.md-editor .origin-badge.new { color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent); }
+.md-editor .origin-badge.moved { color: var(--orange); }
+.qmenu.tags-menu { width: min(380px, calc(100vw - 16px)); }
+.qmenu .tags-input { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: .85rem; }
