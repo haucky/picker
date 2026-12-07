@@ -550,6 +550,20 @@ class BadgeWidget extends WidgetType {
 
 const refreshMarks = StateEffect.define();
 
+/* ---------- Zeile kurz aufleuchten lassen (z. B. nach einem Sprung zu einer Frage) ---------- */
+
+const setFlash = StateEffect.define();
+const flashMark = Decoration.line({ class: 'cm-flash' });
+const flashField = StateField.define({
+  create: () => Decoration.none,
+  update(deco, tr) {
+    deco = deco.map(tr.changes);
+    for (const e of tr.effects) if (e.is(setFlash)) deco = e.value == null ? Decoration.none : Decoration.set([flashMark.range(e.value)]);
+    return deco;
+  },
+  provide: (f) => EditorView.decorations.from(f),
+});
+
 /**
  * `decorate(text)` → [{ line (0-basiert), class } | { line, from, to, class } | { line, dot: { class, title, onClick, onMenu } }
  * | { line, badge: { at (Spalte), text, class, title, onClick } }] (from/to = Spalten). Wird bei jeder Änderung (und bei refresh()) für das ganze Dokument neu berechnet (für
@@ -1349,6 +1363,7 @@ export function createEditor(opts) {
     opts.notes ? contextMenu(opts.notes) : [],
     opts.formatBar === false ? [] : formatBarExt(opts.notes),
     opts.extensions || [],
+    flashField,
     opts.typography === false ? [] : smartTypography(),
     EditorView.updateListener.of((u) => { if (u.docChanged) opts.onChange?.(u.state.doc.toString()); }),
     // Zeile mit dem Cursor (-1 = Editor ohne Fokus), z. B. um eine Frage erst nach dem Verlassen der Zeile zu prüfen
@@ -1378,6 +1393,13 @@ export function createEditor(opts) {
       const pos = view.state.doc.line(n).from;
       view.focus();
       view.dispatch({ selection: { anchor: pos }, effects: EditorView.scrollIntoView(pos, { y: 'center' }) });
+    },
+    /** Zeile `i` (0-basiert) kurz aufleuchten lassen. */
+    flashLine(i) {
+      const n = Math.min(Math.max(1, i + 1), view.state.doc.lines);
+      view.dispatch({ effects: setFlash.of(view.state.doc.line(n).from) });
+      clearTimeout(view._flashTimer);
+      view._flashTimer = setTimeout(() => { if (view.dom.isConnected) view.dispatch({ effects: setFlash.of(null) }); }, 1600);
     },
     /** decorate() neu auswerten (wenn sich etwas außerhalb des Texts geändert hat). */
     refresh() { view.dispatch({ effects: refreshMarks.of(null) }); },

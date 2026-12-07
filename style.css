@@ -1108,3 +1108,10 @@ body.collection-open { overflow: hidden; }
 .qmenu.tags-menu { width: min(380px, calc(100vw - 16px)); }
 .qmenu .tags-input { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: .85rem; }
 .collection-view .coll-more { font-size: 1.3rem; letter-spacing: 1px; color: var(--muted); }
+
+/* Zeile kurz aufleuchten (editor.js flashLine), z. B. nach dem Sprung zu einer Frage in der VL */
+.md-editor .cm-line.cm-flash { animation: cm-flash 1.6s ease-out; }
+@keyframes cm-flash {
+  0%, 25% { background-color: color-mix(in srgb, var(--yellow) 45%, transparent); }
+  100% { background-color: transparent; }
+}

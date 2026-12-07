@@ -442,7 +442,9 @@ function jumpTo({ title, todo }) {
   let start = lines.findIndex((l) => parseQuestion(l)?.title === title);
   if (start < 0) start = 0;
   const i = lines.findIndex((l, k) => k >= start && todoText(l) === todo);
-  jumpToLine(i >= 0 ? i : start);
+  const line = i >= 0 ? i : start;
+  jumpToLine(line);
+  ed.cm.flashLine(line); // kurz aufleuchten, damit man sieht, wo man gelandet ist
 }
 
 const isDirty = () => !!ed && !!ed.cm && (ed.cm.value !== ed.base || statesDiffer(ed.states, ed.statesBase));
