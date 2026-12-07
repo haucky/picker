@@ -28,6 +28,7 @@ const STATE_LABEL = { open: 'offen', ready: 'bereit', skip: 'nicht abfragen' };
 const COLORS = 6;
 
 let view = null; // siehe openCollection
+let lastUi = null; // für das Wiederherstellen per Zurück (popstate)
 
 /* ---------- Markierungen der Frage-Zeilen ---------- */
 
@@ -209,10 +210,9 @@ function open(ui, paths, keepOrder) {
     h('header', { class: 'bar' },
       h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Zurück', onclick: () => history.back() }, '←'),
       h('div', { class: 'bar-title' }, h('h1', { class: 'ellipsis' }, single ? 'Frage' : 'Gemeinsam bearbeiten'), h('div', { class: 'bar-sub' }, count)),
+      single ? h('button', { type: 'button', class: 'icon-btn coll-more', 'aria-label': 'Mehr', title: 'In VL öffnen, als Datei bearbeiten …',
+        onclick: (ev) => moreMenu(ev.currentTarget.getBoundingClientRect()) }, '⋯') : null,
       save),
-    single ? h('div', { class: 'collection-links' },
-      deckOf(tagLineTags(usable[0].text), ds) ? h('button', { type: 'button', class: 'link', onclick: () => leaveTo('vl') }, '↗ In VL öffnen') : null,
-      h('button', { type: 'button', class: 'link', onclick: () => leaveTo('file') }, '✎ Als Datei bearbeiten (mit Frontmatter)')) : null,
     single ? null : h('p', { class: 'path' }, 'Jede Frage bleibt ihre Datei (Nummer am Rand). Frage umschreiben = umbenennen, Frage löschen = Papierkorb, ' +
       'neue Frage = Ordner und Tags der Frage darüber. Nummer antippen = Tags/VL ändern. Punkt antippen = Review-Status, ' +
       'lang drücken bzw. Rechtsklick = Menü.'),
@@ -407,12 +407,26 @@ function open(ui, paths, keepOrder) {
     ].filter(Boolean)));
   }
 
-  /** Diese Frage woanders öffnen: ganze VL in Study (an der Frage) oder roher Datei-Editor. */
-  function leaveTo(where) {
+  /** ⋯ in der Kopfzeile (Einzelansicht): woanders öffnen, Link kopieren. */
+  function moreMenu(rect) {
     const e = entries.get(1);
-    if (!closeView()) return;
-    history.replaceState(null, ''); // der Eintrag dieser Ansicht wird nicht mehr gebraucht
-    if (where === 'vl') { ui.selectTab('study'); study.openTodo(e.path, null); } else ui.openNote(e.path);
+    const item = (label, run, t) => h('button', { type: 'button', class: 'qmenu-item', role: 'menuitem', title: t, onclick: () => { closeMenu(); run(); } }, label);
+    popMenu({ left: rect.right - 260, top: rect.top, bottom: rect.bottom }, (box) => box.replaceChildren(...[
+      deckOf(e.tags, ds) ? item('↗ In VL öffnen', () => leaveTo('vl'), 'Ganze VL in Study, an dieser Frage – Zurück kommt hierher') : null,
+      item('✎ Als Datei bearbeiten', () => leaveTo('file'), 'Roher Editor mit Frontmatter und Tag-Zeile – Zurück kommt hierher'),
+      item('🔗 Link kopieren', () => copyQuestionLink(ui, e.title), `[[${e.title}]] in die Zwischenablage`),
+    ].filter(Boolean)));
+  }
+
+  /**
+   * Diese Frage woanders öffnen: ganze VL in Study (an der Frage) oder roher Datei-Editor. Der Verlaufseintrag dieser
+   * Ansicht bleibt – Zurück von dort öffnet sie wieder (siehe popstate), ein weiteres Zurück führt zur Suche.
+   */
+  function leaveTo(where) {
+    if (isDirty()) { ui.toast('Erst speichern – sonst würden zwei Editoren dieselbe Datei ändern.', 3500); return; }
+    const e = entries.get(1);
+    closeView({ force: true });
+    if (where === 'vl') { ui.selectTab('study'); study.openTodo(e.path, null, { direct: true }); } else ui.openNote(e.path);
   }
 
   function storeDraft() {
@@ -427,7 +441,10 @@ function open(ui, paths, keepOrder) {
   }
 
   v.update = update;
-  history.pushState({ collection: true }, '');
+  lastUi = ui;
+  // Verlaufseintrag mit allem, was zum Wiederherstellen nötig ist (Zurück aus VL/Datei-Editor kommt hierher)
+  v.nav = { collection: true, paths: usable.map((n) => n.path), tab: ui.activeTab?.() };
+  history.pushState(v.nav, '');
   update();
   window.scrollTo(0, 0);
   return true;
@@ -461,15 +478,27 @@ function closeView({ force = false } = {}) {
 // Zurück schließt die Ansicht. Die anderen Module (Study, Review, Notiz-Editor) bekommen dieses Zurück nicht mit –
 // es gehört der Ansicht (dieses Modul wird vor ihnen geladen, sein Listener läuft zuerst).
 window.addEventListener('popstate', (e) => {
-  if (!view || (history.state && (history.state.collection || history.state.peek))) return;
+  const st = history.state;
+  if (!view && st && st.collection && st.paths && lastUi) {
+    // zurück auf den Eintrag einer geschlossenen Ansicht (z. B. aus der VL oder dem Datei-Editor): wieder öffnen –
+    // erst nachdem die anderen Module ihr Zurück erledigt haben (z. B. VL schließen), und nur wenn es dabei bleibt
+    setTimeout(() => {
+      const now = history.state;
+      if (view || !now || !now.collection || !now.paths || now.paths.join('\n') !== st.paths.join('\n')) return;
+      if (now.tab) lastUi.selectTab(now.tab);
+      reopen(lastUi, now.paths);
+    });
+    return;
+  }
+  if (!view || (st && (st.collection || st.peek))) return;
   e.stopImmediatePropagation();
   if (saving) {
     // während des Speicherns nicht schließen und nicht „verwerfen?“ fragen – gleich danach geht es normal weiter
-    history.pushState({ collection: true }, '');
+    history.pushState(view.nav, '');
     view.ui.toast('Wird gespeichert … gleich nochmal Zurück', 2500);
     return;
   }
-  if (!closeView()) history.pushState({ collection: true }, '');
+  if (!closeView()) history.pushState(view.nav, '');
 });
 window.addEventListener('beforeunload', (e) => { if (isDirty()) e.preventDefault(); });
 document.addEventListener('keydown', (e) => {
@@ -594,8 +623,9 @@ async function saveAll() {
   // neu aufbauen: übrige und neue Fragen mit frischem Stand, in der Reihenfolge des Dokuments
   dropDraft();
   const order = items.map((it) => entries.get(it.id)).filter((e) => e && e.path).map((e) => e.path);
+  const tab = v.nav.tab;
   closeView({ force: true });
-  history.replaceState({ collection: true }, '');
+  history.replaceState({ collection: true, paths: order, tab }, '');
   if (order.length) reopen(ui, order); else history.back();
   ui.toast(`Gespeichert ✓ ${summary}`, 4000);
 }
@@ -605,4 +635,5 @@ function reopen(ui, paths) {
   const push = history.pushState;
   history.pushState = () => {};
   try { openCollection(ui, paths, { keepOrder: true }); } finally { history.pushState = push; }
+  if (view) history.replaceState(view.nav, ''); // Eintrag auf den neuen Stand (z. B. umbenannte Pfade)
 }

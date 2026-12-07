@@ -144,7 +144,7 @@ const prompts = createPrompts({ notes: () => core.list() });
 const tags = createTagIndex({ notes: () => core.list() }); // Tag-Vorschläge im Editor (auch auf dem Handy)
 core.on('change', () => tags.invalidate());
 
-const ui = { core, toast, openNote, openLink, resolveImage, saveImage, spell, ai, prompts, tags, desktop, pickVault, selectTab };
+const ui = { core, toast, openNote, openLink, resolveImage, saveImage, spell, ai, prompts, tags, desktop, pickVault, selectTab, activeTab: () => activeTab };
 
 /* ---------- Editor ---------- */
 

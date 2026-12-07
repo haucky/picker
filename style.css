@@ -1107,5 +1107,4 @@ body.collection-open { overflow: hidden; }
 .md-editor .origin-badge.moved { color: var(--orange); }
 .qmenu.tags-menu { width: min(380px, calc(100vw - 16px)); }
 .qmenu .tags-input { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: .85rem; }
-.collection-links { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 6px 0 2px; font-size: .9rem; }
-.collection-links .link { min-height: 32px; }
+.collection-view .coll-more { font-size: 1.3rem; letter-spacing: 1px; color: var(--muted); }

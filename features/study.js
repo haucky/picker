@@ -886,15 +886,18 @@ export default {
   /**
    * Springt zu einem Todo (z. B. aus Home): öffnet die VL der Notiz im Study-Editor an der Stelle des Todos.
    * Gehört die Notiz zu keinem Stapel, öffnet sie sich im normalen Editor. Der Tab muss schon gewählt sein.
+   * `direct`: Zurück aus der VL führt zurück zum Aufrufer (z. B. Einzelansicht einer Frage), nicht zur Stapel-Liste.
    */
-  openTodo(path, todo) {
+  openTodo(path, todo, { direct = false } = {}) {
     const n = core.get(path);
     if (!n) { ui.toast('Notiz gibt es nicht mehr.'); return; }
     if (ed) { ui.toast('Erst die offene VL schließen.', 3000); return; }
     const ds = decks();
     const i = ds.findIndex((d) => inDeck(n, d));
     if (i < 0) { ui.openNote(path); return; }
-    if (deckIndex !== i) openDeck(i);
+    // direct: ohne eigenen Verlaufseintrag für den Stapel – Zurück aus der VL führt dann gleich dorthin, woher man kam
+    if (direct) deckIndex = i;
+    else if (deckIndex !== i) openDeck(i);
     openVL(ds[i], dayOfNote(n), { title: n.title, todo });
   },
 };

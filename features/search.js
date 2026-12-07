@@ -1,6 +1,7 @@
 // Volltextsuche über Dateinamen und Inhalt – steht oben im Tab Home (createSearch), dazu Status und „Vault wechseln“.
 import { h, highlighted, escapeRe } from './dom.js';
 import { openCollection, isQuestionNote } from './collection.js';
+import { cardBody } from './srs.js';
 
 const MAX_HITS = 50;
 const SNIPPET_BEFORE = 40;
@@ -43,16 +44,22 @@ function search() {
   renderSelection();
 }
 
+/**
+ * Ausschnitt aus dem Inhalt (ohne Frontmatter und Tag-Zeile): um die erste Fundstelle, sonst der Anfang
+ * (z. B. wenn der Suchbegriff nur im Titel oder in den Tags steht).
+ */
 function snippet(n, terms) {
+  const body = cardBody(n.text);
+  if (!body.trim()) return '';
+  const lower = body.toLowerCase();
   let pos = -1;
   for (const t of terms) {
-    const p = n.lower.indexOf(t);
+    const p = lower.indexOf(t);
     if (p >= 0 && (pos < 0 || p < pos)) pos = p;
   }
-  if (pos < 0) return '';
-  const start = Math.max(0, pos - SNIPPET_BEFORE);
-  const s = n.text.slice(start, start + SNIPPET_LEN).replace(/\s+/g, ' ').trim();
-  return (start > 0 ? '… ' : '') + s;
+  const start = pos < 0 ? 0 : Math.max(0, pos - SNIPPET_BEFORE);
+  const s = body.slice(start, start + SNIPPET_LEN).replace(/\s+/g, ' ').trim();
+  return (start > 0 ? '… ' : '') + s + (start + SNIPPET_LEN < body.length ? ' …' : '');
 }
 
 function renderSelection() {
