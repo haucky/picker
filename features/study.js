@@ -911,6 +911,12 @@ export default {
       if (e.key === 'Escape' && filter) { e.preventDefault(); setFilter(''); return; }
       if (e.key === 'Backspace' && filter) { e.preventDefault(); setFilter(filter.slice(0, -1)); return; }
       if (e.key === 'Enter' && filter && firstMatch) { e.preventDefault(); firstMatch(); return; }
+      // Enter ohne Filter in einem Fach: VL von heute öffnen bzw. anlegen (wie „Heutige VL öffnen“ / „+ Neue VL heute“)
+      if (e.key === 'Enter' && !filter && deckIndex != null) {
+        const deck = decks()[deckIndex];
+        if (deck) { e.preventDefault(); openVL(deck, today(), null); }
+        return;
+      }
       if (e.key.length === 1 && (filter || e.key !== ' ')) { e.preventDefault(); setFilter(filter + e.key); }
     });
 
