@@ -19,6 +19,9 @@ import { reviewState, nextReviewState, setReviewState, parseDecks, isConfig, srS
 import { renameNote, checkTitle } from './rename.js';
 import { createSteps, keepBackup } from './backup.js';
 import { openPeek } from './peek.js';
+import study from './study.js';
+import { isStreamsConfig } from './streamsdoc.js';
+import { PROMPTS_PATH } from './prompts.js';
 
 const DRAFT_KEY = 'collection-draft';
 const STATE_LABEL = { open: 'offen', ready: 'bereit', skip: 'nicht abfragen' };
@@ -120,6 +123,23 @@ function labelFor(tags, ds) {
   return [short, date].filter(Boolean).join(' · ');
 }
 
+/** Gehören die Tags zu einem Stapel aus Review.md? (Nur dann gibt es einen Review-Status.) */
+const deckOf = (tags, ds) => {
+  const lower = tags.map((t) => t.toLowerCase());
+  return ds.find((d) => { const dt = d.tag.toLowerCase(); return lower.some((t) => t === dt || t.startsWith(dt + '/')); }) || null;
+};
+
+/**
+ * Ist die Notiz eine Frage, die sich hier öffnen lässt? Karten aus einem Stapel oder Notizen mit #date/… (z. B. Diary),
+ * nicht Review.md/Streams.md/Prompts.md, und der Inhalt muss sich als Frage-Block darstellen lassen.
+ */
+export function isQuestionNote(core, note) {
+  if (!note || isConfig(note.path) || isStreamsConfig(note.path) || note.path.toLowerCase() === PROMPTS_PATH.toLowerCase()) return false;
+  const tags = tagLineTags(note.text);
+  if (!deckOf(tags, decks(core)) && !tags.some((t) => /^date\//i.test(t))) return false;
+  return !roundtripIssues([note], tags).length;
+}
+
 const sameTags = (a, b) => a.map((t) => t.toLowerCase()).join(' ') === b.map((t) => t.toLowerCase()).join(' ');
 
 function loadDraft() {
@@ -131,6 +151,10 @@ function dropDraft() { try { localStorage.removeItem(DRAFT_KEY); } catch { /* eg
 
 /** Öffnet die Notizen `paths` zum gemeinsamen Bearbeiten (Reihenfolge: Datum, dann Titel; `keepOrder`: wie übergeben). */
 export function openCollection(ui, paths, { keepOrder = false } = {}) {
+  return open(ui, paths, keepOrder);
+}
+
+function open(ui, paths, keepOrder) {
   if (view) closeView({ force: true });
   const core = ui.core;
   const ds = decks(core);
@@ -139,7 +163,8 @@ export function openCollection(ui, paths, { keepOrder = false } = {}) {
   // Notizen, deren Inhalt eine Zeile hat, die als Frage gelten würde, könnten nicht sauber zurückgeschrieben werden
   const skipped = notes.filter((n) => roundtripIssues([n], tagLineTags(n.text)).length);
   const usable = notes.filter((n) => !skipped.includes(n));
-  if (!usable.length) { ui.toast('Diese Notizen lassen sich hier nicht bearbeiten (Inhalt mit Frage-Zeilen).', 4000); return; }
+  if (!usable.length) { ui.toast('Diese Notizen lassen sich hier nicht bearbeiten (Inhalt mit Frage-Zeilen).', 4000); return false; }
+  const single = usable.length === 1 && !skipped.length;
 
   // Einträge: vorhandene Dateien (id 1…n) und neue Fragen (höhere ids, path null)
   const entries = new Map();
@@ -183,9 +208,12 @@ export function openCollection(ui, paths, { keepOrder = false } = {}) {
   const el = h('section', { class: 'collection-view', role: 'dialog', 'aria-label': 'Gemeinsam bearbeiten' },
     h('header', { class: 'bar' },
       h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Zurück', onclick: () => history.back() }, '←'),
-      h('div', { class: 'bar-title' }, h('h1', { class: 'ellipsis' }, 'Gemeinsam bearbeiten'), h('div', { class: 'bar-sub' }, count)),
+      h('div', { class: 'bar-title' }, h('h1', { class: 'ellipsis' }, single ? 'Frage' : 'Gemeinsam bearbeiten'), h('div', { class: 'bar-sub' }, count)),
       save),
-    h('p', { class: 'path' }, 'Jede Frage bleibt ihre Datei (Nummer am Rand). Frage umschreiben = umbenennen, Frage löschen = Papierkorb, ' +
+    single ? h('div', { class: 'collection-links' },
+      deckOf(tagLineTags(usable[0].text), ds) ? h('button', { type: 'button', class: 'link', onclick: () => leaveTo('vl') }, '↗ In VL öffnen') : null,
+      h('button', { type: 'button', class: 'link', onclick: () => leaveTo('file') }, '✎ Als Datei bearbeiten (mit Frontmatter)')) : null,
+    single ? null : h('p', { class: 'path' }, 'Jede Frage bleibt ihre Datei (Nummer am Rand). Frage umschreiben = umbenennen, Frage löschen = Papierkorb, ' +
       'neue Frage = Ordner und Tags der Frage darüber. Nummer antippen = Tags/VL ändern. Punkt antippen = Review-Status, ' +
       'lang drücken bzw. Rechtsklick = Menü.'),
     skipped.length ? h('div', { class: 'notice' }, h('strong', {}, 'Nicht im Editor: '),
@@ -209,6 +237,7 @@ export function openCollection(ui, paths, { keepOrder = false } = {}) {
     questionExtra: (q, line) => {
       const id = idAt(line);
       if (id == null) return [];
+      if (!deckOf(entries.get(id)?.tags || [], ds)) return []; // Review-Status nur für Karten aus einem Stapel
       const st = v.states.get(id) || 'open';
       const out = [{ line, dot: { class: st, title: `Review: ${STATE_LABEL[st]} – antippen zum Ändern, lang drücken bzw. Rechtsklick für mehr`,
         onClick: (l) => cycleState(l), onMenu: (l, rect) => questionMenu(l, rect) } }];
@@ -287,8 +316,10 @@ export function openCollection(ui, paths, { keepOrder = false } = {}) {
     const ids = new Set(map.values());
     const gone = [...entries.values()].filter((e) => e.path && !ids.has(e.id));
     const fresh = [...entries.values()].filter((e) => !e.path && ids.has(e.id));
-    count.textContent = `${[...ids].filter((id) => entries.get(id)?.path).length} von ${[...entries.values()].filter((e) => e.path).length} Fragen` +
-      (fresh.length ? ` · ${fresh.length} neu` : '') + (gone.length ? ` · ${gone.length} wird gelöscht` : '');
+    count.textContent = single
+      ? [labelFor(entries.get(1).tags, ds) || entries.get(1).folder, fresh.length && `+ ${fresh.length} neu`, gone.length && 'wird gelöscht'].filter(Boolean).join(' · ')
+      : `${[...ids].filter((id) => entries.get(id)?.path).length} von ${[...entries.values()].filter((e) => e.path).length} Fragen` +
+        (fresh.length ? ` · ${fresh.length} neu` : '') + (gone.length ? ` · ${gone.length} wird gelöscht` : '');
     const parsed = parseDoc(v.cm.value);
     issues.show(parsed);
     save.disabled = !isDirty();
@@ -376,6 +407,14 @@ export function openCollection(ui, paths, { keepOrder = false } = {}) {
     ].filter(Boolean)));
   }
 
+  /** Diese Frage woanders öffnen: ganze VL in Study (an der Frage) oder roher Datei-Editor. */
+  function leaveTo(where) {
+    const e = entries.get(1);
+    if (!closeView()) return;
+    history.replaceState(null, ''); // der Eintrag dieser Ansicht wird nicht mehr gebraucht
+    if (where === 'vl') { ui.selectTab('study'); study.openTodo(e.path, null); } else ui.openNote(e.path);
+  }
+
   function storeDraft() {
     try {
       if (!isDirty()) { dropDraft(); return; }
@@ -391,6 +430,7 @@ export function openCollection(ui, paths, { keepOrder = false } = {}) {
   history.pushState({ collection: true }, '');
   update();
   window.scrollTo(0, 0);
+  return true;
 }
 
 function statesDiffer(a, b) {

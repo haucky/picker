@@ -1,6 +1,6 @@
 // Volltextsuche über Dateinamen und Inhalt – steht oben im Tab Home (createSearch), dazu Status und „Vault wechseln“.
 import { h, highlighted, escapeRe } from './dom.js';
-import { openCollection } from './collection.js';
+import { openCollection, isQuestionNote } from './collection.js';
 
 const MAX_HITS = 50;
 const SNIPPET_BEFORE = 40;
@@ -73,7 +73,9 @@ function hitItem(n, terms, re) {
   const btn = h('button', { type: 'button', class: 'hit',
     onclick: () => {
       if (suppressClick) { suppressClick = false; return; }
-      if (selected.size) toggleSelect(n.path); else ui.openNote(n.path);
+      if (selected.size) { toggleSelect(n.path); return; }
+      // Fragen im Fragen-Editor (wie in Study), alles andere im normalen Editor
+      if (!isQuestionNote(core, n) || !openCollection(ui, [n.path])) ui.openNote(n.path);
     },
     oncontextmenu: (e) => { e.preventDefault(); clearTimeout(longPress); if (!suppressClick) toggleSelect(n.path); suppressClick = false; },
     // Touch: eigener Timer, falls der Browser kein contextmenu meldet
