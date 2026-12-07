@@ -497,6 +497,20 @@ function jumpTo({ title, todo }) {
   const line = i >= 0 ? i : start;
   jumpToLine(line);
   ed.cm.flashLine(line); // kurz aufleuchten, damit man sieht, wo man gelandet ist
+  ed.browse = questionLines(lines).findIndex((q) => q.line === start); // Blättern (Tab) geht von hier aus weiter
+}
+
+/**
+ * Blättern ohne Cursor (Editor nicht fokussiert): nächste bzw. vorherige Frage in die Mitte scrollen und dezent
+ * aufleuchten lassen. `ed.browse` = Index der zuletzt gezeigten Frage (-1 = noch keine).
+ */
+function browse(delta) {
+  const qs = questionLines(ed.cm.value.split('\n'));
+  if (!qs.length) return;
+  const cur = ed.browse ?? -1;
+  const next = cur < 0 ? (delta > 0 ? 0 : qs.length - 1) : Math.max(0, Math.min(qs.length - 1, cur + delta));
+  ed.browse = next;
+  ed.cm.reveal(qs[next].line);
 }
 
 const isDirty = () => !!ed && !!ed.cm && (ed.cm.value !== ed.base || statesDiffer(ed.states, ed.statesBase));
@@ -926,6 +940,17 @@ export default {
     window.addEventListener('beforeunload', (e) => { if (isDirty()) e.preventDefault(); });
     document.addEventListener('keydown', (e) => {
       if ((e.ctrlKey || e.metaKey) && e.key === 's' && ed && !root.hidden) { e.preventDefault(); save(); }
+    });
+    // Tab / Shift+Tab im VL, solange der Editor keinen Fokus hat: durch die Fragen blättern (ohne Cursor).
+    // Mit Fokus rückt Tab wie gewohnt ein.
+    document.addEventListener('keydown', (e) => {
+      if (e.key !== 'Tab' || e.ctrlKey || e.metaKey || e.altKey || !ed || !ed.cm || root.hidden || ed.cm.focused) return;
+      const a = document.activeElement;
+      if (a && (/^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) || a.isContentEditable)) return;
+      if (document.body.classList.contains('collection-open') || document.querySelector('aside.peek, .qmenu, .ai-sheet, .ai-dialog')) return;
+      e.preventDefault();
+      a?.blur?.(); // z. B. ein Knopf in der Kopfzeile hatte den Fokus
+      browse(e.shiftKey ? -1 : 1);
     });
     // Esc im VL-Editor: speichern und zur Fächer-Übersicht (das Fach ist dort markiert) – aber nur, wenn Esc nicht schon
     // etwas anderes geschlossen hat (Tag-Vorschläge, Link-Feld, Menüs, KI-Dialog, Nebenfenster …)

@@ -553,12 +553,12 @@ const refreshMarks = StateEffect.define();
 /* ---------- Zeile kurz aufleuchten lassen (z. B. nach einem Sprung zu einer Frage) ---------- */
 
 const setFlash = StateEffect.define();
-const flashMark = Decoration.line({ class: 'cm-flash' });
+const flashMarks = { line: Decoration.line({ class: 'cm-flash' }), text: Decoration.line({ class: 'cm-flash-text' }) };
 const flashField = StateField.define({
   create: () => Decoration.none,
   update(deco, tr) {
     deco = deco.map(tr.changes);
-    for (const e of tr.effects) if (e.is(setFlash)) deco = e.value == null ? Decoration.none : Decoration.set([flashMark.range(e.value)]);
+    for (const e of tr.effects) if (e.is(setFlash)) deco = e.value == null ? Decoration.none : Decoration.set([flashMarks[e.value.kind].range(e.value.pos)]);
     return deco;
   },
   provide: (f) => EditorView.decorations.from(f),
@@ -1394,13 +1394,21 @@ export function createEditor(opts) {
       view.focus();
       view.dispatch({ selection: { anchor: pos }, effects: EditorView.scrollIntoView(pos, { y: 'center' }) });
     },
-    /** Zeile `i` (0-basiert) kurz aufleuchten lassen. */
-    flashLine(i) {
+    /** Zeile `i` (0-basiert) kurz aufleuchten lassen; kind 'line' (Hintergrund) oder 'text' (dezent, nur die Schrift). */
+    flashLine(i, kind = 'line') {
       const n = Math.min(Math.max(1, i + 1), view.state.doc.lines);
-      view.dispatch({ effects: setFlash.of(view.state.doc.line(n).from) });
+      view.dispatch({ effects: setFlash.of({ pos: view.state.doc.line(n).from, kind }) });
       clearTimeout(view._flashTimer);
       view._flashTimer = setTimeout(() => { if (view.dom.isConnected) view.dispatch({ effects: setFlash.of(null) }); }, 1600);
     },
+    /** Zeile `i` in die Mitte scrollen und dezent aufleuchten lassen – ohne Cursor und ohne Fokus (Blättern). */
+    reveal(i) {
+      const n = Math.min(Math.max(1, i + 1), view.state.doc.lines);
+      view.dispatch({ effects: EditorView.scrollIntoView(view.state.doc.line(n).from, { y: 'center' }) });
+      this.flashLine(i, 'text');
+    },
+    /** Hat der Editor den Fokus? */
+    get focused() { return view.hasFocus; },
     /** decorate() neu auswerten (wenn sich etwas außerhalb des Texts geändert hat). */
     refresh() { view.dispatch({ effects: refreshMarks.of(null) }); },
     destroy() { freeUrls(); view.destroy(); },

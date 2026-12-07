@@ -1131,3 +1131,8 @@ body.collection-open { overflow: hidden; }
 .todos-fold > summary::before { content: "▸"; display: inline-block; width: 1em; color: var(--muted); transition: transform .15s; }
 .todos-fold[open] > summary::before { transform: rotate(90deg); }
 .todos-fold .todos-urgent { color: var(--red); font-weight: 600; font-size: .9rem; }
+/* Blättern mit Tab im VL (editor.js reveal): die Schrift der Frage leuchtet kurz und dezent auf */
+.md-editor .cm-line.cm-flash-text, .md-editor .cm-line.cm-flash-text * { animation: cm-flash-text 1.1s ease-out; }
+@keyframes cm-flash-text {
+  0%, 20% { color: var(--accent); text-shadow: 0 0 8px color-mix(in srgb, var(--accent) 45%, transparent); }
+}
