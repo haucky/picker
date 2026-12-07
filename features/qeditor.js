@@ -80,7 +80,8 @@ export function createIssues(jump) {
 /**
  * CodeMirror-Editor für ein Fragen-Dokument mit allem, was der Notiz-Editor auch kann (Links, Bilder, Tag-Vorschläge,
  * Korrektur, KI). opts: { parent, doc, placeholder, onChange, questionExtra, locked, onLocked, folder (für Bilder),
- * conflicts (siehe conflicts.js: Fragen, die es schon gibt) }.
+ * conflicts (siehe conflicts.js: Fragen, die es schon gibt), decorateExtra(text) (weitere Markierungen), openLink(target),
+ * resolveImage(link), extensions (weitere CodeMirror-Erweiterungen) }.
  */
 export function createQuestionEditor(ui, opts) {
   const folder = () => (typeof opts.folder === 'function' ? opts.folder() : opts.folder) || '';
@@ -93,10 +94,10 @@ export function createQuestionEditor(ui, opts) {
     doc: opts.doc,
     placeholder: opts.placeholder,
     onChange: opts.onChange,
-    decorate: (text) => questionMarks(text, extra),
+    decorate: (text) => [...questionMarks(text, extra), ...(opts.decorateExtra ? opts.decorateExtra(text) : [])],
     onCursorLine: conflicts ? (line) => conflicts.setActive(line) : undefined,
     // [[Links]]: mit Konflikt-Erkennung im Nebenfenster (peek.js), sonst im normalen Editor
-    openLink: (target) => (conflicts ? conflicts.openLink(target) : ui.openLink(target)),
+    openLink: (target) => (opts.openLink ? opts.openLink(target) : conflicts ? conflicts.openLink(target) : ui.openLink(target)),
     saveImage: ui.saveImage,
     spell: ui.spell,
     ai: ui.ai,
@@ -106,7 +107,8 @@ export function createQuestionEditor(ui, opts) {
     locked: opts.locked,
     onLocked: opts.onLocked,
     // Bilder relativ zum Ordner der neuen bzw. bearbeiteten Notizen auflösen
-    resolveImage: (link) => ui.resolveImage(link, folder() ? folder() + '/_.md' : '_.md'),
+    resolveImage: opts.resolveImage || ((link) => ui.resolveImage(link, folder() ? folder() + '/_.md' : '_.md')),
+    extensions: opts.extensions,
   });
   conflicts?.attach(cm);
   return cm;

@@ -1348,6 +1348,7 @@ export function createEditor(opts) {
     linkInsert(opts.notes),
     opts.notes ? contextMenu(opts.notes) : [],
     opts.formatBar === false ? [] : formatBarExt(opts.notes),
+    opts.extensions || [],
     opts.typography === false ? [] : smartTypography(),
     EditorView.updateListener.of((u) => { if (u.docChanged) opts.onChange?.(u.state.doc.toString()); }),
     // Zeile mit dem Cursor (-1 = Editor ohne Fokus), z. B. um eine Frage erst nach dem Verlassen der Zeile zu prüfen

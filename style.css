@@ -1069,3 +1069,35 @@ body.peek-open .panel { padding-bottom: calc(58dvh + 24px); } /* Editor lässt s
 .fmt-btn.mark { font-weight: 700; }
 .fmt-btn.mark span { padding: 0 3px; border-radius: 3px; background: color-mix(in srgb, var(--yellow) 40%, transparent); }
 .fmt-btn.link[hidden] { display: none; }
+
+/* „Gemeinsam bearbeiten“ (collection.js): eigene Ebene über der App; Rand pro Frage farbig, Nummer · Herkunft an der Frage */
+.collection-view { position: fixed; inset: 0; z-index: 8; overflow-y: auto; background: var(--bg);
+  padding: env(safe-area-inset-top) 16px calc(16px + env(safe-area-inset-bottom)); }
+.collection-view > * { max-width: 760px; margin-left: auto; margin-right: auto; }
+.collection-view .bar { position: sticky; top: 0; z-index: 2; background: var(--bg); }
+body.collection-open { overflow: hidden; }
+.md-editor .cm-origin { border-left: 3px solid var(--oc); padding-left: 10px !important; }
+.md-editor .cm-origin-first { margin-top: 2px; }
+.md-editor .cm-origin-0 { --oc: var(--blue, #268bd2); }
+.md-editor .cm-origin-1 { --oc: var(--green); }
+.md-editor .cm-origin-2 { --oc: var(--magenta); }
+.md-editor .cm-origin-3 { --oc: var(--orange); }
+.md-editor .cm-origin-4 { --oc: var(--violet); }
+.md-editor .cm-origin-5 { --oc: var(--cyan); }
+.md-editor .cm-origin-new { --oc: var(--red); }
+.md-editor .origin-badge { display: inline-block; margin-left: 8px; padding: 0 6px; border-radius: 6px; font-size: .72rem; font-weight: 600;
+  vertical-align: 1px; color: var(--muted); background: color-mix(in srgb, var(--line) 70%, transparent); white-space: nowrap; }
+.md-editor .origin-badge.err { color: var(--red); }
+
+/* Auswahl in der Suche (lang drücken / Rechtsklick) */
+.hits li.selected .hit { background: color-mix(in srgb, var(--accent) 12%, transparent); }
+.hits .hit .pick { float: left; width: 22px; height: 22px; margin: 2px 10px 0 0; border-radius: 6px; border: 2px solid var(--line);
+  display: none; align-items: center; justify-content: center; font-size: .85rem; color: var(--bg); }
+.hits.selecting .hit .pick { display: inline-flex; }
+.hits li.selected .hit .pick { background: var(--accent); border-color: var(--accent); }
+.select-bar { position: fixed; left: 0; right: 0; bottom: calc(var(--tabs-h, 56px) + 8px); z-index: 6; display: flex; gap: 8px;
+  align-items: center; justify-content: center; padding: 0 12px; pointer-events: none; }
+.select-bar[hidden] { display: none; }
+.select-bar > div { pointer-events: auto; display: flex; gap: 8px; align-items: center; padding: 8px 10px 8px 14px; border-radius: 14px;
+  background: var(--surface); border: 1px solid var(--line); box-shadow: 0 6px 24px rgb(0 0 0 / .25); }
+.select-bar .select-count { font-weight: 600; white-space: nowrap; }
