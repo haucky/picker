@@ -23,6 +23,8 @@ let listEl, editEl, listView;
 let deckIndex = null;   // geöffneter Stapel (Index in decks())
 let ed = null;          // offener VL-Editor, siehe openVL()
 let busy = false;
+let filter = '';        // Tippen in der Fächer- bzw. VL-Liste filtert (nur Anzeige, Reihenfolge bleibt)
+let firstMatch = null;  // öffnet den ersten Treffer (Enter)
 
 /* ---------- Daten ---------- */
 
@@ -92,8 +94,23 @@ function stateBar(deck, notes) {
 
 /* ---------- Übersicht: Stapel ---------- */
 
+const matches = (text) => !filter || text.toLowerCase().includes(filter.toLowerCase());
+
+/** Hinweis über der gefilterten Liste: „🔎 soz · 2 von 7 ✕“. */
+function filterBar(shown, total) {
+  return h('div', { class: 'type-filter' }, h('span', { 'aria-hidden': 'true' }, '🔎 '), h('strong', {}, filter),
+    h('span', { class: 'muted' }, ` · ${shown} von ${total}` + (shown ? ' · Enter öffnet den ersten' : '')),
+    h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Filter aufheben', onclick: () => setFilter('') }, '×'));
+}
+
+function setFilter(value) {
+  filter = value;
+  renderList();
+}
+
 function renderList() {
   if (ed) return;
+  firstMatch = null;
   fairySeed = 0;
   const ds = decks();
   const notes = core.list();
@@ -107,7 +124,11 @@ function renderList() {
     children.push(h('p', { class: 'hint left' },
       `Die Stapel kommen aus ${CONFIG_PATH} (Tab Review). Dort ist noch kein Stapel mit „tag:“ eingetragen.`));
   } else {
-    children.push(h('ul', { class: 'decks' }, ...ds.map((d, i) => {
+    const shown = ds.map((d, i) => ({ d, i })).filter(({ d }) => matches(d.name + ' #' + d.tag));
+    if (filter) children.push(filterBar(shown.length, ds.length));
+    if (shown.length) firstMatch = () => openDeck(shown[0].i);
+    else if (filter) children.push(h('p', { class: 'hint left' }, `Kein Fach passt zu „${filter}“.`));
+    children.push(h('ul', { class: 'decks' }, ...shown.map(({ d, i }) => {
       const groups = groupByDay(notes, d);
       const all = groups.flatMap((g) => g.notes);
       return h('li', {}, h('button', { type: 'button', class: 'deck' + (allSet(all) ? ' all-set' : ''), onclick: () => openDeck(i) },
@@ -127,6 +148,7 @@ function renderList() {
 
 function openDeck(i) {
   deckIndex = i;
+  filter = '';
   history.pushState({ study: 'deck' }, '');
   window.scrollTo(0, 0);
   renderList();
@@ -161,7 +183,7 @@ function renderDeck(deck, notes) {
     for (const n of g.notes) for (const { text: t, prio } of todoItems(n.text)) open.push({ g, n, t, prio });
   }
   open.sort((a, b) => b.prio - a.prio); // wichtigste zuerst, sonst wie bisher (stabil)
-  if (open.length) {
+  if (open.length && !filter) {
     children.push(h('h2', { class: 'section' }, `Offene Todos (${open.length})`),
       h('ul', { class: 'todo-list' }, ...open.map(({ g, n, t, prio }) => h('li', {},
         h('button', { type: 'button', class: 'todo-item', onclick: (e) => openVL(deck, g.day, { title: n.title, todo: t }, e.currentTarget) },
@@ -169,9 +191,13 @@ function renderDeck(deck, notes) {
           h('span', { class: 'todo-where' }, `${dayLabel(g.day)} · ${n.title}?`))))));
   }
 
+  const shown = groups.filter((g) => matches(`${dayLabel(g.day)} ${deck.titles.get(g.day) || ''}`));
+  if (filter) children.splice(1, 0, filterBar(shown.length, groups.length));
+  if (shown.length && filter) firstMatch = () => openVL(deck, shown[0].day, null);
   children.push(h('h2', { class: 'section' }, 'Vorlesungen'));
   if (!groups.length) children.push(h('p', { class: 'hint left' }, `Noch keine Notizen mit #${deck.tag}.`));
-  children.push(h('ul', { class: 'decks' }, ...groups.map((g) => h('li', {},
+  else if (!shown.length) children.push(h('p', { class: 'hint left' }, `Keine VL passt zu „${filter}“.`));
+  children.push(h('ul', { class: 'decks' }, ...shown.map((g) => h('li', {},
     h('button', { type: 'button', class: 'deck' + (allSet(g.notes) ? ' all-set' : ''), onclick: (e) => openVL(deck, g.day, null, e.currentTarget) },
       h('div', { class: 'deck-main' },
         h('div', { class: 'deck-title' }, dayLabel(g.day),
@@ -216,6 +242,7 @@ function folderFor(deck, originals) {
 /** Öffnet den Editor einer VL; `focus` = { title, todo } springt zu einem Todo. */
 async function openVL(deck, day, focus, btn) {
   if (busy) return;
+  filter = '';
   busy = true;
   btn?.classList.add('loading'); // sofort sichtbar: das Einlesen dauert auf dem Handy etwas
   let originals;
@@ -478,6 +505,7 @@ function leave() {
     closeEditor({ discard: true });
   } else {
     deckIndex = null;
+    filter = '';
     renderList();
   }
 }
@@ -865,12 +893,25 @@ export default {
       }
       if (!ed && deckIndex != null && st !== 'deck' && st !== 'edit') {
         deckIndex = null;
+        filter = '';
         renderList();
       }
     });
     window.addEventListener('beforeunload', (e) => { if (isDirty()) e.preventDefault(); });
     document.addEventListener('keydown', (e) => {
       if ((e.ctrlKey || e.metaKey) && e.key === 's' && ed && !root.hidden) { e.preventDefault(); save(); }
+    });
+    // Fächer- bzw. VL-Liste: einfach lostippen filtert (Enter öffnet den ersten Treffer, Esc hebt auf)
+    document.addEventListener('keydown', (e) => {
+      if (root.hidden || ed || e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return;
+      const a = document.activeElement;
+      if (a && (/^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) || a.isContentEditable)) return;
+      if (document.body.classList.contains('collection-open') || document.querySelector('aside.peek, .qmenu, .ai-sheet')) return;
+      if (!document.getElementById('view-editor')?.hidden) return;
+      if (e.key === 'Escape' && filter) { e.preventDefault(); setFilter(''); return; }
+      if (e.key === 'Backspace' && filter) { e.preventDefault(); setFilter(filter.slice(0, -1)); return; }
+      if (e.key === 'Enter' && filter && firstMatch) { e.preventDefault(); firstMatch(); return; }
+      if (e.key.length === 1 && (filter || e.key !== ' ')) { e.preventDefault(); setFilter(filter + e.key); }
     });
 
     let queued = false;
@@ -883,6 +924,10 @@ export default {
 
   show() {
     if (ed) update(); else renderList();
+  },
+
+  hide() {
+    filter = ''; // beim nächsten Besuch ungefiltert
   },
 
   /**

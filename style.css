@@ -1115,3 +1115,10 @@ body.collection-open { overflow: hidden; }
   0%, 25% { background-color: color-mix(in srgb, var(--yellow) 45%, transparent); }
   100% { background-color: transparent; }
 }
+
+/* Study: Tippen filtert Fächer bzw. VLs – kleiner Hinweis über der Liste */
+.type-filter { display: flex; align-items: center; gap: 2px; margin: 4px 0 8px; padding: 2px 4px 2px 12px; border-radius: 10px;
+  background: color-mix(in srgb, var(--accent) 10%, transparent); font-size: .9rem; }
+.type-filter strong { color: var(--accent); }
+.type-filter .muted { flex: 1; }
+.type-filter .icon-btn { min-width: 36px; min-height: 32px; font-size: 1.1rem; color: var(--muted); }
