@@ -1193,12 +1193,12 @@ body.collection-open { overflow: hidden; }
 }
 
 .taskbar {
-  position: fixed; left: 0; right: 0; z-index: 12; bottom: calc(56px + env(safe-area-inset-bottom));
-  display: flex; align-items: center; gap: 6px; padding: 4px 8px; height: 44px; overflow-x: auto;
+  position: fixed; left: 0; right: 0; z-index: 12; bottom: 0;
+  display: flex; align-items: center; gap: 6px; padding: 4px 8px calc(4px + env(safe-area-inset-bottom));
+  height: calc(44px + env(safe-area-inset-bottom)); overflow-x: auto;
   background: var(--surface); border-top: 1px solid var(--line);
 }
-body:has(#app[hidden]) .taskbar { bottom: 0; }
-body:has(#app[hidden]) .fwin-layer .fwin { bottom: 44px; }
+body:has(#app[hidden]) .fwin-layer .fwin, body.study-editing .fwin-layer .fwin { bottom: calc(44px + env(safe-area-inset-bottom)); }
 @media (min-width: 900px) { body:has(#app[hidden]) .fwin-layer .fwin { bottom: auto; } }
 .taskbar-find { flex: none; border: 0; background: transparent; font-size: 1rem; padding: 4px 6px; cursor: pointer; border-radius: 6px; }
 .taskbar-find:hover { background: var(--bg); }
@@ -1212,6 +1212,9 @@ body:has(#app[hidden]) .fwin-layer .fwin { bottom: 44px; }
 .taskbar-x { flex: none; border: 0; background: transparent; color: var(--muted); padding: 0 8px; cursor: pointer; height: 100%; font-size: 1rem; }
 .taskbar-x:hover { color: var(--red); }
 .taskbar-all { flex: none; border: 0; background: transparent; color: var(--muted); font-size: .78rem; cursor: pointer; padding: 0 6px; }
-/* Platz für die Taskleiste über der Tab-Leiste */
-body.has-taskbar .panel { padding-bottom: calc(var(--tabs-h) + 60px); }
-body.has-taskbar .confirm-bar, body.has-taskbar .select-bar { bottom: calc(var(--tabs-h, 56px) + 52px); }
+/* Taskleiste ganz unten, Tab-Leiste darüber: --tabs-h umfasst dann beide, so rückt alles, was über den Tabs sitzt, mit */
+body.has-taskbar #app { --tabs-h: calc(56px + 44px + env(safe-area-inset-bottom)); }
+body.has-taskbar .tabs { bottom: calc(44px + env(safe-area-inset-bottom)); height: 56px; padding-bottom: 0; }
+/* Meldungen über der Taskleiste (und über Fenstern) */
+body.has-taskbar .toast { bottom: calc(44px + 12px + env(safe-area-inset-bottom)); z-index: 27; }
+body.has-taskbar:not(.study-editing):has(#app:not([hidden])) .toast { bottom: calc(56px + 44px + 12px + env(safe-area-inset-bottom)); }
