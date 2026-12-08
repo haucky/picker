@@ -1213,8 +1213,15 @@ body:has(#app[hidden]) .fwin-layer .fwin, body.study-editing .fwin-layer .fwin {
 .taskbar-x:hover { color: var(--red); }
 .taskbar-all { flex: none; border: 0; background: transparent; color: var(--muted); font-size: .78rem; cursor: pointer; padding: 0 6px; }
 /* Taskleiste ganz unten, Tab-Leiste darüber: --tabs-h umfasst dann beide, so rückt alles, was über den Tabs sitzt, mit */
-body.has-taskbar #app { --tabs-h: calc(56px + 44px + env(safe-area-inset-bottom)); }
-body.has-taskbar .tabs { bottom: calc(44px + env(safe-area-inset-bottom)); height: 56px; padding-bottom: 0; }
+body.has-taskbar:not(.tb-auto) #app { --tabs-h: calc(56px + 44px + env(safe-area-inset-bottom)); }
+body.has-taskbar:not(.tb-auto) .tabs { bottom: calc(44px + env(safe-area-inset-bottom)); height: 56px; padding-bottom: 0; }
 /* Meldungen über der Taskleiste (und über Fenstern) */
-body.has-taskbar .toast { bottom: calc(44px + 12px + env(safe-area-inset-bottom)); z-index: 27; }
-body.has-taskbar:not(.study-editing):has(#app:not([hidden])) .toast { bottom: calc(56px + 44px + 12px + env(safe-area-inset-bottom)); }
+body.has-taskbar:not(.tb-auto) .toast { bottom: calc(44px + 12px + env(safe-area-inset-bottom)); z-index: 27; }
+body.has-taskbar:not(.tb-auto, .study-editing):has(#app:not([hidden])) .toast { bottom: calc(56px + 44px + 12px + env(safe-area-inset-bottom)); }
+/* Mit Maus: Taskleiste ausgeblendet, erscheint am unteren Rand über der Tab-Leiste (finder.js: showBar/hideBar) */
+body.tb-auto .taskbar { transform: translateY(100%); transition: transform .18s ease; box-shadow: 0 -6px 20px rgba(0, 0, 0, .18); }
+body.tb-auto .taskbar.show { transform: none; }
+body.tb-auto .fwin-layer .fwin { bottom: calc(56px + env(safe-area-inset-bottom)); }
+body.tb-auto:has(#app[hidden]) .fwin-layer .fwin, body.tb-auto.study-editing .fwin-layer .fwin { bottom: 0; }
+@media (min-width: 900px) { body.tb-auto .fwin-layer .fwin { bottom: auto; } }
+body.tb-auto .toast { z-index: 27; }

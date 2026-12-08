@@ -200,10 +200,44 @@ const wins = []; // { path, el, body, chip, min, text, urls } – Reihenfolge = 
 let layer = null;
 let bar = null;
 
+/* Mit Maus blendet sich die Taskleiste aus und kommt, sobald der Zeiger an den unteren Rand geht (wie unter Windows);
+   auf Touch-Geräten bleibt sie stehen. Neu geöffnete oder minimierte Fenster zeigen sie kurz an. */
+const mouse = matchMedia('(hover: hover) and (pointer: fine)');
+const EDGE = 8; // px vom unteren Rand, ab denen sie erscheint
+let hideTimer = 0;
+
+function showBar(ms = 0) {
+  if (!bar || bar.hidden) return;
+  bar.classList.add('show');
+  clearTimeout(hideTimer);
+  hideTimer = ms ? setTimeout(hideBar, ms) : 0;
+}
+
+function hideBar() {
+  clearTimeout(hideTimer);
+  hideTimer = 0;
+  if (!bar || !mouse.matches) return;
+  if (bar.matches(':hover') || bar.contains(document.activeElement)) { hideTimer = setTimeout(hideBar, 600); return; }
+  bar.classList.remove('show');
+}
+
+function onMouseMove(e) {
+  if (!wins.length || !mouse.matches) return;
+  if (e.clientY >= window.innerHeight - EDGE) showBar();
+  else if (bar.classList.contains('show') && !hideTimer && e.clientY < bar.getBoundingClientRect().top - 40) {
+    hideTimer = setTimeout(hideBar, 500);
+  }
+}
+
 function ensureLayer() {
   if (layer) return;
   layer = h('div', { class: 'fwin-layer' });
-  bar = h('div', { class: 'taskbar', role: 'toolbar', 'aria-label': 'Offene Fenster', hidden: true });
+  bar = h('div', { class: 'taskbar', role: 'toolbar', 'aria-label': 'Offene Fenster', hidden: true,
+    onmouseenter: () => { clearTimeout(hideTimer); hideTimer = 0; } });
+  const auto = () => document.body.classList.toggle('tb-auto', mouse.matches);
+  auto();
+  mouse.addEventListener('change', auto);
+  document.addEventListener('mousemove', onMouseMove, { passive: true });
   document.body.append(layer, bar);
 }
 
@@ -249,6 +283,7 @@ function minimize(w) {
   w.min = true;
   w.el.hidden = true;
   stack();
+  showBar(1500); // zeigen, wo es hin ist
 }
 
 function closeWin(w) {
@@ -319,6 +354,7 @@ export function openWindow(note) {
   if (wide.matches) placeWin(w, wins.length);
   wins.push(w);
   restore(w);
+  showBar(1500);
 }
 
 /** Startlage am Computer: etwas rechts der Mitte, jedes weitere Fenster ein Stück versetzt. */
