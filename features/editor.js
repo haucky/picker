@@ -14,7 +14,7 @@ import { sentenceAround } from './aicorrect.js';
 import { HIGHLIGHT_COLORS, HIGHLIGHT_EMOJI_RE, splitHighlight } from './highlight.js';
 import { isMermaidFence, mermaidElement } from './mermaid.js';
 import { smartTypography } from './typography.js';
-import { h, popMenu, closeMenu } from './dom.js';
+import { h, popMenu, closeMenu, FINDER_KEY } from './dom.js';
 
 const IMAGE_EXT = /\.(png|jpe?g|gif|webp|svg|bmp|avif)$/i;
 const WIKI_RE = /(!?)\[\[([^\]\n]+?)\]\]/g;
@@ -1018,6 +1018,16 @@ function openLinkBox(view, notes, { placeholder = 'URL oder Notiz …' } = {}) {
     const v = input.value.trim();
     hint.textContent = !v ? (text ? `Linktext: „${text}“` : 'URL einfügen oder Notiz suchen')
       : URL_RE.test(v) ? 'Enter: Web-Link' : hits.length ? 'Enter: Notiz-Link (↑/↓ wählen)' : `Enter: Link auf „${v}“`;
+    place();
+  };
+  // erst nach dem Füllen der Liste ausrichten (sonst wächst sie unten aus dem Bild)
+  const c = view.coordsAtPos(from) || view.dom.getBoundingClientRect();
+  const place = () => {
+    if (!box.isConnected) return;
+    box.style.left = Math.max(8, Math.min(c.left, window.innerWidth - box.offsetWidth - 8)) + 'px';
+    const below = c.bottom + 6;
+    box.style.top = (below + box.offsetHeight <= window.innerHeight - 8 ? below
+      : Math.max(8, c.top - 6 - box.offsetHeight)) + 'px';
   };
   const suggest = () => {
     const q = input.value.trim().toLowerCase();
@@ -1038,10 +1048,7 @@ function openLinkBox(view, notes, { placeholder = 'URL oder Notiz …' } = {}) {
       apply(active >= 0 && !URL_RE.test(input.value.trim()) ? hits[active] : null);
     }
   });
-  const c = view.coordsAtPos(from) || view.dom.getBoundingClientRect();
   document.body.append(box);
-  box.style.left = Math.max(8, Math.min(c.left, window.innerWidth - box.offsetWidth - 8)) + 'px';
-  box.style.top = Math.min(c.bottom + 6, window.innerHeight - box.offsetHeight - 8) + 'px';
   box._outside = (e) => { if (!box.contains(e.target)) closeLinkBox(); };
   document.addEventListener('pointerdown', box._outside, true);
   linkBoxEl = box;
@@ -1275,7 +1282,7 @@ function formatBarExt(notes) {
 /* ---------- Kontextmenü (Rechtsklick, nur mit Maus) ---------- */
 
 /**
- * Rechtsklick in den Text: „Link zu Frage einfügen …“ (Suche wie Strg/Cmd+K; markierter Text wird der Linktext),
+ * Rechtsklick in den Text: „Suchen …“ (Suchdialog aus finder.js, wie ⌥ Space; dessen „einfügen“ schreibt hier hinein),
  * dazu Ausschneiden/Kopieren/Einfügen. Shift+Rechtsklick zeigt das Menü des Browsers (z. B. Rechtschreibung).
  * Auf Touch-Geräten bleibt das lange Drücken, wie es ist. Widgets mit eigenem Menü (Punkt an der Frage) gehen vor.
  */
@@ -1296,8 +1303,8 @@ function contextMenu(notes) {
         onmousedown: (ev) => ev.preventDefault(), onclick: () => { closeMenu(); run(); } }, label);
       const clip = navigator.clipboard;
       popMenu({ left: e.clientX, top: e.clientY, bottom: e.clientY }, (box) => box.replaceChildren(...[
-        item('🔗 Link zu Frage einfügen …', () => openLinkBox(view, notes, { placeholder: 'Frage oder Notiz suchen …' }),
-          selected ? `Markierter Text „${selected.slice(0, 40)}“ wird der Linktext` : 'Frage suchen, Enter fügt [[Frage]] ein'),
+        item(`🔍 Suchen … (${FINDER_KEY})`, () => window.dispatchEvent(new CustomEvent('finder:open', { detail: { view } })),
+          'Volltextsuche, Treffer im Fenster öffnen; dort Link kopieren oder hier einfügen'),
         h('div', { class: 'qmenu-sep' }),
         selected ? item('Ausschneiden', () => clip?.writeText(selected).then(() =>
           view.dispatch({ ...view.state.replaceSelection(''), userEvent: 'delete.cut' }), () => {})) : null,

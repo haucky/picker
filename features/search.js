@@ -13,12 +13,14 @@ let q, hits;
 const selected = new Set();
 let selectBar, selectCount;
 
-function search() {
-  const terms = q.value.toLowerCase().split(/\s+/).filter(Boolean);
-  if (!terms.length) { hits.replaceChildren(); return; }
-
-  // Alle Suchwörter müssen (als Teilstring, ohne Groß-/Kleinschreibung) im Namen oder Inhalt vorkommen.
+/**
+ * Volltextsuche: alle Suchwörter müssen (als Teilstring, ohne Groß-/Kleinschreibung) im Namen oder Inhalt vorkommen;
+ * Treffer im Namen stehen oben. Gibt { terms, re (für highlighted), results: [Notiz] } zurück (auch für finder.js).
+ */
+export function findNotes(core, query) {
+  const terms = query.toLowerCase().split(/\s+/).filter(Boolean);
   const results = [];
+  if (!terms.length) return { terms, re: null, results };
   for (const n of core.notes.values()) {
     let score = 0;
     let ok = true;
@@ -32,9 +34,13 @@ function search() {
     if (ok) results.push({ n, score });
   }
   results.sort((a, b) => b.score - a.score || a.n.nameLower.localeCompare(b.n.nameLower, 'de', { numeric: true }));
+  return { terms, re: new RegExp(terms.map(escapeRe).join('|'), 'gi'), results: results.map((r) => r.n) };
+}
 
-  const re = new RegExp(terms.map(escapeRe).join('|'), 'gi');
-  const items = results.slice(0, MAX_HITS).map(({ n }) => hitItem(n, terms, re));
+function search() {
+  const { terms, re, results } = findNotes(core, q.value);
+  if (!terms.length) { hits.replaceChildren(); return; }
+  const items = results.slice(0, MAX_HITS).map((n) => hitItem(n, terms, re));
   if (!results.length) {
     items.push(h('li', { class: 'empty' }, core.syncing && !core.notes.size ? 'Index wird aufgebaut …' : 'Keine Treffer.'));
   } else if (results.length > MAX_HITS) {
@@ -48,7 +54,7 @@ function search() {
  * Ausschnitt aus dem Inhalt (ohne Frontmatter und Tag-Zeile): um die erste Fundstelle, sonst der Anfang
  * (z. B. wenn der Suchbegriff nur im Titel oder in den Tags steht).
  */
-function snippet(n, terms) {
+export function snippet(n, terms) {
   const body = cardBody(n.text);
   if (!body.trim()) return '';
   const lower = body.toLowerCase();

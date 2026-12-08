@@ -11,6 +11,7 @@ import { createSpell } from './features/spell.js';
 import { aiCorrect } from './features/aicorrect.js';
 import { createPrompts } from './features/prompts.js';
 import { createTagIndex } from './features/tags.js';
+import { installFinder } from './features/finder.js';
 
 // Neue Feature-Module hier eintragen: { id, title, mount(root, ui), show?(), hide?() }
 // Diary fasst Taggen und Streams zusammen (eigener Umschalter, siehe features/diary.js).
@@ -269,7 +270,7 @@ async function init() {
   document.addEventListener('keydown', (e) => {
     if (e.key !== 'Tab' || e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented) return;
     const a = document.activeElement;
-    if (a && (/^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) || a.isContentEditable)) return;
+    if (a && (/^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) || a.isContentEditable || a.closest?.('.fwin, .finder, .taskbar'))) return;
     if (el.app.hidden || !el.viewEditor.hidden || document.body.classList.contains('study-editing') ||
       document.body.classList.contains('collection-open') || document.querySelector('aside.peek, .qmenu, .ai-sheet, .ai-dialog')) return;
     e.preventDefault();
@@ -279,6 +280,7 @@ async function init() {
     a?.blur?.();
   });
 
+  installFinder(ui); // Suchen (⌥ Space) mit Fenstern und Taskleiste
   const known = await core.init();
   buildTabs();
   if (!known) {

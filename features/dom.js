@@ -65,6 +65,10 @@ export function stableView(el, { hold = () => false } = {}) {
   };
 }
 
+/** Kurzbefehl für „Suchen …“ (finder.js), wie er auf diesem Gerät heißt. */
+export const FINDER_KEY = /Mac|iPhone|iPad/.test(navigator.userAgentData?.platform || navigator.platform || navigator.userAgent)
+  ? '⌥ Space' : 'Alt+Space';
+
 /* ---------- Kleines Menü (z. B. am Punkt oder am „!“ einer Frage) ---------- */
 
 let menuEl = null;
