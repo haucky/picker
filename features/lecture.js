@@ -15,7 +15,7 @@ const MODEL_DIR = 'https://huggingface.co/rjwittams/cohere-transcribe-2-onnx-q4/
 const MODEL_NAME = 'Cohere Transcribe 2.0';
 const ENGINE = new URL('../vendor/earshot/', import.meta.url).href;
 const DIR = 'Transkripte';
-const PAR_EVERY = 60 * 1000; // neue Zeile mit Uhrzeit spätestens nach einer Minute
+const PAR_EVERY = 15 * 1000; // neue Zeile mit Uhrzeit (auf die Sekunde) spätestens nach 15 s – Sprung zu einer Frage trifft genauer
 const SAVE_DELAY = 5000;
 
 /** Gibt es die Funktion hier? (Computer mit Maus und WebGPU) */
@@ -44,6 +44,7 @@ let tick = 0;
 
 const two = (n) => String(n).padStart(2, '0');
 const clock = (ms) => { const d = new Date(ms); return `${two(d.getHours())}:${two(d.getMinutes())}`; };
+const clockSec = (ms) => `${clock(ms)}:${two(new Date(ms).getSeconds())}`;
 function duration(ms) {
   const s = Math.floor(ms / 1000);
   const hh = Math.floor(s / 3600);
@@ -214,7 +215,7 @@ function sectionText(rec) {
   const flush = () => { if (line) out.push(line, ''); line = ''; };
   rec.items.forEach((x) => {
     if (x.kind !== 'seg') return;
-    if (x.par !== par) { flush(); par = x.par; line = `**${clock(x.at)}** ${x.text}`; } else line += ' ' + x.text;
+    if (x.par !== par) { flush(); par = x.par; line = `**${clockSec(x.at)}** ${x.text}`; } else line += ' ' + x.text;
     // KI-Blöcke nach dem letzten Satz ihres Absatzes
     const next = rec.items.slice(rec.items.indexOf(x) + 1).find((y) => y.kind === 'seg');
     if (next && next.par === x.par) return;
@@ -418,7 +419,8 @@ function follow(force) {
 }
 
 function segEl(i) {
-  return h('span', { class: 'tx-seg', 'data-i': i }, shown().items[i].text + ' ');
+  const x = shown().items[i];
+  return h('span', { class: 'tx-seg', 'data-i': i, title: clockSec(x.at) }, x.text + ' ');
 }
 
 function aiEl(item) {
@@ -465,7 +467,7 @@ function appendSeg(i, scroll = true) {
   if (x.par !== view.par) {
     body.querySelector('.tx-empty')?.remove();
     view.par = x.par;
-    view.parEl = h('p', { class: 'tx-par' }, h('span', { class: 'tx-time', 'aria-hidden': 'true' }, clock(x.at) + ' '));
+    view.parEl = h('p', { class: 'tx-par' }, h('span', { class: 'tx-time', 'aria-hidden': 'true' }, clockSec(x.at) + ' '));
     body.append(view.parEl);
     view.parEl.append(view.tent); // vorläufiger Text immer am Ende des letzten Absatzes
   }
@@ -548,12 +550,12 @@ function parseTranscript(text, vl) {
   let par = -1;
   let ai = null;
   for (const line of text.split(/\r?\n/)) {
-    const m = /^\*\*(\d{1,2}):(\d{2})\*\*\s+(.*)$/.exec(line);
+    const m = /^\*\*(\d{1,2}):(\d{2})(?::(\d{2}))?\*\*\s+(.*)$/.exec(line); // HH:MM:SS (ältere Dateien: HH:MM)
     if (ai && line.startsWith('>')) { ai.text += line.replace(/^>\s?/, '') + '\n'; continue; }
     ai = null;
     if (m) {
       par++;
-      r.items.push({ kind: 'seg', text: m[3], par, at: new Date(`${iso}T${two(+m[1])}:${m[2]}:00`).getTime() });
+      r.items.push({ kind: 'seg', text: m[4], par, at: new Date(`${iso}T${two(+m[1])}:${m[2]}:${m[3] || '00'}`).getTime() });
     } else if (/^>\s*\[!note\]\s*Stichpunkte/i.test(line) && r.items.length) {
       ai = { kind: 'ai', after: r.items.length - 1, text: '' };
       r.items.push(ai);
