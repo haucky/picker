@@ -1,7 +1,7 @@
 'use strict';
 
 // Version erhöhen, wenn sich die App-Shell ändert.
-const CACHE = 'vault-picker-v100';
+const CACHE = 'vault-picker-v102';
 // ONNX Runtime Web für die Transkription (features/lecture.js) von jsDelivr – versionierte URLs, ändern sich nie;
 // eigener Cache, damit die Transkription auch offline startet. Das Sprachmodell speichert die Engine selbst (OPFS).
 const CDN = 'vault-picker-cdn-v1';
@@ -58,6 +58,7 @@ const SHELL = [
   './vendor/codemirror.js',
   './vendor/pele.js', // Mermaid-Diagramme, auch offline
   './features/lecture.js',
+  './features/lectureaudio.js',
   ...['align', 'asr', 'decode', 'engine', 'engine_worker', 'fbank', 'features', 'gpu_decoder', 'host', 'live',
     'modelstore', 'ort', 'ortlock', 'rpc', 'speaker', 'tokenizer', 'types', 'usage'].map((f) => `./vendor/earshot/${f}.js`),
   './vendor/earshot/assets/mel_filters.bin',

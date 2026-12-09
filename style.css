@@ -1277,3 +1277,12 @@ body.tb-auto .toast { z-index: 27; }
 .taskbar-gap { flex: 1; }
 .tx-chip.rec .taskbar-name { color: var(--red); }
 .tx-chip { flex: 0 0 auto; }
+/* Audio zum Transkript: Sätze anklickbar, Wiedergabe-Leiste unten im Panel */
+.tx-body.has-audio .tx-seg { cursor: pointer; }
+.tx-body.has-audio .tx-seg:hover { text-decoration: underline dotted var(--muted); text-underline-offset: 3px; }
+.tx-seg.tx-playing { background: var(--mark); border-radius: 3px; color: var(--text); }
+.tx-player { display: flex; align-items: center; gap: 4px; border-top: 1px solid var(--line); padding-top: 6px; font-size: .8rem; color: var(--muted); }
+.tx-ptime { flex: 1; font-variant-numeric: tabular-nums; }
+.tx-pbtn { border: 0; background: transparent; color: var(--text-2); cursor: pointer; font: inherit; padding: 2px 6px; border-radius: 6px; min-width: 28px; }
+.tx-pbtn:hover { background: var(--surface); }
+.tx-keep-q { color: var(--text); font-weight: 600; }

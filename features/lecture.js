@@ -10,6 +10,7 @@ import { chat } from './llm.js';
 import { renderMarkdown } from './markdown.js';
 import { dayToGerman, dayToIso, today } from './srs.js';
 import { setTaskbarItem } from './finder.js';
+import { audioSupported, createAudio, chunksFor, chunkBlob, decideAudio, dropAudioFor, cleanupAudio, listAudio, KEEP_DAYS, mb } from './lectureaudio.js';
 
 const MODEL_DIR = 'https://huggingface.co/rjwittams/cohere-transcribe-2-onnx-q4/resolve/main/';
 const MODEL_NAME = 'Cohere Transcribe 2.0';
@@ -105,15 +106,25 @@ async function start(vl) {
     const sameMinute = (ui.core.get(rec.path).text || '').includes(rec.marker + '\n');
     if (sameMinute) rec.marker += `:${two(new Date(now).getSeconds())}`;
   }
-  if (!(await run())) { rec = null; paint(); return; }
+  // Audio (Opus) im Browser mitschneiden; nach dem Beenden wird gefragt, ob es bleibt
+  rec.audio = audioSupported() ? await createAudio({ label: vl.label, path: rec.path, started: now }).catch(() => null) : null;
+  if (!(await run())) {
+    if (rec.audio) decideAudio(rec.audio.id, 'drop');
+    rec = null;
+    paint();
+    return;
+  }
   lastRec = null;
+  stopPlayer();
   rec.chipName = h('button', { type: 'button', class: 'taskbar-name', onclick: () => (rec?.paused ? resume() : pause()) });
   rec.chip = h('div', { class: 'taskbar-chip tx-chip' }, rec.chipName,
-    h('button', { type: 'button', class: 'taskbar-x', title: 'Aufnahme beenden', 'aria-label': 'Aufnahme beenden', onclick: () => stop() }, '■'));
+    h('button', { type: 'button', class: 'taskbar-x', title: 'Aufnahme beenden', 'aria-label': 'Aufnahme beenden',
+      onclick: (e) => stop({ anchor: e.currentTarget.getBoundingClientRect() }) }, '■'));
   setTaskbarItem('lecture', rec.chip);
   tick = setInterval(paint, 1000);
   addEventListener('beforeunload', warnUnload);
   ui.toast('Transkription läuft – ▤ zeigt den Text', 3000);
+  if (view) view.body.classList.toggle('has-audio', !!rec.audio);
   paint();
 }
 
@@ -131,6 +142,9 @@ async function run() {
     ui.toast(err.name === 'NotAllowedError' ? 'Kein Zugriff aufs Mikrofon (im Browser erlauben)' : 'Mikrofon: ' + err.message, 6000);
     return false;
   }
+  // Earshot hebt sonst das ganze Rohaudio im Speicher auf (~350 MB je 90 Min.); gebraucht wird es hier nicht
+  live.recording = Object.assign([], { push: () => 0 });
+  rec.audio?.record(live.stream);
   rec.live = live;
   rec.liveStart = Date.now();
   rec.liveDone = 0;
@@ -160,6 +174,7 @@ function take(u) {
 async function stopLive() {
   const live = rec?.live;
   if (!live) return;
+  await rec.audio?.pause().catch(() => {}); // laufendes Audio-Stück schreiben, bevor das Mikrofon aus ist
   const res = await live.stop().catch(() => null);
   if (res && rec) take({ finals: res.finals, tentative: '' });
   if (rec) {
@@ -188,10 +203,13 @@ async function resume() {
   paint();
 }
 
-async function stop({ quiet = false } = {}) {
+async function stop({ quiet = false, anchor = null } = {}) {
   if (!rec) return;
   await stopLive();
   await save();
+  const audio = rec.audio;
+  const bytes = audio ? await audio.finish().catch(() => 0) : 0;
+  if (audio && !bytes) decideAudio(audio.id, 'drop');
   const path = rec.path;
   const had = rec.items.some((x) => x.kind === 'seg');
   lastRec = had ? rec : null;
@@ -201,6 +219,23 @@ async function stop({ quiet = false } = {}) {
   setTaskbarItem('lecture', null);
   paint();
   if (!quiet) ui.toast(had ? `Transkript gespeichert: ${path}` : 'Aufnahme beendet (nichts erkannt)', 4000);
+  if (!quiet && bytes) askKeep(anchor, audio.id, bytes);
+}
+
+/** Nach dem Beenden, dort wo beendet wurde: Audio behalten? Ohne Antwort wird es nach KEEP_DAYS Tagen gelöscht. */
+function askKeep(anchor, id, bytes) {
+  const rect = anchor || view?.btn.getBoundingClientRect() || { left: window.innerWidth / 2 - 150, top: 80, bottom: 80 };
+  const until = new Date(Date.now() + KEEP_DAYS * 864e5).toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit' });
+  const btn = (label, decision, cls = '') => h('button', { type: 'button', class: 'qmenu-item' + cls, onclick: async () => {
+    closeMenu();
+    await decideAudio(id, decision).catch(() => {});
+    ui.toast(decision === 'keep' ? 'Audio behalten' : 'Audio gelöscht');
+    if (decision === 'drop') { stopPlayer(); refreshAudio(); }
+  } }, label);
+  popMenu(rect, (box) => box.replaceChildren(
+    h('div', { class: 'qmenu-note tx-keep-q' }, `Audio dieser Aufnahme behalten? (${mb(bytes)})`),
+    h('div', { class: 'qmenu-note' }, `Ohne Antwort bleibt es zum Anhören bis ${until} und wird dann gelöscht.`),
+    h('div', { class: 'qmenu-row' }, btn('🔇 Löschen', 'drop'), btn('🔊 Behalten', 'keep', ' accent'))), 'editor-menu');
 }
 
 function warnUnload(e) { if (rec) e.preventDefault(); }
@@ -301,18 +336,30 @@ export function attachLecture(_ui, vl) {
   const btn = h('button', { type: 'button', class: 'tx-btn', onclick: () => press(vl),
     oncontextmenu: (e) => { e.preventDefault(); recMenu(e.currentTarget.getBoundingClientRect()); } });
   const toggle = h('button', { type: 'button', class: 'tx-toggle', 'aria-label': 'Transkript ein-/ausklappen', title: 'Transkript ein-/ausklappen',
-    onclick: () => { panelOpen = !panelOpen; paint(); if (panelOpen) follow(true); } }, '▤ Transkript');
+    onclick: () => { panelOpen = !panelOpen; paint(); if (panelOpen) follow(true); } }, '▤');
   const body = h('div', { class: 'tx-body', 'aria-live': 'off' });
   const status = h('span', { class: 'tx-status' });
   const level = h('span', { class: 'tx-level', 'aria-hidden': 'true' }, h('span'));
   const live = h('button', { type: 'button', class: 'tx-live', hidden: true, onclick: () => follow(true) }, '↓ Live');
+  const playBtn = h('button', { type: 'button', class: 'tx-pbtn', 'aria-label': 'Abspielen/Pause', onclick: () => {
+    if (!player) return;
+    if (player.audio.paused) player.audio.play().catch(() => {}); else player.audio.pause();
+  } });
+  const playTime = h('span', { class: 'tx-ptime' });
+  const rateBtn = h('button', { type: 'button', class: 'tx-pbtn tx-rate', title: 'Geschwindigkeit', onclick: () => {
+    rate = RATES[(RATES.indexOf(rate) + 1) % RATES.length];
+    if (player) player.audio.playbackRate = rate;
+    paintPlayer();
+  } });
+  const playerEl = h('div', { class: 'tx-player', hidden: true }, playBtn, playTime, rateBtn,
+    h('button', { type: 'button', class: 'tx-pbtn', title: 'Wiedergabe beenden', 'aria-label': 'Wiedergabe beenden', onclick: () => stopPlayer() }, '×'));
   const panel = h('aside', { class: 'tx-panel', 'aria-label': 'Transkript' },
     h('div', { class: 'tx-head' }, h('span', { class: 'tx-label' }, 'Transkript'), level, status,
       h('button', { type: 'button', class: 'link tx-back', hidden: true, title: 'Gespeichertes Transkript schließen',
         onclick: () => { archive = null; paint(); } }, rec ? '↓ Zurück zu live' : '× Schließen'),
-      h('button', { type: 'button', class: 'link tx-stop', title: 'Aufnahme beenden (Transkript wird gespeichert)', onclick: () => stop() }, '■ Beenden')),
-    body, live);
-  view = { vl, btn, toggle, panel, body, status, level, live, following: true, selecting: false };
+      h('button', { type: 'button', class: 'link tx-stop', title: 'Aufnahme beenden (Transkript wird gespeichert)', onclick: (e) => stop({ anchor: e.currentTarget.getBoundingClientRect() }) }, '■ Beenden')),
+    body, live, playerEl);
+  view = { vl, btn, toggle, panel, body, status, level, live, following: true, selecting: false, playerEl, playBtn, playTime, rateBtn };
   body.addEventListener('scroll', () => {
     if (!view || view.body !== body) return;
     view.following = body.scrollTop + body.clientHeight >= body.scrollHeight - 24;
@@ -321,6 +368,8 @@ export function attachLecture(_ui, vl) {
   body.addEventListener('pointerdown', () => { view.selecting = true; });
   document.addEventListener('pointerup', onPointerUp);
   body.addEventListener('contextmenu', onPanelMenu);
+  body.addEventListener('click', onBodyClick);
+  body.addEventListener('dblclick', () => clearTimeout(view?.clickTimer));
   renderAll();
   paint();
   // übereinander, ganz rechts in der Kopfzeile (über dem Panel): oben Aufnahme, unten Transkript ein/aus
@@ -329,6 +378,7 @@ export function attachLecture(_ui, vl) {
 
 /** Editor geht zu: Anzeige lösen (die Aufnahme läuft weiter, ● in der Taskleiste). */
 export function detachLecture() {
+  stopPlayer();
   document.removeEventListener('pointerup', onPointerUp);
   document.body.classList.remove('tx-open');
   view = null;
@@ -351,15 +401,34 @@ function press(vl) {
 function recMenu(rect) {
   const item = (label, run, title) => h('button', { type: 'button', class: 'qmenu-item', role: 'menuitem', title,
     onclick: () => { closeMenu(); run(); } }, label);
-  popMenu(rect, (box) => box.replaceChildren(...[
+  const menu = popMenu(rect, (box) => box.replaceChildren(...[
     rec ? item(rec.paused ? '● Fortsetzen' : '⏸ Pausieren', () => (rec.paused ? resume() : pause())) : null,
-    rec ? item('■ Aufnahme beenden', () => stop(), 'Transkript wird gespeichert') : null,
+    rec ? item('■ Aufnahme beenden', () => stop({ anchor: rect }), 'Transkript wird gespeichert; danach die Frage, ob das Audio bleibt') : null,
     rec ? h('div', { class: 'qmenu-note' }, `Datei: ${rec.path}`) : null,
     !rec ? item('● Aufnahme starten', () => press(view.vl)) : null,
     h('div', { class: 'qmenu-sep' }),
     hasTranscript() ? item('🗑 Transkript dieser VL löschen', deleteTranscript, 'Datei in den Papierkorb (.trash); danach startet ○ neu') : null,
     item('Sprachmodell vom Computer löschen', forgetModel, 'Wird beim nächsten Start neu geladen'),
   ].filter(Boolean)), 'editor-menu');
+  // Audio dieser VL (nachträglich behalten oder löschen)
+  const vl = view?.vl;
+  if (!vl) return;
+  listAudio().then((all) => {
+    const mine = all.filter((m) => m.label === vl.label && m.id !== rec?.audio?.id && m.bytes);
+    if (!mine.length || !menu.isConnected) return;
+    const bytes = mine.reduce((n, m) => n + m.bytes, 0);
+    const open = mine.filter((m) => m.decision !== 'keep');
+    const until = open.length ? new Date(Math.min(...open.map((m) => m.started)) + KEEP_DAYS * 864e5).toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit' }) : '';
+    menu.insertBefore(h('div', { class: 'qmenu-note' }, `Audio dieser VL: ${mb(bytes)}` + (open.length ? ` · ohne „Behalten“ gelöscht am ${until}` : ' · behalten')), menu.querySelector('.qmenu-sep'));
+    if (open.length) menu.insertBefore(item('🔊 Audio behalten', async () => { for (const m of open) await decideAudio(m.id, 'keep'); ui.toast('Audio behalten'); }), menu.querySelector('.qmenu-sep'));
+    menu.insertBefore(item('🔇 Audio dieser VL löschen', async () => {
+      if (!confirm(`Audio der VL „${vl.label}“ löschen (${mb(bytes)})? Das Transkript bleibt.`)) return;
+      for (const m of mine) await decideAudio(m.id, 'drop');
+      stopPlayer();
+      refreshAudio();
+      ui.toast('Audio gelöscht');
+    }), menu.querySelector('.qmenu-sep'));
+  });
 }
 
 /** Transkript der VL im Editor in den Papierkorb (eine laufende Aufnahme dieser VL wird vorher beendet). */
@@ -369,7 +438,7 @@ async function deleteTranscript() {
   const path = pathFor(vl);
   const running = rec && rec.vl.label === vl.label;
   if (!confirm(`Transkript „${vl.label}“ löschen?${running ? ' Die laufende Aufnahme wird beendet.' : ''}\n\n` +
-    `Die Datei ${path} (alle Aufnahmen dieser VL) kommt in den Papierkorb (.trash).`)) return;
+    `Die Datei ${path} (alle Aufnahmen dieser VL) kommt in den Papierkorb (.trash); das Audio dazu wird gelöscht.`)) return;
   if (running) await stop({ quiet: true });
   try {
     if (await ui.core.exists(path)) await ui.core.trash(path);
@@ -377,6 +446,8 @@ async function deleteTranscript() {
     ui.toast('Löschen fehlgeschlagen: ' + err.message, 5000);
     return;
   }
+  await dropAudioFor(vl.label).catch(() => {});
+  stopPlayer();
   if (lastRec?.vl.label === vl.label) lastRec = null;
   if (archive?.vl.label === vl.label) archive = null;
   paint();
@@ -458,6 +529,7 @@ function renderAll() {
   }
   paintTentative();
   follow(true);
+  refreshAudio();
 }
 
 /** Einen fertigen Satz anhängen, ohne den Rest anzufassen (eine laufende Markierung bleibt). */
@@ -594,4 +666,113 @@ export async function jumpToTranscript(ms) {
   const par = el.closest('.tx-par') || el;
   par.classList.add('tx-hit');
   setTimeout(() => par.classList.remove('tx-hit'), 2500);
+}
+
+/* ---------- Audio abspielen: Klick auf einen Satz spielt ab kurz davor ---------- */
+
+const RATES = [1, 1.25, 1.5, 2];
+let rate = 1;
+let player = null; // { audio, url, chunks, i, label, hl }
+
+/** Gibt es Audio zur VL im Panel? Dann sind die Sätze anklickbar. */
+async function refreshAudio() {
+  if (!view || !audioSupported()) return;
+  const label = view.vl.label;
+  const has = (rec?.audio && rec.vl.label === label) || (await chunksFor(label).catch(() => [])).length > 0;
+  if (view?.vl.label === label) view.body.classList.toggle('has-audio', !!has);
+}
+
+function onBodyClick(e) {
+  const seg = e.target.closest?.('.tx-seg');
+  if (!seg || e.detail !== 1 || !view.body.classList.contains('has-audio')) return;
+  if (!getSelection().isCollapsed) return; // markiert (zum Kopieren): nicht abspielen
+  clearTimeout(view.clickTimer);
+  view.clickTimer = setTimeout(() => {
+    if (!view || !getSelection().isCollapsed) return;
+    const x = shown()?.items[+seg.dataset.i];
+    if (x) playAt(x.at - 1500);
+  }, 250);
+}
+
+async function playAt(ms) {
+  if (!view) return;
+  const label = view.vl.label;
+  const chunks = await chunksFor(label).catch(() => []);
+  let i = chunks.findIndex((c) => ms >= c.start && ms < c.end);
+  if (i < 0) i = chunks.findIndex((c) => c.start > ms && c.start - ms < 5000);
+  if (i < 0) {
+    ui.toast(rec?.audio && ms > Date.now() - 70e3 ? 'Das Audio dieser Stelle wird noch aufgenommen – in einer Minute anhörbar'
+      : 'Zu dieser Stelle gibt es kein Audio', 3500);
+    return;
+  }
+  stopPlayer();
+  const audio = new Audio();
+  const p = { audio, url: null, chunks, i, label, hl: null };
+  player = p;
+  audio.addEventListener('timeupdate', onTime);
+  audio.addEventListener('play', paintPlayer);
+  audio.addEventListener('pause', paintPlayer);
+  audio.addEventListener('ended', () => {
+    if (player !== p) return;
+    const c = p.chunks[p.i];
+    const next = p.chunks[p.i + 1];
+    if (next && next.start - c.end < 3000) loadChunk(p, p.i + 1, 0); else stopPlayer();
+  });
+  await loadChunk(p, i, Math.max(0, ms - chunks[i].start) / 1000);
+}
+
+async function loadChunk(p, i, offset) {
+  const blob = await chunkBlob(p.chunks[i]).catch(() => null);
+  if (player !== p) return;
+  if (!blob) { ui.toast('Audio nicht mehr da'); stopPlayer(); return; }
+  if (p.url) URL.revokeObjectURL(p.url);
+  p.url = URL.createObjectURL(blob);
+  p.i = i;
+  p.audio.src = p.url;
+  await new Promise((resolve) => { p.audio.addEventListener('loadedmetadata', resolve, { once: true }); p.audio.addEventListener('error', resolve, { once: true }); });
+  if (player !== p) return;
+  if (offset > 0) p.audio.currentTime = offset;
+  p.audio.playbackRate = rate;
+  await p.audio.play().catch(() => {});
+  paintPlayer();
+}
+
+function onTime() {
+  const p = player;
+  if (!p || !view) return;
+  const abs = p.chunks[p.i].start + p.audio.currentTime * 1000;
+  view.playTime.textContent = clockSec(abs);
+  // Satz, der gerade läuft, markieren
+  const r = shown();
+  let idx = -1;
+  if (r) r.items.forEach((x, k) => { if (x.kind === 'seg' && x.at <= abs + 300) idx = k; });
+  const el = idx >= 0 ? view.body.querySelector(`.tx-seg[data-i="${idx}"]`) : null;
+  if (el !== p.hl) { p.hl?.classList.remove('tx-playing'); el?.classList.add('tx-playing'); p.hl = el; }
+}
+
+function stopPlayer() {
+  const p = player;
+  player = null;
+  if (p) {
+    p.audio.pause();
+    p.audio.removeAttribute('src');
+    if (p.url) URL.revokeObjectURL(p.url);
+    p.hl?.classList.remove('tx-playing');
+  }
+  paintPlayer();
+}
+
+function paintPlayer() {
+  if (!view) return;
+  view.playerEl.hidden = !player;
+  if (!player) return;
+  view.playBtn.textContent = player.audio.paused ? '▶' : '⏸';
+  view.rateBtn.textContent = `${String(rate).replace('.', ',')}×`;
+}
+
+// unentschiedenes Audio nach KEEP_DAYS Tagen löschen: kurz nach dem Start und dann täglich
+if (audioSupported()) {
+  const clean = () => cleanupAudio(Date.now(), rec?.audio?.id).catch(() => {});
+  setTimeout(clean, 20000);
+  setInterval(clean, 864e5);
 }
