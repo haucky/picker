@@ -187,7 +187,7 @@ async function resume() {
   paint();
 }
 
-async function stop() {
+async function stop({ quiet = false } = {}) {
   if (!rec) return;
   await stopLive();
   await save();
@@ -199,7 +199,7 @@ async function stop() {
   removeEventListener('beforeunload', warnUnload);
   setTaskbarItem('lecture', null);
   paint();
-  ui.toast(had ? `Transkript gespeichert: ${path}` : 'Aufnahme beendet (nichts erkannt)', 4000);
+  if (!quiet) ui.toast(had ? `Transkript gespeichert: ${path}` : 'Aufnahme beendet (nichts erkannt)', 4000);
 }
 
 function warnUnload(e) { if (rec) e.preventDefault(); }
@@ -355,8 +355,30 @@ function recMenu(rect) {
     rec ? h('div', { class: 'qmenu-note' }, `Datei: ${rec.path}`) : null,
     !rec ? item('● Aufnahme starten', () => press(view.vl)) : null,
     h('div', { class: 'qmenu-sep' }),
+    hasTranscript() ? item('🗑 Transkript dieser VL löschen', deleteTranscript, 'Datei in den Papierkorb (.trash); danach startet ○ neu') : null,
     item('Sprachmodell vom Computer löschen', forgetModel, 'Wird beim nächsten Start neu geladen'),
   ].filter(Boolean)), 'editor-menu');
+}
+
+/** Transkript der VL im Editor in den Papierkorb (eine laufende Aufnahme dieser VL wird vorher beendet). */
+async function deleteTranscript() {
+  if (!view) return;
+  const vl = view.vl;
+  const path = pathFor(vl);
+  const running = rec && rec.vl.label === vl.label;
+  if (!confirm(`Transkript „${vl.label}“ löschen?${running ? ' Die laufende Aufnahme wird beendet.' : ''}\n\n` +
+    `Die Datei ${path} (alle Aufnahmen dieser VL) kommt in den Papierkorb (.trash).`)) return;
+  if (running) await stop({ quiet: true });
+  try {
+    if (await ui.core.exists(path)) await ui.core.trash(path);
+  } catch (err) {
+    ui.toast('Löschen fehlgeschlagen: ' + err.message, 5000);
+    return;
+  }
+  if (lastRec?.vl.label === vl.label) lastRec = null;
+  if (archive?.vl.label === vl.label) archive = null;
+  paint();
+  ui.toast('Transkript in den Papierkorb verschoben – ○ startet eine neue Aufnahme', 4000);
 }
 
 async function forgetModel() {
