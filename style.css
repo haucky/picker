@@ -1286,3 +1286,4 @@ body.tb-auto .toast { z-index: 27; }
 .tx-pbtn { border: 0; background: transparent; color: var(--text-2); cursor: pointer; font: inherit; padding: 2px 6px; border-radius: 6px; min-width: 28px; }
 .tx-pbtn:hover { background: var(--surface); }
 .tx-keep-q { color: var(--text); font-weight: 600; }
+.tx-sec { margin: 14px 0 6px; padding-top: 8px; border-top: 1px solid var(--line); color: var(--muted); font-size: .7rem; letter-spacing: .04em; text-transform: uppercase; }

@@ -2,7 +2,7 @@
 // (○ starten · ● läuft, Klick pausiert · ⏸ pausiert, Klick setzt fort; Rechtsklick: beenden) und ▤, das das
 // Transkript als Teil des Editors rechts aufklappt. Dort steht der Text, wie er kommt (Fließtext, ab und zu eine
 // Uhrzeit); markieren und kopieren wie überall. Rechtsklick auf markierten Text: „✦ Stichpunkte (KI)“ – nah am
-// Wortlaut, nur lesbar gemacht. Das Transkript landet als Datei in Transkripte/ (kein Audio).
+// Wortlaut, nur lesbar gemacht. Das Transkript landet als Datei in Transkripte/; das Panel zeigt alle Aufnahmen der VL.
 // Spracherkennung: Cohere Transcribe 2.0 (großes Modell, ONNX q4) mit Earshots Engine (vendor/earshot, Apache-2.0)
 // im Browser; das Modell wird einmal geladen und im Browser gespeichert, danach offline.
 import { h, popMenu, closeMenu } from './dom.js';
@@ -36,7 +36,9 @@ let loadPct = null; // 0..1 beim Laden
 let rec = null;
 let lastRec = null; // zuletzt beendete Aufnahme: bleibt im Panel sichtbar (markieren, kopieren, KI)
 let archive = null; // aus der Datei geladenes Transkript (Sprung zu einer früheren Stelle), nur zum Lesen
-const shown = () => archive || rec || lastRec;
+let saved = null; // Transkript-Datei der VL im Editor (frühere Aufnahmen), solange hier nichts läuft
+const sameVl = (r) => r && view && r.vl.label === view.vl.label;
+const shown = () => archive || rec || (sameVl(lastRec) ? lastRec : null) || (sameVl(saved) ? saved : null);
 let view = null; // angehängter Editor: { vl, btn, toggle, panel, body, status, level, live, open }
 let panelOpen = false;
 let tick = 0;
@@ -102,9 +104,11 @@ async function start(vl) {
     saveTimer: 0, saving: null, started: now,
   };
   // gibt es schon ein Transkript dieser VL (z. B. erste Hälfte), kommt diese Aufnahme als neuer Abschnitt dazu
+  // frühere Aufnahmen stehen (nur zum Lesen) davor im Panel
   if (ui.core.notes.has(rec.path)) {
-    const sameMinute = (ui.core.get(rec.path).text || '').includes(rec.marker + '\n');
-    if (sameMinute) rec.marker += `:${two(new Date(now).getSeconds())}`;
+    const text = await ui.core.read(rec.path).catch(() => '');
+    if (text.includes(rec.marker + '\n')) rec.marker += `:${two(new Date(now).getSeconds())}`;
+    rec.items = parseTranscript(text, vl)?.items || [];
   }
   // Audio (Opus) im Browser mitschneiden; nach dem Beenden wird gefragt, ob es bleibt
   rec.audio = audioSupported() ? await createAudio({ label: vl.label, path: rec.path, started: now }).catch(() => null) : null;
@@ -115,6 +119,7 @@ async function start(vl) {
     return;
   }
   lastRec = null;
+  saved = null;
   stopPlayer();
   rec.chipName = h('button', { type: 'button', class: 'taskbar-name', onclick: () => (rec?.paused ? resume() : pause()) });
   rec.chip = h('div', { class: 'taskbar-chip tx-chip' }, rec.chipName,
@@ -162,8 +167,10 @@ function take(u) {
     if (!text) continue;
     const at = rec.liveStart + s.start * 1000;
     const prev = [...rec.items].reverse().find((x) => x.kind === 'seg');
-    const par = !prev ? 0 : at - rec.items.find((x) => x.kind === 'seg' && x.par === prev.par).at >= PAR_EVERY ? prev.par + 1 : prev.par;
-    rec.items.push({ kind: 'seg', text, at, par });
+    const par = !prev ? 0 : prev.old || at - rec.items.find((x) => x.kind === 'seg' && x.par === prev.par).at >= PAR_EVERY ? prev.par + 1 : prev.par;
+    const seg = { kind: 'seg', text, at, par };
+    if (prev?.old) seg.sec = rec.marker.replace(/^#+\s*/, '');
+    rec.items.push(seg);
     if (shown() === rec) appendSeg(rec.items.length - 1);
   }
   rec.tentative = u.tentative?.trim() || '';
@@ -218,6 +225,7 @@ async function stop({ quiet = false, anchor = null } = {}) {
   removeEventListener('beforeunload', warnUnload);
   setTaskbarItem('lecture', null);
   paint();
+  if (view?.tent) view.tent.textContent = '';
   if (!quiet) ui.toast(had ? `Transkript gespeichert: ${path}` : 'Aufnahme beendet (nichts erkannt)', 4000);
   if (!quiet && bytes) askKeep(anchor, audio.id, bytes);
 }
@@ -249,7 +257,7 @@ function sectionText(rec) {
   let line = '';
   const flush = () => { if (line) out.push(line, ''); line = ''; };
   rec.items.forEach((x) => {
-    if (x.kind !== 'seg') return;
+    if (x.kind !== 'seg' || x.old) return;
     if (x.par !== par) { flush(); par = x.par; line = `**${clockSec(x.at)}** ${x.text}`; } else line += ' ' + x.text;
     // KI-Blöcke nach dem letzten Satz ihres Absatzes
     const next = rec.items.slice(rec.items.indexOf(x) + 1).find((y) => y.kind === 'seg');
@@ -258,11 +266,46 @@ function sectionText(rec) {
     for (const ai of rec.items) {
       if (ai.kind !== 'ai' || !ai.text || ai.busy || !parIdx.has(ai.after)) continue;
       flush();
-      out.push('> [!note] Stichpunkte (KI)', ...ai.text.trim().split('\n').map((l) => '> ' + l), '');
+      out.push(aiBlock(ai.text));
     }
   });
   flush();
   return out.join('\n').trimEnd() + '\n';
+}
+
+const aiBlock = (text) => ['> [!note] Stichpunkte (KI)', ...text.trim().split('\n').map((l) => '> ' + l), ''].join('\n');
+
+/** KI-Stichpunkte zu einer früheren Aufnahme: in der Datei hinter deren Absatz einfügen. */
+async function saveOldAI(r, item) {
+  const head = r.items.find((x) => x.kind === 'seg' && x.par === r.items[item.after].par)?.head;
+  const path = pathFor(r.vl);
+  if (!head || !(await ui.core.exists(path))) { ui.toast('Stichpunkte nicht gespeichert (Absatz nicht in der Datei)', 4000); return; }
+  const block = aiBlock(item.text);
+  try {
+    await ui.core.update(path, (cur) => {
+      const lines = cur.split('\n');
+      let i = lines.findIndex((l) => l.startsWith(head + ' '));
+      if (i < 0) throw new Error('Absatz nicht gefunden');
+      let end = i + 1; // hinter schon vorhandene Stichpunkte dieses Absatzes
+      for (let k = i + 1; k < lines.length && (lines[k] === '' || lines[k].startsWith('>')); k++) if (lines[k]) end = k + 1;
+      lines.splice(end, 0, '', ...block.trimEnd().split('\n'));
+      return lines.join('\n');
+    });
+    item.old = true;
+    item.block = block.trimEnd();
+  } catch (err) {
+    ui.toast('Stichpunkte nicht gespeichert: ' + err.message, 4000);
+  }
+}
+
+/** Gespeicherte KI-Stichpunkte einer früheren Aufnahme aus der Datei nehmen. */
+async function dropOldAI(r, item) {
+  const path = pathFor(r.vl);
+  if (!item.block || !(await ui.core.exists(path))) return;
+  await ui.core.update(path, (cur) => {
+    const i = cur.indexOf(item.block);
+    return i < 0 ? cur : (cur.slice(0, i).trimEnd() + '\n\n' + cur.slice(i + item.block.length).replace(/^\n+/, '')).replace(/\n{3,}/g, '\n\n');
+  }).catch((err) => ui.toast('Nicht entfernt: ' + err.message, 4000));
 }
 
 function scheduleSave() {
@@ -274,7 +317,7 @@ async function save(r = shown()) {
   if (!r || r.readonly) return;
   clearTimeout(r.saveTimer);
   r.saveTimer = 0;
-  if (!r.items.some((x) => x.kind === 'seg')) return;
+  if (!r.items.some((x) => x.kind === 'seg' && !x.old)) return;
   await r.saving; // nacheinander
   r.saving = (async () => {
     const section = sectionText(r);
@@ -322,7 +365,9 @@ async function bulletize(text, after) {
   }
   item.busy = false;
   paintAI(item);
-  if (item.text) save(r);
+  if (!item.text) return;
+  if (r.items[after]?.old) await saveOldAI(r, item);
+  else save(r);
 }
 
 /* ---------- Anzeige ---------- */
@@ -372,8 +417,19 @@ export function attachLecture(_ui, vl) {
   body.addEventListener('dblclick', () => clearTimeout(view?.clickTimer));
   renderAll();
   paint();
+  loadSaved(vl);
   // übereinander, ganz rechts in der Kopfzeile (über dem Panel): oben Aufnahme, unten Transkript ein/aus
   return { controls: [h('div', { class: 'tx-stack' }, btn, toggle)], panel };
+}
+
+/** Transkript-Datei der VL im Editor laden (frühere Aufnahmen), wenn hier gerade nichts läuft oder beendet wurde. */
+async function loadSaved(vl) {
+  const path = pathFor(vl);
+  if (!ui.core.notes.has(path) || (rec && rec.vl.label === vl.label) || (lastRec && lastRec.vl.label === vl.label)) return;
+  const parsed = parseTranscript(await ui.core.read(path).catch(() => ''), vl);
+  if (!view || view.vl.label !== vl.label || (rec && rec.vl.label === vl.label)) return;
+  saved = parsed;
+  paint();
 }
 
 /** Editor geht zu: Anzeige lösen (die Aufnahme läuft weiter, ● in der Taskleiste). */
@@ -450,6 +506,7 @@ async function deleteTranscript() {
   stopPlayer();
   if (lastRec?.vl.label === vl.label) lastRec = null;
   if (archive?.vl.label === vl.label) archive = null;
+  if (saved?.vl.label === vl.label) saved = null;
   paint();
   ui.toast('Transkript in den Papierkorb verschoben – ○ startet eine neue Aufnahme', 4000);
 }
@@ -504,7 +561,7 @@ function aiEl(item) {
         const r = shown();
         r.items.splice(r.items.indexOf(item), 1);
         item.el?.remove();
-        save(r);
+        if (item.old) dropOldAI(r, item); else save(r);
       } }, '×')),
     body);
   item.el = el;
@@ -540,6 +597,7 @@ function appendSeg(i, scroll = true) {
   if (x.par !== view.par) {
     body.querySelector('.tx-empty')?.remove();
     view.par = x.par;
+    if (x.sec) body.append(h('div', { class: 'tx-sec' }, x.sec));
     view.parEl = h('p', { class: 'tx-par' }, h('span', { class: 'tx-time', 'aria-hidden': 'true' }, clockSec(x.at) + ' '));
     body.append(view.parEl);
     view.parEl.append(view.tent); // vorläufiger Text immer am Ende des letzten Absatzes
@@ -595,7 +653,7 @@ function paint() {
     back.hidden = !archive;
     back.textContent = rec ? '↓ Zurück zu live' : '× Schließen';
     if (archive) status.textContent = 'gespeichert (Datei)';
-    if (!rec && lastRec) status.textContent = 'beendet · gespeichert';
+    if (!rec && !archive && sameVl(lastRec)) status.textContent = 'beendet · gespeichert';
     view.level.hidden = state !== 'rec';
     if (!rec) view.live.hidden = true;
     if (view.shown !== shown()) { view.shown = shown(); renderAll(); } // andere/neue Aufnahme
@@ -622,15 +680,22 @@ function parseTranscript(text, vl) {
   const r = { vl, readonly: true, items: [] };
   let par = -1;
   let ai = null;
+  let sec = null;
   for (const line of text.split(/\r?\n/)) {
-    const m = /^\*\*(\d{1,2}):(\d{2})(?::(\d{2}))?\*\*\s+(.*)$/.exec(line); // HH:MM:SS (ältere Dateien: HH:MM)
-    if (ai && line.startsWith('>')) { ai.text += line.replace(/^>\s?/, '') + '\n'; continue; }
+    const m = /^(\*\*(\d{1,2}):(\d{2})(?::(\d{2}))?\*\*)\s+(.*)$/.exec(line); // HH:MM:SS (ältere Dateien: HH:MM)
+    if (ai && line.startsWith('>')) { ai.text += line.replace(/^>\s?/, '') + '\n'; ai.block += '\n' + line; continue; }
     ai = null;
+    const s = /^##\s+(Aufnahme.*)$/.exec(line);
+    if (s) { sec = s[1].trim(); continue; }
     if (m) {
       par++;
-      r.items.push({ kind: 'seg', text: m[4], par, at: new Date(`${iso}T${two(+m[1])}:${m[2]}:${m[3] || '00'}`).getTime() });
+      const seg = { kind: 'seg', old: true, head: m[1], text: m[5], par, at: new Date(`${iso}T${two(+m[2])}:${m[3]}:${m[4] || '00'}`).getTime() };
+      if (sec && par > 0) seg.sec = sec; // ab der zweiten Aufnahme: Abschnittskopf im Panel
+      sec = null;
+      r.items.push(seg);
     } else if (/^>\s*\[!note\]\s*Stichpunkte/i.test(line) && r.items.length) {
-      ai = { kind: 'ai', after: r.items.length - 1, text: '' };
+      const last = r.items.findLastIndex((x) => x.kind === 'seg');
+      ai = { kind: 'ai', old: true, after: last, text: '', block: line };
       r.items.push(ai);
     }
   }
@@ -646,7 +711,7 @@ export async function jumpToTranscript(ms) {
     const segs = r.items.filter((x) => x.kind === 'seg');
     return segs.length && ms >= segs[0].at - 5 * 60e3 && ms <= segs.at(-1).at + 5 * 60e3;
   };
-  if (covers(rec) || covers(lastRec)) archive = null;
+  if (covers(rec) || covers(lastRec) || covers(saved)) archive = null;
   else {
     const path = pathFor(vl);
     const parsed = ui.core.notes.has(path) ? parseTranscript(await ui.core.read(path).catch(() => ''), vl) : null;
