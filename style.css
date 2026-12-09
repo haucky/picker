@@ -1232,6 +1232,9 @@ body.tb-auto .toast { z-index: 27; }
   min-height: 36px; padding: 0 6px; border-radius: 8px; white-space: nowrap; font-variant-numeric: tabular-nums;
 }
 .tx-btn:hover, .tx-toggle:hover { background: var(--surface); }
+.tx-stack { display: flex; flex-direction: column; align-items: stretch; gap: 0; margin-left: 2px; }
+.tx-stack .tx-btn, .tx-stack .tx-toggle { min-height: 24px; height: 24px; padding: 0 6px; font-size: .78rem; text-align: left; min-width: 84px; }
+.tx-stack .tx-btn.idle { font-size: .9rem; }
 .tx-btn.idle { font-size: 1.05rem; }
 .tx-btn.rec { color: var(--red); }
 .tx-btn.rec::first-letter { animation: tx-pulse 2s ease-in-out infinite; }

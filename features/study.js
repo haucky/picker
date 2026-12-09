@@ -392,7 +392,7 @@ function renderEditor(text) {
   const parts = [
     h('header', { class: 'bar' },
       h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Zurück', onclick: leave }, '←'),
-      title, ...tx.controls, ed.rvBtn, vlAi, pdf, ed.save),
+      title, ed.rvBtn, vlAi, pdf, ed.save, ...tx.controls),
     h('p', { class: 'path' }, ...info),
   ];
   if (ed.issues.length) {

@@ -301,7 +301,7 @@ export function attachLecture(_ui, vl) {
   const btn = h('button', { type: 'button', class: 'tx-btn', onclick: () => press(vl),
     oncontextmenu: (e) => { e.preventDefault(); recMenu(e.currentTarget.getBoundingClientRect()); } });
   const toggle = h('button', { type: 'button', class: 'tx-toggle', 'aria-label': 'Transkript ein-/ausklappen', title: 'Transkript ein-/ausklappen',
-    onclick: () => { panelOpen = !panelOpen; paint(); if (panelOpen) follow(true); } }, '▤');
+    onclick: () => { panelOpen = !panelOpen; paint(); if (panelOpen) follow(true); } }, '▤ Transkript');
   const body = h('div', { class: 'tx-body', 'aria-live': 'off' });
   const status = h('span', { class: 'tx-status' });
   const level = h('span', { class: 'tx-level', 'aria-hidden': 'true' }, h('span'));
@@ -323,7 +323,8 @@ export function attachLecture(_ui, vl) {
   body.addEventListener('contextmenu', onPanelMenu);
   renderAll();
   paint();
-  return { controls: [btn, toggle], panel };
+  // übereinander, ganz rechts in der Kopfzeile (über dem Panel): oben Aufnahme, unten Transkript ein/aus
+  return { controls: [h('div', { class: 'tx-stack' }, btn, toggle)], panel };
 }
 
 /** Editor geht zu: Anzeige lösen (die Aufnahme läuft weiter, ● in der Taskleiste). */
