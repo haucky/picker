@@ -1237,12 +1237,17 @@ body.tb-auto .toast { z-index: 27; }
 .tx-btn.rec::first-letter { animation: tx-pulse 2s ease-in-out infinite; }
 @keyframes tx-pulse { 50% { opacity: .35; } }
 .tx-toggle.on { color: var(--accent); }
-body.tx-open.study-editing .panel { max-width: 1260px; }
 .vl-body { display: flex; gap: 24px; align-items: flex-start; }
 .vl-body > .md-editor { flex: 1 1 auto; min-width: 0; }
+/* Breit genug: schmale Spalte im freien Rand rechts neben dem (unveränderten, mittigen) Editor */
 .tx-panel {
-  flex: 0 0 min(400px, 40%); position: sticky; top: 64px; height: calc(100dvh - 80px);
-  display: flex; flex-direction: column; gap: 6px; border-left: 1px solid var(--line); padding-left: 18px;
+  position: fixed; top: 64px; bottom: 16px; left: calc(50% + 380px + 20px); width: min(320px, calc(50% - 380px - 36px));
+  display: flex; flex-direction: column; gap: 6px; border-left: 1px solid var(--line); padding-left: 14px;
+}
+/* Sonst rückt es neben den Editor, die Seite wird dafür etwas breiter */
+@media (max-width: 1339px) {
+  body.tx-open.study-editing .panel { max-width: calc(760px + 300px + 20px); }
+  .tx-panel { position: sticky; left: auto; bottom: auto; flex: 0 0 280px; width: auto; height: calc(100dvh - 80px); }
 }
 .tx-head { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: .75rem; min-height: 24px; }
 .tx-label { font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
@@ -1250,7 +1255,7 @@ body.tx-open.study-editing .panel { max-width: 1260px; }
 .tx-head .link { font-size: .75rem; }
 .tx-level { width: 36px; height: 4px; border-radius: 2px; background: var(--line); overflow: hidden; }
 .tx-level span { display: block; height: 100%; width: 0; background: var(--green); transition: width .1s linear; }
-.tx-body { flex: 1; min-height: 0; overflow-y: auto; font-size: .92rem; line-height: 1.6; color: var(--text-2); padding-right: 6px; }
+.tx-body { flex: 1; min-height: 0; overflow-y: auto; font-size: .88rem; line-height: 1.55; color: var(--text-2); padding-right: 6px; }
 .tx-par { margin: 0 0 10px; border-radius: 4px; transition: background-color .6s; }
 .tx-par.tx-hit { background: var(--mark); }
 .tx-time { color: var(--muted); font-size: .7rem; font-variant-numeric: tabular-nums; margin-right: 2px; user-select: none; }
