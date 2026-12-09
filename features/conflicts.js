@@ -33,7 +33,7 @@ const LABEL = { merge: 'wird zusammengeführt', here: 'wird zusammengeführt und
  *         pathOf(title) → Pfad einer schon gespeicherten Frage des Dokuments (für „↔ N“ verwandte Fragen) oder null,
  *         onChange() (Markierungen/Entwurf/Hinweise neu, z. B. nach einer Entscheidung oder einer Änderung im Vault) }.
  */
-export function createConflicts({ ui, mode, exclude = () => false, isNew = () => true, pathOf = () => null, onChange }) {
+export function createConflicts({ ui, mode, exclude = () => false, isNew = () => true, pathOf = () => null, onChange, onWritten }) {
   const core = ui.core;
   const resolutions = new Map(); // Titel (klein) → Entscheidung (gleicher Name)
   const similar = new Map();     // Titel (klein) → 'pending' | null (nichts) | { path, score } (ähnliche Frage)
@@ -260,6 +260,7 @@ export function createConflicts({ ui, mode, exclude = () => false, isNew = () =>
     const lines = cm.value.split('\n');
     for (const q of questionLines(lines)) {
       if (q.line === active) continue;
+      if (!existing(q.title) && isNew(q.title)) onWritten?.(q.title); // neue Frage fertig getippt (Zeitpunkt merken)
       const key = q.title.toLowerCase();
       if (similar.has(key) || queued.has(key) || existing(q.title) || !isNew(q.title)) continue;
       enqueue(q.title);

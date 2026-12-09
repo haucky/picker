@@ -222,7 +222,7 @@ function hideBar() {
 }
 
 function onMouseMove(e) {
-  if (!wins.length || !mouse.matches) return;
+  if (!barNeeded() || !mouse.matches) return;
   if (e.clientY >= window.innerHeight - EDGE) showBar();
   else if (bar.classList.contains('show') && !hideTimer && e.clientY < bar.getBoundingClientRect().top - 40) {
     hideTimer = setTimeout(hideBar, 500);
@@ -243,9 +243,21 @@ function ensureLayer() {
 
 const topWin = () => [...wins].reverse().find((w) => !w.min) || null;
 
+/* Weitere Einträge anderer Module (z. B. ● REC der Transkription, lecture.js), rechts in der Leiste */
+const extras = new Map(); // key → Element
+
+/** Setzt (Element) bzw. entfernt (null) einen eigenen Eintrag in der Taskleiste; sie erscheint dann auch ohne Fenster. */
+export function setTaskbarItem(key, el) {
+  if (el) extras.set(key, el); else extras.delete(key);
+  ensureLayer();
+  renderBar();
+}
+
+const barNeeded = () => wins.length > 0 || extras.size > 0;
+
 function renderBar() {
-  bar.hidden = !wins.length;
-  document.body.classList.toggle('has-taskbar', wins.length > 0);
+  bar.hidden = !barNeeded();
+  document.body.classList.toggle('has-taskbar', barNeeded());
   const front = topWin();
   bar.replaceChildren(
     h('button', { type: 'button', class: 'taskbar-find', title: `Suchen (${FINDER_KEY})`, 'aria-label': 'Suchen',
@@ -254,7 +266,8 @@ function renderBar() {
       h('button', { type: 'button', class: 'taskbar-name', title: w.title,
         onclick: () => { if (w === front) minimize(w); else restore(w); } }, w.title),
       h('button', { type: 'button', class: 'taskbar-x', 'aria-label': 'Schließen', title: 'Schließen', onclick: () => closeWin(w) }, '×'))),
-    ...(wins.length > 1 ? [h('button', { type: 'button', class: 'taskbar-all', title: 'Alle Fenster schließen', onclick: closeAll }, 'Alle ×')] : []));
+    ...(wins.length > 1 ? [h('button', { type: 'button', class: 'taskbar-all', title: 'Alle Fenster schließen', onclick: closeAll }, 'Alle ×')] : []),
+    ...(extras.size ? [h('span', { class: 'taskbar-gap' }), ...extras.values()] : []));
 }
 
 function stack() {

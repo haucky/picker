@@ -1,0 +1,8 @@
+Diese Dateien stammen aus Earshot (https://github.com/rjwittams/earshot) von Robert Wittams,
+lizenziert unter der Apache License, Version 2.0 (siehe LICENSE): *.js und assets/mel_filters.bin,
+assets/tokenizer.json, assets/ctc_tokenizer.json. Unveränderte Kopien (über github.com/haucky/transkript-pwa,
+aus Earshots TypeScript-Quellen nach JavaScript übersetzt).
+
+Das Sprachmodell (Cohere Transcribe 2.0, ONNX-q4-Umwandlung von rjwittams) ist nicht Teil dieses Repositorys;
+es wird zur Laufzeit von https://huggingface.co/rjwittams/cohere-transcribe-2-onnx-q4 geladen (Apache-2.0)
+und im Browser gespeichert. ONNX Runtime Web (MIT) kommt von jsDelivr.

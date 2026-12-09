@@ -109,6 +109,7 @@ export function createQuestionEditor(ui, opts) {
     // Bilder relativ zum Ordner der neuen bzw. bearbeiteten Notizen auflösen
     resolveImage: opts.resolveImage || ((link) => ui.resolveImage(link, folder() ? folder() + '/_.md' : '_.md')),
     extensions: opts.extensions,
+    menuExtra: opts.menuExtra,
   });
   conflicts?.attach(cm);
   return cm;

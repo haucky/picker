@@ -3,6 +3,8 @@
 import { h, stableView, copyQuestionLink } from './dom.js';
 import { createQuestionEditor, createIssues, questionLines, popMenu, closeMenu } from './qeditor.js';
 import { createConflicts } from './conflicts.js';
+import { attachLecture, detachLecture, jumpToTranscript, hasTranscript } from './lecture.js';
+import { parseFrontmatter, setFrontmatterFields } from '../core.js';
 import { printVL, exportName, withoutTodos } from './export.js';
 import { openDiagramDialog, openTimelineDialog, isTimelineTitle } from './aidiagram.js';
 import { keepBackup, getBackup, dropBackup, backupTime, createSteps } from './backup.js';
@@ -16,6 +18,13 @@ import {
 } from './studydoc.js';
 
 const DRAFT_PREFIX = 'study-draft:';
+const WRITTEN_FIELD = 'written'; // Frontmatter: wann die Frage im VL-Editor getippt wurde (z. B. für die Stelle im Transkript)
+
+/** Ortszeit als 2026-12-09T10:14:32 (ohne Zeitzone, wie Obsidian-Datumsfelder). */
+function localStamp(d = new Date()) {
+  const p = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+}
 const SAVE_TIMEOUT = 30000; // ms je Dateizugriff beim Speichern
 
 let ui, core, root;
@@ -238,7 +247,7 @@ const draftKey = (deck, day) => `${DRAFT_PREFIX}${deck.name}:${day ?? 'ohne'}`;
 function loadDraft(key) {
   try { return JSON.parse(localStorage.getItem(key)); } catch { return null; }
 }
-const draftData = () => ({ text: ed.cm.value, base: ed.base, states: Object.fromEntries(ed.states), renames: Object.fromEntries(ed.renames), conflicts: ed.conflicts.toJSON() });
+const draftData = () => ({ text: ed.cm.value, base: ed.base, states: Object.fromEntries(ed.states), renames: Object.fromEntries(ed.renames), conflicts: ed.conflicts.toJSON(), written: Object.fromEntries(ed.written) });
 function storeDraft() {
   try {
     if (!isDirty()) localStorage.removeItem(ed.draftKey);
@@ -292,6 +301,8 @@ async function openVL(deck, day, focus, btn) {
     states: restore && draft.states ? new Map([...states, ...Object.entries(draft.states)]) : new Map(states),
     statesBase: states,
     renames: new Map(restore && draft.renames ? Object.entries(draft.renames) : []), // neuer Titel → alter Titel
+    // neue Frage (Titel klein) → wann sie fertig getippt war; kommt beim Anlegen als WRITTEN_FIELD in die Frontmatter
+    written: new Map(restore && draft.written ? Object.entries(draft.written) : []),
     folder: folderFor(deck, originals),
     tags,
     issues: roundtripIssues(originals, tags),
@@ -303,6 +314,7 @@ async function openVL(deck, day, focus, btn) {
     isNew: (title) => !!ed && !ed.originals.some((o) => o.title.toLowerCase() === title.toLowerCase()),
     pathOf: (title) => ed?.originals.find((o) => o.title.toLowerCase() === title.toLowerCase())?.path ?? null,
     onChange: () => { if (ed?.cm) { update(); storeDraft(); } },
+    onWritten: (title) => { if (ed && !ed.written.has(title.toLowerCase())) ed.written.set(title.toLowerCase(), localStamp()); },
   });
   if (restore) ed.conflicts.load(draft.conflicts);
   history.pushState({ study: 'edit' }, '');
@@ -374,12 +386,13 @@ function renderEditor(text) {
     onclick: (e) => openVLMenu(e.currentTarget.getBoundingClientRect()) }, '✦');
   ed.issuesBox = createIssues(jumpToLine);
   const host = h('div', { class: 'md-editor', 'aria-label': 'Fragen und Inhalte' });
+  const tx = attachLecture(ui, { deck: ed.deck.name, day: ed.day }); // Live-Transkript (nur Computer mit WebGPU)
 
   const info = [h('span', {}, `Neue Fragen: ${ed.folder || '(oberster Ordner)'} · ${ed.tags.map((t) => '#' + t).join(' ')} – weitere Tags hinter die Frage`)];
   const parts = [
     h('header', { class: 'bar' },
       h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Zurück', onclick: leave }, '←'),
-      title, ed.rvBtn, vlAi, pdf, ed.save),
+      title, ...tx.controls, ed.rvBtn, vlAi, pdf, ed.save),
     h('p', { class: 'path' }, ...info),
   ];
   if (ed.issues.length) {
@@ -391,7 +404,7 @@ function renderEditor(text) {
   }
   const backup = backupNotice(text);
   if (backup) parts.push(backup);
-  parts.push(ed.issuesBox.errors, ed.issuesBox.warnings, host);
+  parts.push(ed.issuesBox.errors, ed.issuesBox.warnings, tx.panel ? h('div', { class: 'vl-body' }, host, tx.panel) : host);
   editEl.replaceChildren(...parts);
   ed.cm = createQuestionEditor(ui, {
     parent: host,
@@ -404,6 +417,7 @@ function renderEditor(text) {
     folder: () => ed?.folder,
     conflicts: ed.conflicts,
     decorateExtra: reviewMarks,
+    menuExtra: transcriptMenu, // Rechtsklick auf eine Frage: Stelle im Transkript
   });
   // in den Text klicken = schreiben wollen: Review-Modus aus
   host.addEventListener('focusin', () => { if (ed?.review) setReview(false); });
@@ -595,6 +609,7 @@ function closeEditor({ discard = false } = {}) {
   }
   ed.conflicts.destroy();
   ed.cm?.destroy();
+  detachLecture();
   ed = null;
   document.body.classList.remove('study-editing');
   editEl.hidden = true;
@@ -647,6 +662,22 @@ function questionBlock(title) {
   const end = lines.slice(0, last + 1).reduce((n, l) => n + l.length + 1, 0) - 1;
   const body = withoutTodos(lines.slice(start + 1, last + 1).join('\n')).trim();
   return { line: start, title, text: title + '?' + (body ? '\n' + body : ''), end };
+}
+
+/** Rechtsklick in den Text einer Frage-Zeile: „Zur Stelle im Transkript“, wenn es Zeitpunkt und Transkript gibt. */
+function transcriptMenu(line) {
+  if (!ed) return [];
+  const q = parseQuestion(ed.cm.value.split('\n')[line] || '');
+  if (!q || !hasTranscript()) return [];
+  const orig = ed.originals.find((o) => o.title === (ed.renames.get(q.title) ?? q.title));
+  const at = writtenAt(q.title, orig);
+  return at ? [{ label: '🎙 Zur Stelle im Transkript', run: () => jumpToTranscript(new Date(at).getTime()),
+    title: `Getippt um ${at.slice(11, 16)} – Transkript an dieser Stelle aufklappen` }] : [];
+}
+
+/** Wann die Frage getippt wurde (Frontmatter der Datei, bei neuen Fragen der gemerkte Zeitpunkt) oder null. */
+function writtenAt(title, orig) {
+  return (orig && parseFrontmatter(orig.text)[WRITTEN_FIELD]) || ed.written.get(title.toLowerCase()) || null;
 }
 
 /** Kontextmenü am Punkt einer Frage: oberste 3 Prompts aus Prompts.md, eigener Prompt, Diagramm, Umbenennen. */
@@ -702,6 +733,8 @@ function openQuestionMenu(line, rect) {
     const orig = ed.originals.find((o) => o.title === (ed.renames.get(title) ?? title));
     parts.push(h('div', { class: 'qmenu-sep' }),
       item('🔗 Link kopieren', () => { closeMenu(); copyQuestionLink(ui, title); }, { title: `[[${title}]] in die Zwischenablage – woanders einfügen` }),
+      writtenAt(title, orig) && hasTranscript() ? item('🎙 Zur Stelle im Transkript', () => { closeMenu(); jumpToTranscript(new Date(writtenAt(title, orig)).getTime()); },
+        { title: `Getippt um ${writtenAt(title, orig).slice(11, 16)} – Transkript an dieser Stelle aufklappen` }) : null,
       orig && srState(orig.text) ? item('⟲ Neu lernen', () => { closeMenu(); relearn(orig); },
         { title: 'Lernstand zurücksetzen – kommt im Review wieder als neue Karte (sofort gespeichert)' }) : null,
       item('✎ Umbenennen', showRename));
@@ -928,6 +961,8 @@ async function save() {
     }
     for (const c of creates) {
       try {
+        const at = ed0.written?.get(c.title.toLowerCase());
+        if (at) c.text = setFrontmatterFields(c.text, { [WRITTEN_FIELD]: at });
         await step(() => core.create(c.path, c.text));
         ed0.originals.push({ path: c.path, title: c.title, text: c.text });
         done.created++;

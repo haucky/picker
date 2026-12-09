@@ -1286,7 +1286,7 @@ function formatBarExt(notes) {
  * dazu Ausschneiden/Kopieren/Einfügen. Shift+Rechtsklick zeigt das Menü des Browsers (z. B. Rechtschreibung).
  * Auf Touch-Geräten bleibt das lange Drücken, wie es ist. Widgets mit eigenem Menü (Punkt an der Frage) gehen vor.
  */
-function contextMenu(notes) {
+function contextMenu(notes, menuExtra) {
   return EditorView.domEventHandlers({
     contextmenu(e, view) {
       if (e.defaultPrevented || e.shiftKey) return false;
@@ -1302,7 +1302,10 @@ function contextMenu(notes) {
       const item = (label, run, title) => h('button', { type: 'button', class: 'qmenu-item', role: 'menuitem', title,
         onmousedown: (ev) => ev.preventDefault(), onclick: () => { closeMenu(); run(); } }, label);
       const clip = navigator.clipboard;
+      const extra = menuExtra ? menuExtra(view.state.doc.lineAt(range.head).number - 1) || [] : [];
       popMenu({ left: e.clientX, top: e.clientY, bottom: e.clientY }, (box) => box.replaceChildren(...[
+        ...extra.map((x) => item(x.label, x.run, x.title)),
+        extra.length ? h('div', { class: 'qmenu-sep' }) : null,
         item(`🔍 Suchen … (${FINDER_KEY})`, () => window.dispatchEvent(new CustomEvent('finder:open', { detail: { view } })),
           'Volltextsuche, Treffer im Fenster öffnen; dort Link kopieren oder hier einfügen'),
         h('div', { class: 'qmenu-sep' }),
@@ -1328,7 +1331,8 @@ function contextMenu(notes) {
  *         locked(text) → [{ from, to }] + onLocked() (gesperrte Stellen, siehe lockedRanges),
  *         onCursorLine(line) (Zeile mit dem Cursor hat gewechselt, -1 = ohne Fokus),
  *         notes() → [{ title }] (Vorschläge für Notiz-Links bei Strg/Cmd+K),
- *         saveImage(file) → Promise<Markdown-Link>, typography / formatBar (false = aus, z. B. Tag-Feld) }
+ *         saveImage(file) → Promise<Markdown-Link>, typography / formatBar (false = aus, z. B. Tag-Feld),
+ *         menuExtra(line) → [{ label, run, title }] (zusätzliche Einträge oben im Rechtsklick-Menü für diese Zeile) }
  * Gibt { view, value, set(text), focus(), jumpToLine(i), refresh(), destroy() } zurück.
  */
 export function createEditor(opts) {
@@ -1367,7 +1371,7 @@ export function createEditor(opts) {
     opts.locked ? lockedRanges(opts.locked, opts.onLocked) : [],
     opts.saveImage ? imagePaste(opts.saveImage) : [],
     linkInsert(opts.notes),
-    opts.notes ? contextMenu(opts.notes) : [],
+    opts.notes ? contextMenu(opts.notes, opts.menuExtra) : [],
     opts.formatBar === false ? [] : formatBarExt(opts.notes),
     opts.extensions || [],
     flashField,
