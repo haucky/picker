@@ -118,11 +118,15 @@ function queueOf(cards, ds = []) {
   const time = (c) => { const n = core.get(c.path); return n ? n.date ?? n.mtime : 0; };
   const order = (c) => { const n = core.get(c.path); return n ? studyOrder(n.text) : Infinity; };
   const due = cards.filter(isDue).sort((a, b) => b.overdue - a.overdue || a.path.localeCompare(b.path, 'de'));
-  // Stapel mit „- zufällig“: neue Karten gemischt – pro Tag fest (Übersicht, Sitzung und „+5“ passen zusammen)
-  const random = (c) => c.decks.some((i) => ds[i]?.random);
+  // Reihenfolge neuer Karten je Stapel (`- order:`): date-asc (Standard, älteste VL zuerst), date-desc (neueste zuerst),
+  // random (gemischt, pro Tag fest – Übersicht, Sitzung und „+5“ passen zusammen); innerhalb einer VL wie im Study-Editor
+  const how = (c) => ds[c.decks[0]]?.order || 'date-asc';
+  const rank = { 'date-asc': 0, 'date-desc': 1, random: 2 };
   const day = today();
-  const fresh = cards.filter((c) => c.isNew).map((c) => ({ c, r: random(c), t: time(c), o: order(c), x: random(c) ? mix(c.path + '|' + day) : 0 }))
-    .sort((a, b) => a.r - b.r || (a.r ? a.x - b.x : a.t - b.t || (a.o - b.o || 0)) || a.c.path.localeCompare(b.c.path, 'de'))
+  const fresh = cards.filter((c) => c.isNew).map((c) => ({ c, k: how(c), t: time(c), o: order(c), x: how(c) === 'random' ? mix(c.path + '|' + day) : 0 }))
+    .sort((a, b) => rank[a.k] - rank[b.k]
+      || (a.k === 'random' ? a.x - b.x : (a.k === 'date-desc' ? b.t - a.t : a.t - b.t) || (a.o - b.o || 0))
+      || a.c.path.localeCompare(b.c.path, 'de'))
     .map((x) => x.c);
   return [...due, ...fresh];
 }
@@ -155,7 +159,7 @@ function renderOverview() {
   const st = settings();
   const fixedCount = cards.filter((c) => c.kind === 'fixed').length;
   entries.push({ key: ALL, title: 'Alle' });
-  ds.forEach((d, i) => entries.push({ key: i, title: d.name, sub: '#' + d.tag + (d.newPerDay != null ? ` · ${d.newPerDay} neue/Tag` : '') + (d.random ? ' · zufällig' : '') }));
+  ds.forEach((d, i) => entries.push({ key: i, title: d.name, sub: '#' + d.tag + (d.newPerDay != null ? ` · ${d.newPerDay} neue/Tag` : '') + (d.order && d.order !== 'date-asc' ? ` · ${d.order === 'random' ? 'zufällig' : 'neueste zuerst'}` : '') }));
   if (fixedCount) entries.push({ key: FIXED, title: st.fixedName, sub: '#review/weekly · 3m · 1y …' });
 
   children.push(h('ul', { class: 'decks' }, ...entries.map((e) => {
@@ -223,7 +227,7 @@ function limitFields(cfg, st, fixedCount) {
     return h('label', { class: 'limit-field', title }, h('span', {}, label), input);
   };
   return h('div', { class: 'review-limits' },
-    field('Neue Karten pro Tag', 'newPerDay', `Pro Stapel überschreibbar: „- neu: 10“ unter dem Stapel in ${CONFIG_PATH}`),
+    field('Neue Karten pro Tag', 'newPerDay', `Pro Stapel überschreibbar: „- new: 10“ unter dem Stapel in ${CONFIG_PATH}`),
     fixedCount ? field(`${st.fixedName} pro Tag`, 'fixedPerDay', 'Die am längsten überfälligen zuerst') : null);
 }
 

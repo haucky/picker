@@ -257,9 +257,9 @@ export function markDone(text, iv, day) {
  * Stapel aus Review.md: jede Überschrift ist ein Stapel, darunter `tag: #a` (genau ein Tag; `tags:` geht auch,
  * dann zählt der erste) und optional Titel einzelner VLs: `vl: JJJJ-MM-TT Titel`. Alte `ohne:`-Zeilen werden
  * ignoriert (ersetzt durch den Review-Status „skip“).
- * Optional `- neu: 10`: neue Karten pro Tag in diesem Stapel (sonst `neu-pro-tag` aus der Frontmatter, Standard 5);
- * `- zufällig`: neue Karten in zufälliger Reihenfolge einführen (statt älteste VL zuerst).
- * Gibt [{ name, tag (Originalschreibweise), titles: Map Tag → VL-Titel, newPerDay? }] zurück (nur Stapel mit Tag).
+ * Optional `- new: 10`: neue Karten pro Tag in diesem Stapel (sonst `new-per-day` aus der Frontmatter, Standard 5);
+ * `- order: random | date-asc | date-desc`: Reihenfolge neuer Karten (ohne Angabe: date-asc, älteste VL zuerst).
+ * Gibt [{ name, tag (Originalschreibweise), titles: Map Tag → VL-Titel, newPerDay?, order? }] zurück (nur Stapel mit Tag).
  */
 export function parseDecks(text) {
   const decks = [];
@@ -270,9 +270,10 @@ export function parseDecks(text) {
     if (!cur) continue;
     const km = /^\s*(?:[-*+]\s+)?tags?\s*:\s*(.*)$/i.exec(line);
     if (km) { cur.tag ??= parseTags(' ' + km[1])[0] || null; continue; }
-    const nm = /^\s*(?:[-*+]\s+)?neu(?:\s+pro\s+tag)?\s*:\s*(\d+)\s*$/i.exec(line);
+    const nm = /^\s*(?:[-*+]\s+)?(?:new|neu)\s*:\s*(\d+)\s*$/i.exec(line);
     if (nm) { cur.newPerDay = +nm[1]; continue; }
-    if (/^\s*(?:[-*+]\s+)?(?:zufällig|zufaellig|random|(?:neu|reihenfolge)\s*:\s*(?:zufällig|zufaellig|random))\s*$/i.test(line)) { cur.random = true; continue; }
+    const om = /^\s*(?:[-*+]\s+)?order\s*:\s*(random|date-asc|date-desc)\s*$/i.exec(line);
+    if (om) { cur.order = om[1].toLowerCase(); continue; }
     const vm = VL_LINE_RE.exec(line);
     const day = vm && isoToDay(vm[1]);
     if (day != null && vm[2].trim()) cur.titles.set(day, vm[2].trim());
@@ -296,22 +297,25 @@ export function tagFromName(name) {
 
 /* Einstellungen in der Frontmatter von Review.md (alle optional) */
 export const DEFAULTS = { newPerDay: 5, fixedPerDay: 5, fixedName: 'Feste Intervalle' };
-const SETTING_KEYS = { newPerDay: 'neu-pro-tag', fixedPerDay: 'intervalle-pro-tag', fixedName: 'intervalle-name' };
+const SETTING_KEYS = { newPerDay: 'new-per-day', fixedPerDay: 'fixed-per-day', fixedName: 'fixed-name' };
+// kurzzeitig deutsch geschrieben: wird noch gelesen und beim nächsten Speichern ersetzt
+const OLD_KEYS = { newPerDay: 'neu-pro-tag', fixedPerDay: 'intervalle-pro-tag', fixedName: 'intervalle-name' };
 
 /** { newPerDay, fixedPerDay, fixedName } aus der Frontmatter von Review.md, sonst die Standardwerte. */
 export function reviewSettings(text) {
   const fm = parseFrontmatter(text || '');
-  const num = (k, d) => { const v = parseInt(fm[SETTING_KEYS[k]], 10); return v >= 0 ? v : d; };
+  const get = (k) => fm[SETTING_KEYS[k]] ?? fm[OLD_KEYS[k]];
+  const num = (k, d) => { const v = parseInt(get(k), 10); return v >= 0 ? v : d; };
   return {
     newPerDay: num('newPerDay', DEFAULTS.newPerDay),
     fixedPerDay: num('fixedPerDay', DEFAULTS.fixedPerDay),
-    fixedName: (fm[SETTING_KEYS.fixedName] || '').trim() || DEFAULTS.fixedName,
+    fixedName: (get('fixedName') || '').trim() || DEFAULTS.fixedName,
   };
 }
 
 /** Eine Einstellung in die Frontmatter von Review.md schreiben (Standardwert → Feld weg). */
 export function setReviewSetting(text, key, value) {
-  return setFrontmatterFields(text, { [SETTING_KEYS[key]]: value === DEFAULTS[key] ? null : String(value) });
+  return setFrontmatterFields(text, { [OLD_KEYS[key]]: null, [SETTING_KEYS[key]]: value === DEFAULTS[key] ? null : String(value) });
 }
 
 const VL_LINE_RE = /^\s*(?:[-*+]\s+)?vl\s*:\s*(\d{4}-\d{2}-\d{2})\s+(.*)$/i;

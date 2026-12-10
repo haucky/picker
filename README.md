@@ -190,20 +190,21 @@ Notizen ohne diese Felder sind „neu“; die Felder werden beim ersten Bewerten
 - **Erledigt mit Auswahl:** Unter „✅ Erledigt – wieder:“ stehen täglich, wöchentlich, 1/2/3 Monate und jährlich (jeweils mit dem nächsten Datum); das bisherige Intervall ist hervorgehoben (ist es ein anderes, z. B. 2 Wochen, steht es zusätzlich vorne). Antippen setzt `#reviewed/…` auf heute und den `#review/…`-Tag auf das gewählte Intervall (für 1 Tag/Woche/Monat/Jahr als `daily`/`weekly`/`monthly`/`yearly`, sonst z. B. `3m`).
 - **Intervall ändern, ohne zu erledigen:** Auf der Karte das Intervall (📅 monatlich ✎) antippen: Chips für 1 T, 1/2 W, 1/2/3/6 M, 1/2 J oder frei „alle N Tage/Wochen/Monate/Jahre“. Ersetzt sofort den `#review/…`-Tag; beides ist rückgängig machbar. Im Editor kann man den Tag natürlich auch direkt ändern.
 
-**Tageslimits:** Fällige Karten kommen immer alle dran. **Neue Karten** nur bis zum Limit pro Tag (Standard 5), **feste Intervalle** höchstens 5 am Tag (die am längsten überfälligen zuerst; der Rest wartet bis morgen). Beides steht als Feld unten in der Review-Übersicht und landet in der Frontmatter von `Review.md`; pro Stapel überschreibt `- neu: 10` das Limit, und der Name des Eintrags „Feste Intervalle“ lässt sich ändern:
+**Tageslimits:** Fällige Karten kommen immer alle dran. **Neue Karten** nur bis zum Limit pro Tag (Standard 5), **feste Intervalle** höchstens 5 am Tag (die am längsten überfälligen zuerst; der Rest wartet bis morgen). Beides steht als Feld unten in der Review-Übersicht und landet in der Frontmatter von `Review.md`; pro Stapel überschreibt `- new: 10` das Limit, und der Name des Eintrags „Feste Intervalle“ lässt sich ändern:
 
 ```markdown
 ---
-neu-pro-tag: 5
-intervalle-pro-tag: 5
-intervalle-name: Wiederholen
+new-per-day: 5
+fixed-per-day: 5
+fixed-name: Wiederholen
 ---
 ## Analysis I
 - tag: #uni/ana1
-- neu: 10
+- new: 10
+- order: random
 ```
 
-Neue Karten kommen normalerweise in Lernreihenfolge (älteste VL zuerst, innerhalb einer VL wie im Study-Editor). Mit der Zeile `- zufällig` unter einem Stapel werden sie stattdessen gemischt eingeführt – pro Tag fest, damit Übersicht, Sitzung und „+5“ zusammenpassen.
+Reihenfolge neuer Karten pro Stapel mit `- order:` – `date-asc` (Standard, auch ohne Angabe: älteste VL zuerst), `date-desc` (neueste VL zuerst) oder `random` (gemischt, pro Tag fest, damit Übersicht, Sitzung und „+5“ zusammenpassen). Innerhalb einer VL gilt die Reihenfolge aus dem Study-Editor.
 
 Gezählt wird, was heute schon gelernt wurde – auf allen Geräten gleich: Beim ersten Bewerten einer neuen Karte kommt `sr-start: JJJJ-MM-TT` in die Frontmatter (⟲ Neu lernen entfernt es wieder), bei festen Intervallen zählt `#reviewed/` von heute. Die Übersicht zeigt „5 neu · 3 warten“. Ist ein Stapel durch, holt **+5** (in der Übersicht) bzw. **+5 weitere lernen** (am Ende der Sitzung) heute fünf weitere dazu – beliebig oft; das gilt nur heute und nur auf diesem Gerät. Bei „Alle“ hält jeder Stapel sein eigenes Limit ein.
 
