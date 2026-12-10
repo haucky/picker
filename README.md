@@ -203,6 +203,8 @@ intervalle-name: Wiederholen
 - neu: 10
 ```
 
+Neue Karten kommen normalerweise in Lernreihenfolge (älteste VL zuerst, innerhalb einer VL wie im Study-Editor). Mit der Zeile `- zufällig` unter einem Stapel werden sie stattdessen gemischt eingeführt – pro Tag fest, damit Übersicht, Sitzung und „+5“ zusammenpassen.
+
 Gezählt wird, was heute schon gelernt wurde – auf allen Geräten gleich: Beim ersten Bewerten einer neuen Karte kommt `sr-start: JJJJ-MM-TT` in die Frontmatter (⟲ Neu lernen entfernt es wieder), bei festen Intervallen zählt `#reviewed/` von heute. Die Übersicht zeigt „5 neu · 3 warten“. Ist ein Stapel durch, holt **+5** (in der Übersicht) bzw. **+5 weitere lernen** (am Ende der Sitzung) heute fünf weitere dazu – beliebig oft; das gilt nur heute und nur auf diesem Gerät. Bei „Alle“ hält jeder Stapel sein eigenes Limit ein.
 
 **Ablauf:** Übersicht mit „Alle“, je einem Eintrag pro Stapel und „Feste Intervalle“ (fällig / neu / warten). Pro Karte:

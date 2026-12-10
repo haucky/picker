@@ -89,7 +89,7 @@ function plan(key, cards, ds = decks()) {
   let bonus = key === ALL ? more[ALL] || 0 : 0; // „+5“ bei „Alle“: für alles, was über den Limits liegt
   const queue = [];
   let waiting = 0;
-  for (const c of queueOf(cardsFor(key, cards))) {
+  for (const c of queueOf(cardsFor(key, cards), ds)) {
     if (c.kind === 'sr' && !c.isNew) { queue.push(c); continue; }
     let ok;
     if (c.kind === 'fixed') { ok = fixedLeft > 0; if (ok) fixedLeft--; } else {
@@ -114,14 +114,25 @@ const isDue = (c) => !c.isNew && c.overdue >= 0;
  * Fällige zuerst (am längsten überfällig oben), danach neue Karten: älteste Notiz (VL) zuerst,
  * innerhalb eines Datums in der Reihenfolge aus dem Study-Editor (study-order).
  */
-function queueOf(cards) {
+function queueOf(cards, ds = []) {
   const time = (c) => { const n = core.get(c.path); return n ? n.date ?? n.mtime : 0; };
   const order = (c) => { const n = core.get(c.path); return n ? studyOrder(n.text) : Infinity; };
   const due = cards.filter(isDue).sort((a, b) => b.overdue - a.overdue || a.path.localeCompare(b.path, 'de'));
-  const fresh = cards.filter((c) => c.isNew).map((c) => ({ c, t: time(c), o: order(c) }))
-    .sort((a, b) => a.t - b.t || (a.o - b.o || 0) || a.c.path.localeCompare(b.c.path, 'de'))
+  // Stapel mit „- zufällig“: neue Karten gemischt – pro Tag fest (Übersicht, Sitzung und „+5“ passen zusammen)
+  const random = (c) => c.decks.some((i) => ds[i]?.random);
+  const day = today();
+  const fresh = cards.filter((c) => c.isNew).map((c) => ({ c, r: random(c), t: time(c), o: order(c), x: random(c) ? mix(c.path + '|' + day) : 0 }))
+    .sort((a, b) => a.r - b.r || (a.r ? a.x - b.x : a.t - b.t || (a.o - b.o || 0)) || a.c.path.localeCompare(b.c.path, 'de'))
     .map((x) => x.c);
   return [...due, ...fresh];
+}
+
+/** Gleichmäßig verteilte Zahl aus einem Text (FNV-1a) – feste „Zufalls“-Reihenfolge pro Tag. */
+function mix(str) {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < str.length; i++) h = Math.imul(h ^ str.charCodeAt(i), 0x01000193);
+  h ^= h >>> 15; h = Math.imul(h, 0x2c1b3c6d); h ^= h >>> 12;
+  return h >>> 0;
 }
 
 /* ---------- Übersicht ---------- */
@@ -144,7 +155,7 @@ function renderOverview() {
   const st = settings();
   const fixedCount = cards.filter((c) => c.kind === 'fixed').length;
   entries.push({ key: ALL, title: 'Alle' });
-  ds.forEach((d, i) => entries.push({ key: i, title: d.name, sub: '#' + d.tag + (d.newPerDay != null ? ` · ${d.newPerDay} neue/Tag` : '') }));
+  ds.forEach((d, i) => entries.push({ key: i, title: d.name, sub: '#' + d.tag + (d.newPerDay != null ? ` · ${d.newPerDay} neue/Tag` : '') + (d.random ? ' · zufällig' : '') }));
   if (fixedCount) entries.push({ key: FIXED, title: st.fixedName, sub: '#review/weekly · 3m · 1y …' });
 
   children.push(h('ul', { class: 'decks' }, ...entries.map((e) => {

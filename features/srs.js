@@ -257,7 +257,8 @@ export function markDone(text, iv, day) {
  * Stapel aus Review.md: jede Überschrift ist ein Stapel, darunter `tag: #a` (genau ein Tag; `tags:` geht auch,
  * dann zählt der erste) und optional Titel einzelner VLs: `vl: JJJJ-MM-TT Titel`. Alte `ohne:`-Zeilen werden
  * ignoriert (ersetzt durch den Review-Status „skip“).
- * Optional `- neu: 10`: neue Karten pro Tag in diesem Stapel (sonst `neu-pro-tag` aus der Frontmatter, Standard 5).
+ * Optional `- neu: 10`: neue Karten pro Tag in diesem Stapel (sonst `neu-pro-tag` aus der Frontmatter, Standard 5);
+ * `- zufällig`: neue Karten in zufälliger Reihenfolge einführen (statt älteste VL zuerst).
  * Gibt [{ name, tag (Originalschreibweise), titles: Map Tag → VL-Titel, newPerDay? }] zurück (nur Stapel mit Tag).
  */
 export function parseDecks(text) {
@@ -271,6 +272,7 @@ export function parseDecks(text) {
     if (km) { cur.tag ??= parseTags(' ' + km[1])[0] || null; continue; }
     const nm = /^\s*(?:[-*+]\s+)?neu(?:\s+pro\s+tag)?\s*:\s*(\d+)\s*$/i.exec(line);
     if (nm) { cur.newPerDay = +nm[1]; continue; }
+    if (/^\s*(?:[-*+]\s+)?(?:zufällig|zufaellig|random|(?:neu|reihenfolge)\s*:\s*(?:zufällig|zufaellig|random))\s*$/i.test(line)) { cur.random = true; continue; }
     const vm = VL_LINE_RE.exec(line);
     const day = vm && isoToDay(vm[1]);
     if (day != null && vm[2].trim()) cur.titles.set(day, vm[2].trim());
