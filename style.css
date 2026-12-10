@@ -280,6 +280,12 @@ mark { background: var(--mark); color: inherit; border-radius: 3px; }
 .deck-counts { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; font-size: .85rem; white-space: nowrap; }
 .deck-counts .due { color: var(--orange); font-weight: 600; }
 .deck-counts .new { color: var(--accent); }
+.deck-row { display: flex; align-items: center; gap: 8px; border-bottom: 1px solid var(--line); }
+.deck-row .deck { border-bottom: 0; }
+.deck-more { flex: 0 0 auto; }
+.review-limits { display: flex; flex-wrap: wrap; gap: 8px 20px; color: var(--muted); font-size: .85rem; }
+.limit-field { display: flex; align-items: center; gap: 8px; }
+.limit-num { width: 4.5em; padding: 4px 6px; font: inherit; color: var(--text); background: var(--surface); border: 1px solid var(--line); border-radius: 8px; }
 .muted { color: var(--muted); }
 .review-overview, .review-session { display: flex; flex-direction: column; gap: 12px; }
 .review-overview .link { align-self: flex-start; }
@@ -337,6 +343,7 @@ mark { background: var(--mark); color: inherit; border-radius: 3px; }
 .rate.hard { border-color: var(--red); color: var(--red); }
 .rate.good { border-color: var(--accent); color: var(--accent); }
 .rate.easy { border-color: var(--green); color: var(--green); }
+.rate.again { border-color: var(--line); color: var(--muted); flex: .8; }
 .done-choices { flex-direction: column; gap: 6px; }
 .done-title { color: var(--muted); font-size: .85rem; text-align: center; }
 .done-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
@@ -1287,3 +1294,8 @@ body.tb-auto .toast { z-index: 27; }
 .tx-pbtn:hover { background: var(--surface); }
 .tx-keep-q { color: var(--text); font-weight: 600; }
 .tx-sec { margin: 14px 0 6px; padding-top: 8px; border-top: 1px solid var(--line); color: var(--muted); font-size: .7rem; letter-spacing: .04em; text-transform: uppercase; }
+.study-config { display: flex; flex-wrap: wrap; gap: 4px 20px; }
+.new-deck { display: flex; flex-direction: column; gap: 8px; padding: 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
+.new-deck input { font: inherit; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--text); }
+.new-deck .nd-msg { font-size: .8rem; }
+.new-deck .btn-row { display: flex; gap: 8px; justify-content: flex-end; }

@@ -8,6 +8,7 @@ import {
   formatInterval, setReviewed, seedDay, splitAnswers, appendAnswer, cardBody, today, isConfig,
   setReviewState, expectedItems, fixedInterval, reviewedDay, setFixedInterval, markDone, addInterval,
   formatFixed, formatIntervalShort, sameInterval, intervalTag, dayToGerman, setCardBack, resetLearning,
+  reviewSettings, setReviewSetting,
 } from './srs.js';
 import { studyOrder, dayOfNote } from './studydoc.js';
 import { openReviewAI, sheetOpen } from './reviewai.js';
@@ -19,6 +20,7 @@ import { checkTitle, affectedNotes, renameNote } from './rename.js';
 import { createSteps, withTimeout } from './backup.js';
 
 const RESPONSE_LABEL = { hard: 'Schwer', good: 'Gut', easy: 'Leicht' };
+const MORE = 5; // „+5 weitere“
 // Auswahl beim Erledigen fester Intervalle; die gewählte wird zum neuen Intervall der Notiz.
 const DONE_CHOICES = [[1, 'd'], [1, 'w'], [1, 'm'], [2, 'm'], [3, 'm'], [1, 'y']].map(([n, unit]) => ({ n, unit }));
 const INTERVAL_PRESETS = [[1, 'd'], [1, 'w'], [2, 'w'], [1, 'm'], [2, 'm'], [3, 'm'], [6, 'm'], [1, 'y'], [2, 'y']]
@@ -52,6 +54,52 @@ function configNote() {
 function decks() {
   const cfg = configNote();
   return cfg ? parseDecks(cfg.text) : [];
+}
+
+const settings = () => reviewSettings(configNote()?.text);
+
+/* „+5 weitere“ für heute (nur auf diesem Gerät): { day, more: { Schlüssel: Anzahl } } */
+const extraKey = (key, ds) => (key === ALL || key === FIXED ? key : 'deck:' + ds[key]?.name);
+function extras(day = today()) {
+  try {
+    const x = JSON.parse(localStorage.getItem('review-more') || 'null');
+    return x && x.day === day ? x.more : {};
+  } catch { return {}; }
+}
+function addExtra(key, ds) {
+  const day = today();
+  const more = extras(day);
+  const k = extraKey(key, ds);
+  more[k] = (more[k] || 0) + MORE;
+  localStorage.setItem('review-more', JSON.stringify({ day, more }));
+}
+
+/**
+ * Was heute in einer Sitzung `key` drankommt: alle fälligen SR-Karten; neue Karten nur bis zum Tageslimit ihres
+ * Stapels (`- neu: N` in Review.md, sonst neu-pro-tag, Standard 5); feste Intervalle bis intervalle-pro-tag
+ * (Standard 5, die am längsten überfälligen zuerst). Heute schon Gelernte/Erledigte zählen mit (sr-start bzw.
+ * #reviewed/heute), „+5 weitere“ erhöht das Limit für heute. Gibt { queue, waiting } zurück.
+ */
+function plan(key, cards, ds = decks()) {
+  const st = settings();
+  const more = extras();
+  const left = ds.map((d, i) => Math.max(0, (d.newPerDay ?? st.newPerDay) + (more[extraKey(i, ds)] || 0)
+    - cards.filter((c) => c.kind === 'sr' && c.startedToday && c.decks.includes(i)).length));
+  let fixedLeft = Math.max(0, st.fixedPerDay + (more[FIXED] || 0) - cards.filter((c) => c.kind === 'fixed' && c.doneToday).length);
+  let bonus = key === ALL ? more[ALL] || 0 : 0; // „+5“ bei „Alle“: für alles, was über den Limits liegt
+  const queue = [];
+  let waiting = 0;
+  for (const c of queueOf(cardsFor(key, cards))) {
+    if (c.kind === 'sr' && !c.isNew) { queue.push(c); continue; }
+    let ok;
+    if (c.kind === 'fixed') { ok = fixedLeft > 0; if (ok) fixedLeft--; } else {
+      ok = (key === ALL ? c.decks : [key]).some((i) => left[i] > 0);
+      if (ok) for (const i of c.decks) left[i] = Math.max(0, left[i] - 1);
+    }
+    if (!ok && bonus > 0) { bonus--; ok = true; }
+    if (ok) queue.push(c); else waiting++;
+  }
+  return { queue, waiting };
 }
 
 function cardsFor(key, cards) {
@@ -93,18 +141,19 @@ function renderOverview() {
   }
 
   const entries = [];
+  const st = settings();
   const fixedCount = cards.filter((c) => c.kind === 'fixed').length;
   entries.push({ key: ALL, title: 'Alle' });
-  ds.forEach((d, i) => entries.push({ key: i, title: d.name, sub: '#' + d.tag }));
-  if (fixedCount) entries.push({ key: FIXED, title: 'Feste Intervalle', sub: '#review/weekly · 3m · 1y …' });
+  ds.forEach((d, i) => entries.push({ key: i, title: d.name, sub: '#' + d.tag + (d.newPerDay != null ? ` · ${d.newPerDay} neue/Tag` : '') }));
+  if (fixedCount) entries.push({ key: FIXED, title: st.fixedName, sub: '#review/weekly · 3m · 1y …' });
 
   children.push(h('ul', { class: 'decks' }, ...entries.map((e) => {
-    const cs = cardsFor(e.key, cards);
-    const due = cs.filter(isDue).length;
-    const fresh = cs.filter((c) => c.isNew).length;
-    const tomorrow = cs.filter((c) => !c.isNew && c.overdue === -1).length;
-    const empty = !due && !fresh;
-    return h('li', {}, h('button', {
+    const { queue, waiting } = plan(e.key, cards, ds);
+    const due = queue.filter((c) => !c.isNew).length;
+    const fresh = queue.filter((c) => c.isNew).length;
+    const tomorrow = cardsFor(e.key, cards).filter((c) => !c.isNew && c.overdue === -1).length;
+    const empty = !queue.length;
+    return h('li', { class: 'deck-row' }, h('button', {
       type: 'button', class: 'deck' + (empty ? ' done' : ''), disabled: empty,
       onclick: () => startSession(e.key, e.title),
     },
@@ -114,8 +163,13 @@ function renderOverview() {
     h('div', { class: 'deck-counts' },
       empty ? h('span', { class: 'muted' }, tomorrow ? `morgen ${tomorrow}` : '✓') : null,
       due ? h('span', { class: 'due' }, `${due} fällig`) : null,
-      fresh ? h('span', { class: 'new' }, `${fresh} neu`) : null)));
+      fresh ? h('span', { class: 'new' }, `${fresh} neu`) : null,
+      waiting ? h('span', { class: 'muted' }, `${waiting} warten`) : null)),
+    empty && waiting ? h('button', { type: 'button', class: 'btn small deck-more', title: `Heute ${MORE} weitere lernen`,
+      onclick: () => { addExtra(e.key, ds); renderOverview(); } }, `+${MORE}`) : null);
   })));
+
+  if (cfg) children.push(limitFields(cfg, st, fixedCount));
 
   const unseeded = cards.filter((c) => c.unseeded);
   if (unseeded.length) {
@@ -140,6 +194,26 @@ function renderOverview() {
   }
 
   overviewView.show(children);
+}
+
+/** Felder „Neue Karten pro Tag“ und „Feste Intervalle pro Tag“ – schreiben in die Frontmatter von Review.md. */
+function limitFields(cfg, st, fixedCount) {
+  const field = (label, key, title) => {
+    const input = h('input', { type: 'number', min: 0, max: 999, value: st[key], class: 'limit-num', 'aria-label': label });
+    input.addEventListener('change', async () => {
+      const n = Math.round(+input.value);
+      if (!(n >= 0 && n <= 999)) { input.value = st[key]; return; }
+      try {
+        await core.update(cfg.path, (text) => setReviewSetting(text, key, n));
+      } catch (err) {
+        ui.toast('Speichern fehlgeschlagen: ' + err.message, 4000);
+      }
+    });
+    return h('label', { class: 'limit-field', title }, h('span', {}, label), input);
+  };
+  return h('div', { class: 'review-limits' },
+    field('Neue Karten pro Tag', 'newPerDay', `Pro Stapel überschreibbar: „- neu: 10“ unter dem Stapel in ${CONFIG_PATH}`),
+    fixedCount ? field(`${st.fixedName} pro Tag`, 'fixedPerDay', 'Die am längsten überfälligen zuerst') : null);
 }
 
 async function createConfig() {
@@ -227,14 +301,25 @@ function saveState() {
 
 async function startSession(key, title) {
   if (pendingWrites) await writesIdle(); // sonst käme eine gerade bewertete Karte noch einmal
-  const cards = cardsFor(key, buildCards(core.list(), decks(), today()));
-  const queue = queueOf(cards);
+  const { queue } = plan(key, buildCards(core.list(), decks(), today()));
   if (!queue.length) return;
   session = { key, title, queue, index: 0, revealed: false, answering: false, editingInterval: false, renaming: false, history: [], rated: 0 };
   overviewEl.hidden = true;
   sessionEl.hidden = false;
   history.pushState({ review: true }, '');
   window.scrollTo(0, 0);
+  renderCard();
+}
+
+/** „+5 weitere“ am Ende einer Sitzung: Limit für heute erhöhen und die nächsten Karten anhängen. */
+async function more() {
+  if (!session || busy) return;
+  await writesIdle(); // gerade Bewertete zählen schon (sr-start / #reviewed)
+  addExtra(session.key, decks());
+  const have = new Set(session.queue.map((c) => c.path));
+  const add = plan(session.key, buildCards(core.list(), decks(), today())).queue.filter((c) => !have.has(c.path));
+  if (!add.length) { ui.toast('Keine weiteren Karten'); renderCard(); return; }
+  session.queue.push(...add);
   renderCard();
 }
 
@@ -276,6 +361,7 @@ function badge(card) {
       }, `📅 ${formatFixed(card.interval)} ✎`),
       ' · ' + status);
   }
+  if (card.practice) return h('div', { class: 'card-badge' }, '🔁 nochmal – gewusst?');
   const text = card.isNew ? '✨ neu' : card.overdue > 0 ? overdueText(card.overdue) : '🔔 heute fällig';
   return h('div', { class: 'card-badge' }, text);
 }
@@ -336,11 +422,14 @@ function renderCard() {
       onclick: (e) => openAI(e.currentTarget.getBoundingClientRect()) }, '✦') : null);
 
   if (!card) {
+    const waiting = plan(session.key, buildCards(core.list(), decks(), today())).waiting;
     sessionEl.replaceChildren(header,
       h('div', { class: 'card-done' },
         h('p', { class: 'card-front' }, '🎉 Geschafft'),
-        h('p', { class: 'hint' }, `${session.rated} Notiz${session.rated === 1 ? '' : 'en'} wiederholt.`),
-        h('button', { type: 'button', class: 'btn', onclick: leave }, 'Zurück zur Übersicht')),
+        h('p', { class: 'hint' }, `${session.rated} Notiz${session.rated === 1 ? '' : 'en'} wiederholt.` +
+          (waiting ? ` ${waiting} warten noch.` : '')),
+        waiting ? h('button', { type: 'button', class: 'btn', onclick: more }, `+${MORE} weitere lernen`) : null,
+        h('button', { type: 'button', class: waiting ? 'link' : 'btn', onclick: leave }, 'Zurück zur Übersicht')),
       actions(null));
     saveState();
     return;
@@ -623,13 +712,22 @@ function ratingRow(card, note) {
           title: '#review/' + intervalTag(iv), onclick: () => rate('done', iv),
         }, doneLabel(iv), h('small', {}, dayToGerman(addInterval(day, iv)))))));
   }
+  if (card.practice) {
+    return h('div', { class: 'ratings' },
+      h('button', { type: 'button', class: 'rate again', onclick: again, title: 'Taste N' }, 'Nochmal', h('small', {}, 'ans Ende')),
+      h('button', { type: 'button', class: 'rate good', onclick: practiced, title: 'Enter' }, 'Gewusst ✓', h('small', {}, 'weiter')));
+  }
   const st = srState(note.text);
   const dd = dueDateCounts(core.list(), day, note.path);
-  return h('div', { class: 'ratings' }, ...RESPONSES.map((r) => {
-    const next = nextState(st, r, day, { ...dd });
-    return h('button', { type: 'button', class: 'rate ' + r, onclick: () => rate(r) },
-      RESPONSE_LABEL[r], h('small', {}, formatInterval(next.due - day)));
-  }));
+  return h('div', { class: 'ratings' },
+    h('button', { type: 'button', class: 'rate again', onclick: again,
+      title: 'Nicht gewusst: zählt wie „Schwer“ und kommt am Ende dieser Sitzung noch einmal (Taste N)' },
+    'Nochmal', h('small', {}, 'heute')),
+    ...RESPONSES.map((r) => {
+      const next = nextState(st, r, day, { ...dd });
+      return h('button', { type: 'button', class: 'rate ' + r, onclick: () => rate(r) },
+        RESPONSE_LABEL[r], h('small', {}, formatInterval(next.due - day)));
+    }));
 }
 
 /** Feste Auswahl, dazu das aktuelle Intervall, falls es nicht dabei ist (z. B. 2 Wochen). */
@@ -673,20 +771,48 @@ function skip() {
 }
 
 let busy = false;
-/** Bewertung; bei festem Intervall `response` = 'done' und `iv` = gewähltes Intervall (ohne = bisheriges). */
-function rate(response, iv) {
+/** Bewertung speichern; bei festem Intervall `response` = 'done' und `iv` = gewähltes Intervall (ohne = bisheriges). */
+function write(response, iv) {
   const card = current();
-  if (!card || busy) return;
+  if (!card || busy) return null;
   const day = today();
   const fn = card.kind === 'fixed'
     // Intervall aus der aktuellen Datei (kann inzwischen im Editor geändert worden sein)
     ? (text) => markDone(text, iv || fixedInterval(parseTags(text)) || card.interval, day)
-    : (text) => writeState(text, nextState(srState(text), response, day, dueDateCounts(core.list(), day, card.path)));
+    : (text) => writeState(text, nextState(srState(text), response, day, dueDateCounts(core.list(), day, card.path)), day);
   const entry = { path: card.path, index: session.index, rated: true };
   session.history.push(entry);
   session.rated++;
   queueWrite(entry, fn, core.get(card.path)?.title ?? card.path); // im Hintergrund – nicht darauf warten
+  return entry;
+}
+
+function rate(response, iv) {
+  if (write(response, iv)) advance();
+}
+
+/** Nicht gewusst: wie „Schwer“ speichern (beim ersten Mal) und die Karte ans Ende der Sitzung hängen. */
+function again() {
+  const card = current();
+  if (!card || busy || card.kind !== 'sr') return;
+  const copy = { ...card, practice: true, isNew: false };
+  const entry = card.practice ? { path: card.path, index: session.index, local: true } : write('hard');
+  if (!entry) return;
+  if (card.practice) session.history.push(entry);
+  entry.requeued = copy;
+  session.queue.push(copy);
   advance();
+}
+
+/** Wiederholung in der Sitzung gewusst: nichts speichern (bewertet wurde beim ersten Mal), weiter. */
+function practiced() {
+  if (current()?.practice) advance();
+}
+
+/** Karte, die „Nochmal“ ans Ende gehängt hat, wieder herausnehmen (Rückgängig). */
+function unqueue(entry) {
+  const k = entry.requeued ? session.queue.indexOf(entry.requeued) : -1;
+  if (k > entry.index) session.queue.splice(k, 1);
 }
 
 /** Fälligkeit einer Karte mit festem Intervall aus dem (neuen) Text. */
@@ -749,6 +875,14 @@ function retire() {
 async function undo() {
   const last = session.history.at(-1);
   if (!last || busy) return;
+  if (last.local) { // „Nochmal“ bei einer Wiederholung: nichts gespeichert
+    session.history.pop();
+    unqueue(last);
+    session.index = last.index;
+    session.revealed = true;
+    renderCard();
+    return;
+  }
   busy = true;
   let changed = false;
   try {
@@ -758,6 +892,7 @@ async function undo() {
       saveState();
       session.history.pop();
       if (last.rated) session.rated--;
+      unqueue(last);
       session.index = last.index;
       session.revealed = last.rated;
       session.answering = session.editingInterval = session.renaming = false;
@@ -773,6 +908,7 @@ async function undo() {
       ui.toast('Datei wurde inzwischen geändert – nicht rückgängig gemacht.', 4000);
     } else {
       if (last.rated) session.rated--;
+      unqueue(last);
       session.index = last.index;
       session.revealed = last.revealed ?? last.rated;
       session.answering = false;
@@ -830,7 +966,7 @@ export default {
       }
     });
 
-    // Tastatur (Laptop): Leertaste = zeigen, 1/2/3 = Schwer/Gut/Leicht, Enter = Erledigt (bisheriges Intervall),
+    // Tastatur (Laptop): Leertaste = zeigen, N = Nochmal, 1/2/3 = Schwer/Gut/Leicht, Enter = Erledigt (bisheriges Intervall),
     // 1–7 = Erledigt mit Intervall aus der Auswahl, u = rückgängig
     document.addEventListener('keydown', (e) => {
       if (!session || root.hidden || sessionEl.hidden || e.ctrlKey || e.metaKey || e.altKey || sheetOpen()) return;
@@ -847,6 +983,8 @@ export default {
         const iv = doneChoices(card.interval)[+e.key - 1];
         if (iv) rate('done', iv);
       }
+      if (card.kind === 'sr' && (e.key === 'n' || e.key === 'N')) { again(); return; }
+      if (card.practice) { if (e.key === 'Enter' || e.key === '2') { e.preventDefault(); practiced(); } return; }
       if (card.kind === 'sr' && /^[123]$/.test(e.key)) rate(RESPONSES[+e.key - 1]);
     });
   },

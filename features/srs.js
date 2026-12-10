@@ -79,6 +79,9 @@ export function schedule(response, interval, ease, delay, dueDates, s = SETTINGS
   return { interval, ease };
 }
 
+// Tag, an dem eine Karte zum ersten Mal bewertet wurde (zählt fürs Tageslimit neuer Karten, auf allen Geräten gleich)
+export const START_FIELD = 'sr-start';
+
 /** SR-Felder aus der Frontmatter: { due (Tag), interval, ease } oder null für eine neue Karte. */
 export function srState(text) {
   const fm = parseFrontmatter(text);
@@ -95,7 +98,7 @@ export function srState(text) {
  */
 export function resetLearning(text) {
   const st = reviewState(text);
-  const out = setFrontmatterFields(text, { 'sr-due': null, 'sr-interval': null, 'sr-ease': null });
+  const out = setFrontmatterFields(text, { 'sr-due': null, 'sr-interval': null, 'sr-ease': null, [START_FIELD]: null });
   return setReviewState(out, st === 'open' ? 'ready' : st);
 }
 
@@ -108,9 +111,11 @@ export function nextState(state, response, day, dueDates) {
   return { due: day + Math.max(1, Math.round(r.interval)), interval: r.interval, ease: r.ease };
 }
 
-/** Schreibt den Stand wie das Plugin in die Frontmatter. */
-export function writeState(text, st) {
+/** Schreibt den Stand wie das Plugin in die Frontmatter; beim ersten Bewerten dazu `sr-start` (Tageslimit neuer Karten). */
+export function writeState(text, st, day) {
+  const first = day != null && !srState(text) && !parseFrontmatter(text)[START_FIELD];
   return setFrontmatterFields(text, {
+    ...(first ? { [START_FIELD]: dayToIso(day) } : {}),
     'sr-due': dayToIso(st.due),
     'sr-interval': String(st.interval),
     'sr-ease': String(st.ease),
@@ -252,7 +257,8 @@ export function markDone(text, iv, day) {
  * Stapel aus Review.md: jede Überschrift ist ein Stapel, darunter `tag: #a` (genau ein Tag; `tags:` geht auch,
  * dann zählt der erste) und optional Titel einzelner VLs: `vl: JJJJ-MM-TT Titel`. Alte `ohne:`-Zeilen werden
  * ignoriert (ersetzt durch den Review-Status „skip“).
- * Gibt [{ name, tag (Originalschreibweise), titles: Map Tag → VL-Titel }] zurück (nur Stapel mit Tag).
+ * Optional `- neu: 10`: neue Karten pro Tag in diesem Stapel (sonst `neu-pro-tag` aus der Frontmatter, Standard 5).
+ * Gibt [{ name, tag (Originalschreibweise), titles: Map Tag → VL-Titel, newPerDay? }] zurück (nur Stapel mit Tag).
  */
 export function parseDecks(text) {
   const decks = [];
@@ -263,11 +269,47 @@ export function parseDecks(text) {
     if (!cur) continue;
     const km = /^\s*(?:[-*+]\s+)?tags?\s*:\s*(.*)$/i.exec(line);
     if (km) { cur.tag ??= parseTags(' ' + km[1])[0] || null; continue; }
+    const nm = /^\s*(?:[-*+]\s+)?neu(?:\s+pro\s+tag)?\s*:\s*(\d+)\s*$/i.exec(line);
+    if (nm) { cur.newPerDay = +nm[1]; continue; }
     const vm = VL_LINE_RE.exec(line);
     const day = vm && isoToDay(vm[1]);
     if (day != null && vm[2].trim()) cur.titles.set(day, vm[2].trim());
   }
   return decks.filter((d) => d.tag);
+}
+
+/** Neues Fach (Stapel) ans Ende von Review.md: `## Name` und `- tag: #tag`. */
+export function addDeck(text, name, tag) {
+  const nl = text.includes('\r\n') ? '\r\n' : '\n';
+  const base = text.replace(/\s+$/, '');
+  return (base ? base + nl + nl : '') + `## ${name}${nl}- tag: #${tag.replace(/^#/, '')}${nl}`;
+}
+
+/** Tag-Vorschlag aus dem Fachnamen: „Datenbanken WS26“ → uni/datenbanken-ws26. */
+export function tagFromName(name) {
+  const slug = name.toLowerCase().replace(/ä/g, 'ae').replace(/ö/g, 'oe').replace(/ü/g, 'ue').replace(/ß/g, 'ss')
+    .replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+  return slug ? 'uni/' + slug : '';
+}
+
+/* Einstellungen in der Frontmatter von Review.md (alle optional) */
+export const DEFAULTS = { newPerDay: 5, fixedPerDay: 5, fixedName: 'Feste Intervalle' };
+const SETTING_KEYS = { newPerDay: 'neu-pro-tag', fixedPerDay: 'intervalle-pro-tag', fixedName: 'intervalle-name' };
+
+/** { newPerDay, fixedPerDay, fixedName } aus der Frontmatter von Review.md, sonst die Standardwerte. */
+export function reviewSettings(text) {
+  const fm = parseFrontmatter(text || '');
+  const num = (k, d) => { const v = parseInt(fm[SETTING_KEYS[k]], 10); return v >= 0 ? v : d; };
+  return {
+    newPerDay: num('newPerDay', DEFAULTS.newPerDay),
+    fixedPerDay: num('fixedPerDay', DEFAULTS.fixedPerDay),
+    fixedName: (fm[SETTING_KEYS.fixedName] || '').trim() || DEFAULTS.fixedName,
+  };
+}
+
+/** Eine Einstellung in die Frontmatter von Review.md schreiben (Standardwert → Feld weg). */
+export function setReviewSetting(text, key, value) {
+  return setFrontmatterFields(text, { [SETTING_KEYS[key]]: value === DEFAULTS[key] ? null : String(value) });
 }
 
 const VL_LINE_RE = /^\s*(?:[-*+]\s+)?vl\s*:\s*(\d{4}-\d{2}-\d{2})\s+(.*)$/i;
@@ -347,7 +389,8 @@ export const isConfig = (path) => path.toLowerCase() === CONFIG_PATH.toLowerCase
  * Alle Karten am Tag `day`. Feste Intervalle haben Vorrang: eine Notiz mit #review/<intervall>
  * ist nie zusätzlich eine SR-Karte. Aus den Stapeln zählen nur Notizen mit Review-Status ready;
  * Notizen mit Status skip (aussortiert) kommen gar nicht vor – auch nicht mit festem Intervall.
- * Karte: { path, kind: 'sr'|'fixed', decks: [Index], isNew, due, overdue, interval, unseeded }
+ * Karte: { path, kind: 'sr'|'fixed', decks: [Index], isNew, due, overdue, interval, unseeded,
+ *   startedToday (sr: heute zum ersten Mal bewertet), doneToday (fest: heute erledigt) }
  */
 export function buildCards(notes, decks, day) {
   const cards = [];
@@ -359,7 +402,7 @@ export function buildCards(notes, decks, day) {
       const last = reviewedDay(n.tags);
       const due = last == null ? day : addInterval(last, iv);
       cards.push({ path: n.path, kind: 'fixed', decks: [], interval: iv, isNew: false,
-        unseeded: last == null, due, overdue: day - due });
+        unseeded: last == null, due, overdue: day - due, doneToday: last === day });
       continue;
     }
     if (reviewState(n.text) !== 'ready') continue;
@@ -368,7 +411,8 @@ export function buildCards(notes, decks, day) {
     if (!idx.length) continue;
     const st = srState(n.text);
     cards.push({ path: n.path, kind: 'sr', decks: idx, isNew: !st, due: st ? st.due : null,
-      overdue: st ? day - st.due : 0, unseeded: false });
+      overdue: st ? day - st.due : 0, unseeded: false,
+      startedToday: !!st && isoToDay(parseFrontmatter(n.text)[START_FIELD]) === day });
   }
   return cards;
 }

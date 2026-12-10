@@ -167,6 +167,8 @@ Notizen wie Karteikarten wiederholen: **Vorderseite = Dateiname**, **Rückseite 
 - tag: #uni/ana1
 ```
 
+Neue Fächer lassen sich auch in **Study** mit **+ Neues Fach** anlegen (Name und Tag; der Tag wird aus dem Namen vorgeschlagen, z. B. `#uni/datenbanken-ws26`) – das hängt den Abschnitt an `Review.md` an. Daneben öffnet **Review.md bearbeiten** die Datei im Editor (auch unten in der Review-Übersicht).
+
 Jeder Stapel hat genau einen Tag hinter `tag:` (bei `tags:` mit mehreren zählt der erste). Eine Notiz gehört zum Stapel, wenn sie diesen Tag hat (Untertags zählen mit). Abgefragt werden nur Notizen mit Review-Status *bereit* (siehe Study); offene und „nicht abfragen“ kommen nie dran. `Review.md` selbst wird nie abgefragt. (Frühere `ohne:`-Zeilen werden ignoriert.)
 
 **Spaced Repetition** wie im Obsidian-Plugin [Spaced Repetition](https://github.com/st3v3nmw/obsidian-spaced-repetition) (Notiz-Review, Algorithmus SM-2-OSR mit dessen Standardwerten: Start-Ease 250, Leicht-Bonus 1,3, Schwer halbiert den Abstand, Lastausgleich). Der Stand steht wie beim Plugin in der Frontmatter:
@@ -188,11 +190,27 @@ Notizen ohne diese Felder sind „neu“; die Felder werden beim ersten Bewerten
 - **Erledigt mit Auswahl:** Unter „✅ Erledigt – wieder:“ stehen täglich, wöchentlich, 1/2/3 Monate und jährlich (jeweils mit dem nächsten Datum); das bisherige Intervall ist hervorgehoben (ist es ein anderes, z. B. 2 Wochen, steht es zusätzlich vorne). Antippen setzt `#reviewed/…` auf heute und den `#review/…`-Tag auf das gewählte Intervall (für 1 Tag/Woche/Monat/Jahr als `daily`/`weekly`/`monthly`/`yearly`, sonst z. B. `3m`).
 - **Intervall ändern, ohne zu erledigen:** Auf der Karte das Intervall (📅 monatlich ✎) antippen: Chips für 1 T, 1/2 W, 1/2/3/6 M, 1/2 J oder frei „alle N Tage/Wochen/Monate/Jahre“. Ersetzt sofort den `#review/…`-Tag; beides ist rückgängig machbar. Im Editor kann man den Tag natürlich auch direkt ändern.
 
-**Ablauf:** Übersicht mit „Alle“, je einem Eintrag pro Stapel und „Feste Intervalle“ (fällig / neu). Pro Karte:
+**Tageslimits:** Fällige Karten kommen immer alle dran. **Neue Karten** nur bis zum Limit pro Tag (Standard 5), **feste Intervalle** höchstens 5 am Tag (die am längsten überfälligen zuerst; der Rest wartet bis morgen). Beides steht als Feld unten in der Review-Übersicht und landet in der Frontmatter von `Review.md`; pro Stapel überschreibt `- neu: 10` das Limit, und der Name des Eintrags „Feste Intervalle“ lässt sich ändern:
+
+```markdown
+---
+neu-pro-tag: 5
+intervalle-pro-tag: 5
+intervalle-name: Wiederholen
+---
+## Analysis I
+- tag: #uni/ana1
+- neu: 10
+```
+
+Gezählt wird, was heute schon gelernt wurde – auf allen Geräten gleich: Beim ersten Bewerten einer neuen Karte kommt `sr-start: JJJJ-MM-TT` in die Frontmatter (⟲ Neu lernen entfernt es wieder), bei festen Intervallen zählt `#reviewed/` von heute. Die Übersicht zeigt „5 neu · 3 warten“. Ist ein Stapel durch, holt **+5** (in der Übersicht) bzw. **+5 weitere lernen** (am Ende der Sitzung) heute fünf weitere dazu – beliebig oft; das gilt nur heute und nur auf diesem Gerät. Bei „Alle“ hält jeder Stapel sein eigenes Limit ein.
+
+**Ablauf:** Übersicht mit „Alle“, je einem Eintrag pro Stapel und „Feste Intervalle“ (fällig / neu / warten). Pro Karte:
 
 - Titel antippen öffnet die Notiz, **Antwort zeigen** deckt die Rückseite auf. Eigene Antworten (`::TT.MM.JJJJ::`-Blöcke) stehen eingeklappt darunter.
 - **✍️ Antwort notieren** hängt `::TT.MM.JJJJ::` + `- Antwort` ans Dateiende (wie „New Answer“ im Obsidian-Snippet).
 - **Listen-Fragen:** `#n/4` hinter der Frage (bzw. in der Tag-Zeile) heißt „4 Punkte erwartet“ – das steht unter der Frage, und beim Antwort-Notieren zählt ein kleiner Zähler „3 / 4“ mit (eine nicht leere Zeile = ein Punkt). In den Tag-Vorschlägen erscheinen `#n/…` erst, wenn man `#n/` tippt.
+- **Nochmal** (Taste N): nicht gewusst – wird wie *Schwer* gespeichert, und die Karte kommt am Ende dieser Sitzung noch einmal („🔁 nochmal – gewusst?“). Dort **Gewusst ✓** (Enter) geht weiter, ohne erneut zu bewerten; **Nochmal** hängt sie wieder ans Ende. Rückgängig nimmt auch die Wiederholung wieder heraus.
 - **Schwer / Gut / Leicht** zeigen den nächsten Abstand; die nächste Karte kommt sofort, gespeichert wird im Hintergrund der Reihe nach (ein kleiner Punkt in der Kopfzeile, solange etwas aussteht). Klappt ein Speichern nicht, steht dort „⚠ N nicht gespeichert – nochmal“; Schließen der App fragt dann nach. Rückgängig, Umbenennen, Aufteilen und eine neue Sitzung warten, bis alles gespeichert ist. **↶ Rückgängig** stellt die letzte Bewertung wieder her (nur, wenn die Datei seitdem nicht geändert wurde). **↷ Überspringen** lässt die Karte unverändert. **⟲ Neu lernen** (bei Karten mit Lernstand) setzt den Lernstand zurück (`sr-due`/`sr-interval`/`sr-ease` weg, Status bleibt *bereit*) – z. B. nach einer großen Überarbeitung der Antwort; die Karte kommt in der nächsten Sitzung als neue, rückgängig machbar. Dasselbe gibt es im Menü am Punkt einer Frage im VL-Editor und in „Gemeinsam bearbeiten“ (dort sofort gespeichert). **⊘ Aussortieren** setzt den Review-Status auf *nicht abfragen* (z. B. für Orga-Fragen; rückgängig machbar, im Study-Editor wieder änderbar). Das geht auch bei Karten mit festem Intervall: `#review/…` und `#reviewed/…` bleiben stehen, die Notiz kommt aber in keinem Review mehr vor (zurückholen: Zeile `review-state: skip` in der Frontmatter löschen).
 - **✎ neben der Frage** benennt sie um, ohne die Sitzung zu verlassen: Die Datei bekommt den neuen Namen, Inhalt, Lernstand und Status bleiben, `[[Links]]` (auch mit `|Alias` oder `#Abschnitt`) und Markdown-Links in anderen Notizen werden angepasst (vorher Rückfrage mit den betroffenen Notizen). Die Karte bleibt an ihrer Stelle, eine aufgedeckte Antwort bleibt aufgedeckt. Fragen aus einem Stapel müssen dabei gültige Frage-Zeilen bleiben (wie im Study-Editor).
 - **✦ KI zu dieser Karte** (oben rechts in der Kopfzeile): **Erklären & korrigieren** (erklärt den Inhalt verständlich und weist in einem zweiten Abschnitt darauf hin, was auf der Karte nicht ganz stimmt, fehlt oder anders gewichtet werden sollte), **Merkhilfe**, **Beispiel** oder ein eigener Prompt (Abkürzungen aus `Prompts.md` gehen auch). Mitgeschickt werden Frage, Rückseite, deine notierten Antworten sowie Stapel und VL (Datum, Titel). Es nimmt die Stufe „Gut“ (Claude: Opus mit Thinking). Die Antwort erscheint nach und nach in einem Panel von unten; Zurück-Geste, × oder daneben tippen schließt es, die Karte bleibt, wie sie war.
@@ -202,7 +220,7 @@ Notizen ohne diese Felder sind „neu“; die Felder werden beim ersten Bewerten
   - **✦ Karte verbessern** lässt die KI nur das Wichtigste korrigieren oder knapp ergänzen – dein Wortlaut, Reihenfolge und Format bleiben, sonst wird nichts umformuliert (gibt es nichts Wichtiges, sagt sie das) – und zeigt die Änderungen (grün neu, rot fällt weg; fehlt ein Bild oder Diagramm im Vorschlag, steht ein Hinweis darüber). **Übernehmen** speichert sie – Frontmatter, Tag-Zeile und deine notierten Antworten bleiben, **↶ Rückgängig** stellt die alte Rückseite wieder her. **Anpassen** öffnet den Vorschlag vorher zum Bearbeiten, **Verwerfen** geht zurück zur Erklärung.
 - **Bilder** auf der Rückseite werden schon gesucht, sobald die Karte (und die nächste) erscheint. Wo welches Bild liegt, merkt sich die App dauerhaft (Liste aller Anhänge, wird beim vollständigen Abgleich mit erstellt); eingefügte Bilder findet sie direkt in `images/`.
 - Fällige Karten kommen zuerst (am längsten überfällige oben), danach neue: älteste VL (`#date/…`) zuerst, innerhalb einer VL in der Reihenfolge aus dem Study-Editor (`study-order`).
-- Tastatur am Laptop: Leertaste/Enter = Antwort zeigen, 1/2/3 = Schwer/Gut/Leicht, Enter = Erledigt (bisheriges Intervall), 1–7 = Erledigt mit Intervall aus der Auswahl, u = Rückgängig.
+- Tastatur am Laptop: Leertaste/Enter = Antwort zeigen, N = Nochmal, 1/2/3 = Schwer/Gut/Leicht (bei einer Wiederholung: Enter = Gewusst), Enter = Erledigt (bisheriges Intervall), 1–7 = Erledigt mit Intervall aus der Auswahl, u = Rückgängig.
 
 ### Editor
 

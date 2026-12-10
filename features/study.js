@@ -10,7 +10,7 @@ import { openDiagramDialog, openTimelineDialog, isTimelineTitle } from './aidiag
 import { keepBackup, getBackup, dropBackup, backupTime, createSteps } from './backup.js';
 import {
   CONFIG_PATH, parseDecks, inDeck, isConfig, today, dayToGerman, reviewState, nextReviewState, countStates, setVLTitle,
-  srState, resetLearning,
+  srState, resetLearning, addDeck, tagFromName,
 } from './srs.js';
 import {
   todos, todoItems, todoText, groupByDay, dayOfNote, PRIO_LABEL, buildDoc, parseDoc, planSave, roundtripIssues, baseTags, parseQuestion,
@@ -149,7 +149,8 @@ function renderList() {
     children.push(h('p', { class: 'hint left' }, core.syncing ? 'Index wird aufgebaut …' : 'Keine Notizen.'));
   } else if (!ds.length) {
     children.push(h('p', { class: 'hint left' },
-      `Die Stapel kommen aus ${CONFIG_PATH} (Tab Review). Dort ist noch kein Stapel mit „tag:“ eingetragen.`));
+      `Die Fächer stehen in ${CONFIG_PATH}. Dort ist noch keins mit „tag:“ eingetragen – leg eins an:`));
+    newDeckOpen = true;
   } else {
     const shown = ds.map((d, i) => ({ d, i })).filter(({ d }) => matches(d.name + ' #' + d.tag));
     if (markDeck != null && !filter) { kbdNav = true; active = Math.max(0, shown.findIndex((x) => x.i === markDeck)); }
@@ -172,7 +173,53 @@ function renderList() {
           h('span', { class: 'muted' }, `${plural(groups.filter((g) => g.day != null).length, 'VL', 'VLs')} · ${plural(all.length, 'Frage', 'Fragen')}`))));
     })));
   }
+  if (core.notes.size && !filter) children.push(newDeckOpen ? newDeckForm(ds) : h('div', { class: 'study-config' },
+    h('button', { type: 'button', class: 'link', onclick: () => { newDeckOpen = true; renderList(); } }, '+ Neues Fach'),
+    configPath() ? h('button', { type: 'button', class: 'link', onclick: () => ui.openNote(configPath()) }, `${CONFIG_PATH} bearbeiten`) : null));
   listView.show(children);
+}
+
+let newDeckOpen = false;
+const configPath = () => core.list().find((n) => isConfig(n.path))?.path || null;
+
+/** „+ Neues Fach“: Name und Tag (Vorschlag aus dem Namen) → neuer Abschnitt in Review.md. */
+function newDeckForm(ds) {
+  const name = h('input', { type: 'text', class: 'nd-name', placeholder: 'Name, z. B. Datenbanken WS26', 'aria-label': 'Name des Fachs' });
+  const tag = h('input', { type: 'text', class: 'nd-tag', placeholder: '#uni/datenbanken-ws26', 'aria-label': 'Tag' });
+  const msg = h('div', { class: 'nd-msg muted' }, 'Fragen mit diesem Tag (oder einem Untertag) gehören zum Fach.');
+  let tagTouched = false;
+  name.addEventListener('input', () => { if (!tagTouched) tag.value = tagFromName(name.value) ? '#' + tagFromName(name.value) : ''; });
+  tag.addEventListener('input', () => { tagTouched = true; });
+  const cancel = () => { newDeckOpen = false; renderList(); };
+  const ok = async () => {
+    const n = name.value.replace(/\s+/g, ' ').trim();
+    const t = tag.value.trim().replace(/^#/, '');
+    if (!n) { msg.textContent = 'Bitte einen Namen eingeben.'; name.focus(); return; }
+    if (ds.some((d) => d.name.toLowerCase() === n.toLowerCase())) { msg.textContent = `„${n}“ gibt es schon.`; name.focus(); return; }
+    if (!/^[\p{L}\p{N}_\-/]+$/u.test(t) || /^\d+$/.test(t)) { msg.textContent = 'Tag: nur Buchstaben, Ziffern, - _ / (z. B. #uni/dbs).'; tag.focus(); return; }
+    try {
+      if (configPath()) await core.update(configPath(), (text) => addDeck(text, n, t));
+      else await core.create(CONFIG_PATH, addDeck('# Review\n', n, t));
+    } catch (err) {
+      msg.textContent = 'Speichern fehlgeschlagen: ' + err.message;
+      return;
+    }
+    newDeckOpen = false;
+    document.activeElement?.blur();
+    ui.toast(`Fach „${n}“ angelegt (#${t})`);
+    renderList();
+  };
+  const keys = (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); ok(); }
+    if (e.key === 'Escape') { e.preventDefault(); cancel(); }
+  };
+  name.addEventListener('keydown', keys);
+  tag.addEventListener('keydown', keys);
+  setTimeout(() => name.focus());
+  return h('div', { class: 'new-deck' }, h('strong', {}, 'Neues Fach'), name, tag, msg,
+    h('div', { class: 'btn-row' },
+      ds.length ? h('button', { type: 'button', class: 'btn small', onclick: cancel }, 'Abbrechen') : null,
+      h('button', { type: 'button', class: 'btn small', onclick: ok }, 'Anlegen')));
 }
 
 /* ---------- Stapel: VLs und Todos ---------- */
