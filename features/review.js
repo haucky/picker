@@ -640,7 +640,8 @@ function renderCard() {
   if (!session.revealed) {
     parts.push(h('button', { type: 'button', class: 'btn reveal', onclick: reveal }, 'Antwort zeigen'));
   } else {
-    parts.push(h('div', { class: 'card-back' }, back.trim() ? renderMarkdown(back, ctx) : h('p', { class: 'hint left' }, '(leer)')));
+    parts.push(h('div', { class: 'card-back', title: 'Doppelklick: bearbeiten',
+      ondblclick: (e) => { if (e.target.closest('a, button, input, textarea, summary')) return; getSelection()?.removeAllRanges(); ui.openNote(card.path); } }, back.trim() ? renderMarkdown(back, ctx) : h('p', { class: 'hint left' }, '(leer)')));
     if (count) {
       parts.push(h('details', { class: 'answers' },
         h('summary', {}, `Deine Antworten (${count})`),

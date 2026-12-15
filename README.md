@@ -249,7 +249,7 @@ Gezählt wird, was heute schon gelernt wurde – auf allen Geräten gleich: Beim
 
 **Ablauf:** Übersicht mit „Alle“, je einem Eintrag pro Stapel und „Feste Intervalle“ (fällig / neu / warten). Pro Karte:
 
-- Titel antippen öffnet die Notiz, **Antwort zeigen** deckt die Rückseite auf. Eigene Antworten (`::TT.MM.JJJJ::`-Blöcke) stehen eingeklappt darunter.
+- Titel antippen öffnet die Notiz (am Computer auch Doppelklick auf die Rückseite), **Antwort zeigen** deckt die Rückseite auf. Eigene Antworten (`::TT.MM.JJJJ::`-Blöcke) stehen eingeklappt darunter.
 - **✍️ Antwort notieren** hängt `::TT.MM.JJJJ::` + `- Antwort` ans Dateiende (wie „New Answer“ im Obsidian-Snippet).
 - **Listen-Fragen:** `#n/4` hinter der Frage (bzw. in der Tag-Zeile) heißt „4 Punkte erwartet“ – das steht unter der Frage, und beim Antwort-Notieren zählt ein kleiner Zähler „3 / 4“ mit (eine nicht leere Zeile = ein Punkt). In den Tag-Vorschlägen erscheinen `#n/…` erst, wenn man `#n/` tippt.
 - **Nochmal** (Taste N): nicht gewusst – wird als *Nochmal* gespeichert (FSRS: vergessen, morgen wieder), und die Karte kommt am Ende dieser Sitzung noch einmal („🔁 nochmal – gewusst?“). Dort **Gewusst ✓** (Enter) geht weiter, ohne erneut zu bewerten; **Nochmal** hängt sie wieder ans Ende. Rückgängig nimmt auch die Wiederholung wieder heraus.
