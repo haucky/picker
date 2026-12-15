@@ -58,6 +58,12 @@ function decks() {
 
 const settings = () => reviewSettings(configNote()?.text);
 
+/** Start-Ease einer neuen Karte: aus ihrem Stapel (`- ease:`), sonst `start-ease` aus Review.md (Standard 250). */
+function startEase(card) {
+  const ds = decks();
+  return card.decks.map((i) => ds[i]?.ease).find((e) => e != null) ?? settings().startEase;
+}
+
 /* „+5 weitere“ für heute (nur auf diesem Gerät): { day, more: { Schlüssel: Anzahl } } */
 const extraKey = (key, ds) => (key === ALL || key === FIXED ? key : 'deck:' + ds[key]?.name);
 function extras(day = today()) {
@@ -159,7 +165,7 @@ function renderOverview() {
   const st = settings();
   const fixedCount = cards.filter((c) => c.kind === 'fixed').length;
   entries.push({ key: ALL, title: 'Alle' });
-  ds.forEach((d, i) => entries.push({ key: i, title: d.name, sub: '#' + d.tag + (d.newPerDay != null ? ` · ${d.newPerDay} neue/Tag` : '') + (d.order && d.order !== 'date-asc' ? ` · ${d.order === 'random' ? 'zufällig' : 'neueste zuerst'}` : '') }));
+  ds.forEach((d, i) => entries.push({ key: i, title: d.name, sub: '#' + d.tag + (d.newPerDay != null ? ` · ${d.newPerDay} neue/Tag` : '') + (d.ease != null ? ` · Ease ${d.ease}` : '') + (d.order && d.order !== 'date-asc' ? ` · ${d.order === 'random' ? 'zufällig' : 'neueste zuerst'}` : '') }));
   if (fixedCount) entries.push({ key: FIXED, title: st.fixedName, sub: '#review/weekly · 3m · 1y …' });
 
   children.push(h('ul', { class: 'decks' }, ...entries.map((e) => {
@@ -213,11 +219,11 @@ function renderOverview() {
 
 /** Felder „Neue Karten pro Tag“ und „Feste Intervalle pro Tag“ – schreiben in die Frontmatter von Review.md. */
 function limitFields(cfg, st, fixedCount) {
-  const field = (label, key, title) => {
-    const input = h('input', { type: 'number', min: 0, max: 999, value: st[key], class: 'limit-num', 'aria-label': label });
+  const field = (label, key, title, [min, max] = [0, 999]) => {
+    const input = h('input', { type: 'number', min, max, value: st[key], class: 'limit-num', 'aria-label': label });
     input.addEventListener('change', async () => {
       const n = Math.round(+input.value);
-      if (!(n >= 0 && n <= 999)) { input.value = st[key]; return; }
+      if (!(n >= min && n <= max)) { input.value = st[key]; return; }
       try {
         await core.update(cfg.path, (text) => setReviewSetting(text, key, n));
       } catch (err) {
@@ -228,7 +234,8 @@ function limitFields(cfg, st, fixedCount) {
   };
   return h('div', { class: 'review-limits' },
     field('Neue Karten pro Tag', 'newPerDay', `Pro Stapel überschreibbar: „- new: 10“ unter dem Stapel in ${CONFIG_PATH}`),
-    fixedCount ? field(`${st.fixedName} pro Tag`, 'fixedPerDay', 'Die am längsten überfälligen zuerst') : null);
+    fixedCount ? field(`${st.fixedName} pro Tag`, 'fixedPerDay', 'Die am längsten überfälligen zuerst') : null,
+    field('Start-Ease', 'startEase', `Ease neuer Karten in % (250 = Faktor 2,5; 130–500). Pro Stapel überschreibbar: „- ease: 230“ in ${CONFIG_PATH}`, [130, 500]));
 }
 
 async function createConfig() {
@@ -739,7 +746,7 @@ function ratingRow(card, note) {
       title: 'Nicht gewusst: zählt wie „Schwer“ und kommt am Ende dieser Sitzung noch einmal (Taste N)' },
     'Nochmal', h('small', {}, 'heute')),
     ...RESPONSES.map((r) => {
-      const next = nextState(st, r, day, { ...dd });
+      const next = nextState(st, r, day, { ...dd }, startEase(card));
       return h('button', { type: 'button', class: 'rate ' + r, onclick: () => rate(r) },
         RESPONSE_LABEL[r], h('small', {}, formatInterval(next.due - day)));
     }));
@@ -794,7 +801,7 @@ function write(response, iv) {
   const fn = card.kind === 'fixed'
     // Intervall aus der aktuellen Datei (kann inzwischen im Editor geändert worden sein)
     ? (text) => markDone(text, iv || fixedInterval(parseTags(text)) || card.interval, day)
-    : (text) => writeState(text, nextState(srState(text), response, day, dueDateCounts(core.list(), day, card.path)), day);
+    : (text) => writeState(text, nextState(srState(text), response, day, dueDateCounts(core.list(), day, card.path), startEase(card)), day);
   const entry = { path: card.path, index: session.index, rated: true };
   session.history.push(entry);
   session.rated++;

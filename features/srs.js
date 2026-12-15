@@ -102,10 +102,10 @@ export function resetLearning(text) {
   return setReviewState(out, st === 'open' ? 'ready' : st);
 }
 
-/** Nächster Stand einer Karte nach einer Bewertung. */
-export function nextState(state, response, day, dueDates) {
+/** Nächster Stand einer Karte nach einer Bewertung (`startEase`: Ease einer neuen Karte, Plugin-Standard 250). */
+export function nextState(state, response, day, dueDates, startEase = SETTINGS.baseEase) {
   const interval = state ? state.interval : 1;
-  const ease = state ? state.ease : SETTINGS.baseEase;
+  const ease = state ? state.ease : startEase;
   const delay = state ? day - state.due : 0;
   const r = schedule(response, interval, ease, delay, dueDates);
   return { due: day + Math.max(1, Math.round(r.interval)), interval: r.interval, ease: r.ease };
@@ -258,6 +258,7 @@ export function markDone(text, iv, day) {
  * dann zählt der erste) und optional Titel einzelner VLs: `vl: JJJJ-MM-TT Titel`. Alte `ohne:`-Zeilen werden
  * ignoriert (ersetzt durch den Review-Status „skip“).
  * Optional `- new: 10`: neue Karten pro Tag in diesem Stapel (sonst `new-per-day` aus der Frontmatter, Standard 5);
+ * `- ease: 230`: Start-Ease neuer Karten in diesem Stapel (sonst `start-ease`, Standard 250 = Faktor 2,5);
  * `- order: random | date-asc | date-desc`: Reihenfolge neuer Karten (ohne Angabe: date-asc, älteste VL zuerst).
  * Gibt [{ name, tag (Originalschreibweise), titles: Map Tag → VL-Titel, newPerDay?, order? }] zurück (nur Stapel mit Tag).
  */
@@ -272,6 +273,8 @@ export function parseDecks(text) {
     if (km) { cur.tag ??= parseTags(' ' + km[1])[0] || null; continue; }
     const nm = /^\s*(?:[-*+]\s+)?(?:new|neu)\s*:\s*(\d+)\s*$/i.exec(line);
     if (nm) { cur.newPerDay = +nm[1]; continue; }
+    const em = /^\s*(?:[-*+]\s+)?ease\s*:\s*([\d.,]+)\s*%?\s*$/i.exec(line);
+    if (em && parseEase(em[1]) != null) { cur.ease = parseEase(em[1]); continue; }
     const om = /^\s*(?:[-*+]\s+)?order\s*:\s*(random|date-asc|date-desc)\s*$/i.exec(line);
     if (om) { cur.order = om[1].toLowerCase(); continue; }
     const vm = VL_LINE_RE.exec(line);
@@ -296,10 +299,19 @@ export function tagFromName(name) {
 }
 
 /* Einstellungen in der Frontmatter von Review.md (alle optional) */
-export const DEFAULTS = { newPerDay: 5, fixedPerDay: 5, fixedName: 'Feste Intervalle' };
-const SETTING_KEYS = { newPerDay: 'new-per-day', fixedPerDay: 'fixed-per-day', fixedName: 'fixed-name' };
+export const DEFAULTS = { newPerDay: 5, fixedPerDay: 5, fixedName: 'Feste Intervalle', startEase: SETTINGS.baseEase };
+const SETTING_KEYS = { newPerDay: 'new-per-day', fixedPerDay: 'fixed-per-day', fixedName: 'fixed-name', startEase: 'start-ease' };
+
+/** Ease wie im Plugin in Prozent (130–500); „2.5“ bzw. „2,5“ als Faktor geht auch. Ungültig → null. */
+export function parseEase(v) {
+  let n = parseFloat(String(v ?? '').replace(',', '.'));
+  if (!(n > 0)) return null;
+  if (n < 10) n *= 100;
+  n = Math.round(n);
+  return n >= 130 && n <= 500 ? n : null;
+}
 // kurzzeitig deutsch geschrieben: wird noch gelesen und beim nächsten Speichern ersetzt
-const OLD_KEYS = { newPerDay: 'neu-pro-tag', fixedPerDay: 'intervalle-pro-tag', fixedName: 'intervalle-name' };
+const OLD_KEYS = { newPerDay: 'neu-pro-tag', fixedPerDay: 'intervalle-pro-tag', fixedName: 'intervalle-name', startEase: 'start-ease' };
 
 /** { newPerDay, fixedPerDay, fixedName } aus der Frontmatter von Review.md, sonst die Standardwerte. */
 export function reviewSettings(text) {
@@ -310,6 +322,7 @@ export function reviewSettings(text) {
     newPerDay: num('newPerDay', DEFAULTS.newPerDay),
     fixedPerDay: num('fixedPerDay', DEFAULTS.fixedPerDay),
     fixedName: (get('fixedName') || '').trim() || DEFAULTS.fixedName,
+    startEase: parseEase(get('startEase')) ?? DEFAULTS.startEase,
   };
 }
 
