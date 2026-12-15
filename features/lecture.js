@@ -172,19 +172,28 @@ function take(u) {
   if (fresh.length) scheduleSave();
 }
 
-async function stopLive() {
-  const live = rec?.live;
-  if (!live) return;
-  await rec.audio?.pause().catch(() => {}); // laufendes Audio-Stück schreiben, bevor das Mikrofon aus ist
-  const res = await live.stop().catch(() => null);
-  if (res && rec) take({ finals: res.finals, tentative: '' });
-  if (rec) {
-    rec.live = null;
-    rec.elapsed += Date.now() - rec.runFrom;
-    rec.runFrom = 0;
-    rec.tentative = '';
-    rec.level = 0;
-  }
+/**
+ * Mikrofon aus und den offenen Satz noch fertig erkennen (kann einige Sekunden dauern).
+ * rec.stopping hält das Versprechen, damit „Fortsetzen“ in der Zeit wartet – sonst würde das Ende der alten
+ * Sitzung die neue gleich wieder abhängen (Sonne dreht sich, aber es kommt kein Text mehr).
+ */
+function stopLive() {
+  const r = rec;
+  const live = r?.live;
+  if (!live) return r?.stopping || Promise.resolve();
+  r.live = null; // ab jetzt nimmt nur noch der Abschluss unten Sätze dieser Sitzung an
+  r.elapsed += Date.now() - r.runFrom;
+  r.runFrom = 0;
+  r.level = 0;
+  const done = (async () => {
+    await r.audio?.pause().catch(() => {}); // laufendes Audio-Stück schreiben, bevor das Mikrofon aus ist
+    const res = await live.stop().catch(() => null);
+    if (res && rec === r) take({ finals: res.finals, tentative: '' });
+    if (rec === r) r.tentative = '';
+  })();
+  r.stopping = done.finally(() => { if (r.stopping === stopping) r.stopping = null; });
+  const stopping = r.stopping;
+  return stopping;
 }
 
 async function pause() {
@@ -199,8 +208,17 @@ async function pause() {
 }
 
 async function resume() {
-  if (!rec || !rec.paused) return;
-  if (!(await run())) return;
+  if (!rec || !rec.paused || rec.resuming) return;
+  rec.resuming = true;
+  try {
+    if (rec.stopping) {
+      setLabel(rec.chipName, `◌ ${rec.vl.deck}`);
+      await rec.stopping; // letzter Satz vor der Pause wird noch erkannt
+    }
+    if (rec && rec.paused) await run();
+  } finally {
+    if (rec) rec.resuming = false;
+  }
   paint();
 }
 
