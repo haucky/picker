@@ -55,6 +55,19 @@ function balance(interval, dueDates, max = Infinity) {
 export const START_FIELD = 'sr-start';
 
 const FSRS = { due: 'fsrs-due', stability: 'fsrs-stability', difficulty: 'fsrs-difficulty', last: 'fsrs-last', reps: 'fsrs-reps', lapses: 'fsrs-lapses' };
+// Verlauf aller Bewertungen (zum späteren Trainieren des Modells auf die eigenen Daten):
+// „JJJJ-MM-TT Note, …“ mit Note 1–4 (Nochmal … Leicht); 0 = Lernstand zurückgesetzt (⟲ Neu lernen)
+export const LOG_FIELD = 'fsrs-log';
+const logAppend = (text, day, grade) => {
+  const cur = String(parseFrontmatter(text)[LOG_FIELD] || '').trim();
+  return (cur ? cur + ', ' : '') + `${dayToIso(day)} ${grade}`;
+};
+
+/** Verlauf einer Notiz: [{ day, grade }] (für den Export bzw. das Training). */
+export function reviewLog(text) {
+  return String(parseFrontmatter(text)[LOG_FIELD] || '').split(',').map((x) => x.trim().split(/\s+/))
+    .map(([d, g]) => ({ day: isoToDay(d), grade: +g })).filter((x) => x.day != null && x.grade >= 0 && x.grade <= 4);
+}
 const SM2 = ['sr-due', 'sr-interval', 'sr-ease']; // alter Stand (Obsidian-Plugin): wird beim nächsten Bewerten übernommen
 
 /**
@@ -91,9 +104,11 @@ export function recall(st, day) {
  * „Neu lernen“: Lernstand entfernen – die Karte kommt im Review wieder als neue. Der Review-Status bleibt „bereit“
  * (ohne Lernstand gälte sie sonst als offen und fiele aus dem Review).
  */
-export function resetLearning(text) {
+export function resetLearning(text, day = today()) {
   const st = reviewState(text);
   const clear = Object.fromEntries([...Object.values(FSRS), ...SM2, START_FIELD].map((k) => [k, null]));
+  // der Verlauf bleibt (mit Markierung 0), damit ein späteres Training weiß, dass hier neu angefangen wurde
+  if (parseFrontmatter(text)[LOG_FIELD]) clear[LOG_FIELD] = logAppend(text, day, 0);
   return setReviewState(setFrontmatterFields(text, clear), st === 'open' ? 'ready' : st);
 }
 
@@ -124,7 +139,7 @@ export function nextState(st, response, day, opts = {}) {
   } else ivl = balance(ivl, opts.dueDates);
   const due = day + ivl;
   return {
-    due, last: day, stability: mem.stability, difficulty: mem.difficulty,
+    due, last: day, grade: g, stability: mem.stability, difficulty: mem.difficulty,
     reps: (st?.reps || 0) + 1, lapses: (st?.lapses || 0) + (st && g === GRADE.again ? 1 : 0),
     examLast: !!exam && due >= exam.day,
     examRecall: exam ? retrievability(exam.day - day, mem.stability) : null,
@@ -144,6 +159,7 @@ export function writeState(text, st, day) {
     [FSRS.last]: dayToIso(st.last),
     [FSRS.reps]: String(st.reps),
     [FSRS.lapses]: String(st.lapses),
+    ...(st.grade ? { [LOG_FIELD]: logAppend(text, day ?? st.last, st.grade) } : {}),
   });
 }
 

@@ -183,10 +183,13 @@ fsrs-difficulty: 4.99
 fsrs-last: 2026-12-15
 fsrs-reps: 3
 fsrs-lapses: 0
+fsrs-log: 2026-12-10 3, 2026-12-12 3, 2026-12-15 4
 ---
 #uni/ana #date/2026/12/01
 …
 ```
+
+`fsrs-log` ist der Verlauf aller Bewertungen dieser Karte (Datum und Note 1 = Nochmal … 4 = Leicht; 0 = ⟲ Neu lernen). Er wird nur angehängt und ist dafür da, das Modell später auf die eigenen Erfahrungswerte zu trainieren (sinnvoll ab etwa 1000 Bewertungen); er steht in der Notiz, damit er mit Obsidian Sync auf alle Geräte kommt und Umbenennen übersteht. „Gewusst ✓“ bei einer Wiederholung in derselben Sitzung wird nicht eingetragen.
 
 Notizen ohne diese Felder sind „neu“. Karten mit altem Stand des Obsidian-Plugins (`sr-due`/`sr-interval`/`sr-ease`) gelten weiter: Der Abstand wird zur Stabilität, die Ease zur Schwierigkeit (250 → 5); beim nächsten Bewerten werden die alten Felder durch die neuen ersetzt (das Obsidian-Plugin rechnet damit nicht mehr weiter). Mit 90 % ergibt immer „Gut“ etwa 2 → 11 → 46 Tage, immer „Leicht“ 8 → 66, mit 95 %: Gut 1 → 3 → 8 → 19, Leicht 3 → 14 → 52.
 
