@@ -58,7 +58,7 @@ function decks() {
 
 const settings = () => reviewSettings(configNote()?.text);
 
-/** Start-Ease einer neuen Karte: aus ihrem Stapel (`- ease:`), sonst `start-ease` aus Review.md (Standard 250). */
+/** Start-Ease einer neuen Karte: aus ihrem Stapel (`- ease:`), sonst `start-ease` aus Review.md (Standard 200). */
 function startEase(card) {
   const ds = decks();
   return card.decks.map((i) => ds[i]?.ease).find((e) => e != null) ?? settings().startEase;
@@ -235,7 +235,7 @@ function limitFields(cfg, st, fixedCount) {
   return h('div', { class: 'review-limits' },
     field('Neue Karten pro Tag', 'newPerDay', `Pro Stapel überschreibbar: „- new: 10“ unter dem Stapel in ${CONFIG_PATH}`),
     fixedCount ? field(`${st.fixedName} pro Tag`, 'fixedPerDay', 'Die am längsten überfälligen zuerst') : null,
-    field('Start-Ease', 'startEase', `Ease neuer Karten in % (250 = Faktor 2,5; 130–500). Pro Stapel überschreibbar: „- ease: 230“ in ${CONFIG_PATH}`, [130, 500]));
+    field('Start-Ease', 'startEase', `Ease neuer Karten in % (200 = Faktor 2: „Gut“ verdoppelt den Abstand; 130–500). Pro Stapel überschreibbar: „- ease: 230“ in ${CONFIG_PATH}`, [130, 500]));
 }
 
 async function createConfig() {

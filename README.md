@@ -171,7 +171,7 @@ Neue Fächer lassen sich auch in **Study** mit **+ Neues Fach** anlegen (Name un
 
 Jeder Stapel hat genau einen Tag hinter `tag:` (bei `tags:` mit mehreren zählt der erste). Eine Notiz gehört zum Stapel, wenn sie diesen Tag hat (Untertags zählen mit). Abgefragt werden nur Notizen mit Review-Status *bereit* (siehe Study); offene und „nicht abfragen“ kommen nie dran. `Review.md` selbst wird nie abgefragt. (Frühere `ohne:`-Zeilen werden ignoriert.)
 
-**Spaced Repetition** wie im Obsidian-Plugin [Spaced Repetition](https://github.com/st3v3nmw/obsidian-spaced-repetition) (Notiz-Review, Algorithmus SM-2-OSR mit dessen Standardwerten: Start-Ease 250, Leicht-Bonus 1,3, Schwer halbiert den Abstand, Lastausgleich). Der Stand steht wie beim Plugin in der Frontmatter:
+**Spaced Repetition** wie im Obsidian-Plugin [Spaced Repetition](https://github.com/st3v3nmw/obsidian-spaced-repetition) (Notiz-Review, Algorithmus SM-2-OSR mit dessen Standardwerten – außer der Start-Ease: 200 statt 250, siehe unten –, Leicht-Bonus 1,3, Schwer halbiert den Abstand, Lastausgleich). Der Stand steht wie beim Plugin in der Frontmatter:
 
 ```markdown
 ---
@@ -183,7 +183,7 @@ sr-ease: 250
 …
 ```
 
-Notizen ohne diese Felder sind „neu“; die Felder werden beim ersten Bewerten angelegt. Wer doch in Obsidian wiederholen will, trägt im Plugin unter „Tags to review“ dieselben Tags ein – es liest dieselben Felder. (Unterschied: Das Plugin leitet die Start-Ease neuer Notizen aus verlinkten Notizen ab, die PWA nimmt die Start-Ease aus `Review.md`, Standard 250.)
+Notizen ohne diese Felder sind „neu“; die Felder werden beim ersten Bewerten angelegt. Wer doch in Obsidian wiederholen will, trägt im Plugin unter „Tags to review“ dieselben Tags ein – es liest dieselben Felder. (Unterschied: Das Plugin leitet die Start-Ease neuer Notizen aus verlinkten Notizen ab, die PWA nimmt die Start-Ease aus `Review.md`, Standard 200.)
 
 **Feste Intervalle** wie bisher in Obsidian: `#review/daily`, `#review/weekly`, `#review/monthly`, `#review/yearly` oder frei als Zahl + Einheit, z. B. `#review/3d`, `#review/2w`, `#review/3m`, `#review/2y` (d = Tage, w = Wochen, m = Monate, y = Jahre), dazu `#reviewed/JJJJ/MM/TT`. Fällig, wenn seit dem letzten Review das Intervall vergangen ist; Monate und Jahre zählen nach dem Kalender (15.01. + 3 Monate = 15.04.). Notizen mit festem Intervall werden nie zusätzlich per Spaced Repetition abgefragt. Fehlt `#reviewed/…`, gilt die Notiz als heute fällig; „Startdatum verteilen“ setzt (nach Rückfrage) ein zufälliges Datum innerhalb des Intervalls.
 
@@ -197,7 +197,7 @@ Notizen ohne diese Felder sind „neu“; die Felder werden beim ersten Bewerten
 new-per-day: 5
 fixed-per-day: 5
 fixed-name: Wiederholen
-start-ease: 250
+start-ease: 200
 ---
 ## Analysis I
 - tag: #uni/ana1
@@ -206,7 +206,7 @@ start-ease: 250
 - order: random
 ```
 
-**Start-Ease:** Mit welcher Ease eine neue Karte beginnt (wie im Plugin in Prozent: 250 = Faktor 2,5; erlaubt 130–500, `2.5` geht auch). Standard 250, einstellbar mit dem Feld „Start-Ease“ in der Übersicht (`start-ease:` in der Frontmatter), pro Stapel mit `- ease: 230`. Niedriger = kürzere Abstände (bei „Gut“ wird der Abstand jeweils mit Ease/100 malgenommen, schon beim ersten Mal: 250 → 2–3 Tage, 200 → 2 Tage). Gilt nur für Karten ohne Lernstand; einmal gelernte behalten ihre Ease (⟲ Neu lernen setzt zurück).
+**Start-Ease:** Mit welcher Ease eine neue Karte beginnt (wie im Plugin in Prozent: 200 = Faktor 2; erlaubt 130–500, `2.5` geht auch). Standard 200 (das Plugin nimmt 250) – „Gut“ ergibt dann 2 → 4 → 8 → 16 Tage, „Leicht“ 3 → 9 → 30, einstellbar mit dem Feld „Start-Ease“ in der Übersicht (`start-ease:` in der Frontmatter), pro Stapel mit `- ease: 230`. Niedriger = kürzere Abstände (bei „Gut“ wird der Abstand jeweils mit Ease/100 malgenommen, schon beim ersten Mal: 250 → 2–3 Tage, 200 → 2 Tage). Gilt nur für Karten ohne Lernstand; einmal gelernte behalten ihre Ease (⟲ Neu lernen setzt zurück).
 
 Reihenfolge neuer Karten pro Stapel mit `- order:` – `date-asc` (Standard, auch ohne Angabe: älteste VL zuerst), `date-desc` (neueste VL zuerst) oder `random` (gemischt, pro Tag fest, damit Übersicht, Sitzung und „+5“ zusammenpassen). Innerhalb einer VL gilt die Reihenfolge aus dem Study-Editor.
 

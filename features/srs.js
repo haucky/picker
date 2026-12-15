@@ -258,7 +258,7 @@ export function markDone(text, iv, day) {
  * dann zählt der erste) und optional Titel einzelner VLs: `vl: JJJJ-MM-TT Titel`. Alte `ohne:`-Zeilen werden
  * ignoriert (ersetzt durch den Review-Status „skip“).
  * Optional `- new: 10`: neue Karten pro Tag in diesem Stapel (sonst `new-per-day` aus der Frontmatter, Standard 5);
- * `- ease: 230`: Start-Ease neuer Karten in diesem Stapel (sonst `start-ease`, Standard 250 = Faktor 2,5);
+ * `- ease: 230`: Start-Ease neuer Karten in diesem Stapel (sonst `start-ease`, Standard 200 = Faktor 2);
  * `- order: random | date-asc | date-desc`: Reihenfolge neuer Karten (ohne Angabe: date-asc, älteste VL zuerst).
  * Gibt [{ name, tag (Originalschreibweise), titles: Map Tag → VL-Titel, newPerDay?, order? }] zurück (nur Stapel mit Tag).
  */
@@ -299,7 +299,8 @@ export function tagFromName(name) {
 }
 
 /* Einstellungen in der Frontmatter von Review.md (alle optional) */
-export const DEFAULTS = { newPerDay: 5, fixedPerDay: 5, fixedName: 'Feste Intervalle', startEase: SETTINGS.baseEase };
+// Start-Ease 200 statt 250 (Plugin): „Gut“ verdoppelt den Abstand – 2 → 4 → 8 → 16 Tage
+export const DEFAULTS = { newPerDay: 5, fixedPerDay: 5, fixedName: 'Feste Intervalle', startEase: 200 };
 const SETTING_KEYS = { newPerDay: 'new-per-day', fixedPerDay: 'fixed-per-day', fixedName: 'fixed-name', startEase: 'start-ease' };
 
 /** Ease wie im Plugin in Prozent (130–500); „2.5“ bzw. „2,5“ als Faktor geht auch. Ungültig → null. */
