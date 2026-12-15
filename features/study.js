@@ -8,6 +8,7 @@ import { parseFrontmatter, setFrontmatterFields } from '../core.js';
 import { printVL, exportName, withoutTodos } from './export.js';
 import { openDiagramDialog, openTimelineDialog, isTimelineTitle } from './aidiagram.js';
 import { keepBackup, getBackup, dropBackup, backupTime, createSteps } from './backup.js';
+import { bindDeckMenu } from './deckmenu.js';
 import {
   CONFIG_PATH, parseDecks, inDeck, isConfig, today, dayToGerman, reviewState, nextReviewState, countStates, setVLTitle,
   srState, resetLearning, addDeck, tagFromName, isKeep,
@@ -163,14 +164,14 @@ function renderList() {
     children.push(h('ul', { class: 'decks' }, ...shown.map(({ d, i }, k) => {
       const groups = groupByDay(notes, d);
       const all = groups.flatMap((g) => g.notes);
-      return h('li', {}, h('button', { type: 'button', class: 'deck' + (allSet(all) ? ' all-set' : '') + activeCls(k), onclick: () => openDeck(i) },
+      return bindDeckMenu(h('li', { title: 'Rechtsklick: Klausur, neue Karten pro Tag …' }, h('button', { type: 'button', class: 'deck' + (allSet(all) ? ' all-set' : '') + activeCls(k), onclick: () => openDeck(i) },
         h('div', { class: 'deck-main' },
           h('div', { class: 'deck-title' }, d.name),
           h('div', { class: 'deck-sub' }, '#' + d.tag)),
         h('div', { class: 'deck-counts' },
           todoBadge(countTodos(all)),
           stateBar(d, all),
-          h('span', { class: 'muted' }, `${plural(groups.filter((g) => g.day != null).length, 'VL', 'VLs')} · ${plural(all.length, 'Frage', 'Fragen')}`))));
+          h('span', { class: 'muted' }, `${plural(groups.filter((g) => g.day != null).length, 'VL', 'VLs')} · ${plural(all.length, 'Frage', 'Fragen')}`)))), ui, d);
     })));
   }
   if (core.notes.size && !filter) children.push(newDeckOpen ? newDeckForm(ds) : h('div', { class: 'study-config' },

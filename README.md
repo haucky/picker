@@ -15,6 +15,8 @@ Minimale PWA, um auf dem Android-Handy einen lokalen Obsidian-Vault schnell zu d
 - **Vault öffnen** tippen und im Ordner-Dialog **nur den Vault-Ordner** auswählen (den Ordner, der `.obsidian/` enthält) – nicht „Interner Speicher“, „Documents“ o. Ä. Die App bekommt Lese- *und Schreib*zugriff auf genau diesen Ordner samt Unterordnern; gib ihr nicht mehr als nötig.
 Unten (am Computer auch mit **Tab** / **Shift+Tab**, außerhalb von Text- und Eingabefeldern) wechselst du zwischen den Modulen **Home** (mit der Suche), **Study**, **Review**, **Diary** (darin **Schreiben**, **Einträge**, **Taggen** und **Streams**) und **Settings**. Beim Öffnen der App startet sie immer auf **Home**.
 
+**Anleitung:** Das **?** links neben der Suche auf Home öffnet eine Übersicht aller Funktionen und der Syntax (`help.html`, mit Inhaltsverzeichnis und Suche; schließen mit ×, Esc oder Zurück).
+
 ### Suche (auf Home)
 
 - Das Suchfeld steht oben auf **Home**; solange etwas drinsteht, zeigt Home nur die Treffer (Escape oder ✕ leert es). Ganz unten auf Home stehen der Stand des Abgleichs, ggf. „Zugriff erlauben“ und **Vault wechseln**.
@@ -227,6 +229,8 @@ exam-retention: 0.95
 - Am Ende der Sitzung: „🎓 N Karten bis zur Klausur abgeschlossen“.
 - Die Übersicht zeigt das Datum („🎓 10.02.2027 (in 57 T)“) und warnt, wenn das Tageslimit nicht reicht, um bis dahin alle neuen Karten einzuführen.
 - **Nach der Klausur** ist der Stapel grau und lässt sich nicht mehr starten („Klausur vorbei · 25 ♾ · 180 pausiert“). Karten mit **`#keep`** laufen in **Alle** normal weiter (ohne Klausur-Grenze), alle anderen des Stapels sind **pausiert** (Lernstand bleibt; wieder aktiv mit `#keep` oder ohne/mit späterem `exam:`). Gehört eine Karte noch zu einem anderen Stapel ohne vergangene Klausur, läuft sie weiter.
+
+**Stapel-Parameter per Rechtsklick:** Rechtsklick (Handy: lange drücken) auf einen Stapel in Review oder auf ein Fach in Study öffnet ein kleines Formular: neue Karten pro Tag, Reihenfolge, Ziel-Erinnerung, Klausurdatum (mit „keine Klausur“ zum Entfernen) und „Am Klausurtag %“. Speichern schreibt die Zeilen (`- new:`, `- order:`, `- retention:`, `- exam:`, `- exam-retention:`) in den Abschnitt des Stapels in `Review.md`; leere Felder entfernen die Zeile.
 
 **Modell trainieren:** Unter den Feldern der Übersicht steht der Kasten **🧠 Modell** – „FSRS-6 Standard“ oder „eigene Gewichte (Datum, N Bewertungen)“. Ab 50 Bewertungen im `fsrs-log` aller Karten (verlässlich ab etwa 1000) passt **„Auf meine Bewertungen trainieren“** die 21 Gewichte des Modells an deine Bewertungen an: Es sucht die Gewichte, mit denen die vorhergesagte Erinnerung am besten trifft, ob du eine Karte gewusst hast (alles außer „Nochmal“). Das Verfahren ist ein Nachbau des offiziellen FSRS-6-Optimierers (fsrs-rs, wie in Anki): Ausreißer aussortieren, Start-Stabilitäten direkt aus den ersten Wiederholungen schätzen, dann 5 Durchgänge Adam mit neueren Bewertungen stärker gewichtet und einer Bremse zum Startpunkt, sodass wenige Daten nichts verbiegen. Auf Testdaten liefert es praktisch dieselben Gewichte wie das Original. Gerechnet wird nur im Browser (Sekunden). Danach siehst du, **bevor sich etwas ändert**:
 - wie viel genauer die Vorhersage wird (Log-Loss vorher → nachher) und gewusst vs. vorhergesagt,

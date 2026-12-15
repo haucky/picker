@@ -343,6 +343,51 @@ export function parseDecks(text) {
   return decks.filter((d) => d.tag);
 }
 
+/** Optionen eines Stapels in Review.md und wie ihre Zeilen erkannt werden (Schreibweise beim Schreiben: erster Name). */
+const DECK_OPTION_RE = {
+  new: /^\s*(?:[-*+]\s+)?(?:new|neu)\s*:/i,
+  order: /^\s*(?:[-*+]\s+)?order\s*:/i,
+  retention: /^\s*(?:[-*+]\s+)?retention\s*:/i,
+  exam: /^\s*(?:[-*+]\s+)?exam\s*:/i,
+  'exam-retention': /^\s*(?:[-*+]\s+)?exam-retention\s*:/i,
+};
+
+/**
+ * Setzt Optionen des Stapels `deckName` in Review.md: { new, order, retention, exam, 'exam-retention' } → Wert
+ * (Text, wie er hinter `- key: ` stehen soll) oder null (Zeile entfernen). Vorhandene Zeilen werden ersetzt,
+ * neue kommen hinter die letzte tag:/Options-Zeile des Abschnitts (vor die vl:-Zeilen).
+ */
+export function setDeckOptions(text, deckName, opts) {
+  const nl = text.includes('\r\n') ? '\r\n' : '\n';
+  const lines = text.split(/\r?\n/);
+  const isHead = (l) => /^#{1,6}\s/.test(l);
+  const start = lines.findIndex((l) => { const m = /^#{1,6}\s+(.+?)\s*#*\s*$/.exec(l); return m && m[1] === deckName; });
+  if (start < 0) throw new Error(`Stapel „${deckName}“ nicht in ${CONFIG_PATH}`);
+  const sectionEnd = () => { const e = lines.findIndex((l, i) => i > start && isHead(l)); return e < 0 ? lines.length : e; };
+  for (const [key, value] of Object.entries(opts)) {
+    const re = DECK_OPTION_RE[key];
+    if (!re) continue;
+    let end = sectionEnd();
+    // alle Zeilen dieser Option im Abschnitt (exam: nicht mit exam-retention: verwechseln)
+    const hits = [];
+    for (let i = start + 1; i < end; i++) if (re.test(lines[i]) && !(key === 'exam' && DECK_OPTION_RE['exam-retention'].test(lines[i]))) hits.push(i);
+    if (value == null || value === '') { for (const i of hits.reverse()) lines.splice(i, 1); continue; }
+    const line = `- ${key}: ${value}`;
+    if (hits.length) {
+      lines[hits[0]] = line;
+      for (const i of hits.slice(1).reverse()) lines.splice(i, 1);
+      continue;
+    }
+    end = sectionEnd();
+    let at = start + 1;
+    for (let i = start + 1; i < end; i++) {
+      if (/^\s*(?:[-*+]\s+)?tags?\s*:/i.test(lines[i]) || Object.values(DECK_OPTION_RE).some((r) => r.test(lines[i]))) at = i + 1;
+    }
+    lines.splice(at, 0, line);
+  }
+  return lines.join(nl);
+}
+
 /** Neues Fach (Stapel) ans Ende von Review.md: `## Name` und `- tag: #tag`. */
 export function addDeck(text, name, tag) {
   const nl = text.includes('\r\n') ? '\r\n' : '\n';

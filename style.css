@@ -1327,3 +1327,22 @@ body.tb-auto .toast { z-index: 27; }
 .model-table.effect td:nth-child(n+2) { font-variant-numeric: tabular-nums; }
 .model-weights summary { cursor: pointer; font-size: .85rem; color: var(--accent); margin-bottom: 6px; }
 .model-box .btn.primary:not(:disabled) { background: var(--accent); color: var(--on-accent); }
+/* Stapel-Parameter (Rechtsklick auf einen Stapel, features/deckmenu.js) */
+.deck-row > .deck:disabled { pointer-events: none; } /* Rechtsklick erreicht so die Zeile */
+.deckmenu-box { width: min(340px, calc(100vw - 16px)); }
+.deckmenu { display: flex; flex-direction: column; gap: 10px; padding: 4px 10px 8px; }
+.deckmenu-field { display: flex; flex-direction: column; gap: 4px; font-size: .85rem; color: var(--muted); }
+.deckmenu-field small { font-size: .75rem; }
+.deckmenu-field input, .deckmenu-field select { font: inherit; font-size: 1rem; color: var(--text); background: var(--bg); border: 1px solid var(--line);
+  border-radius: 8px; padding: 6px 8px; min-height: 36px; }
+.deckmenu-field input:focus, .deckmenu-field select:focus { outline: none; border-color: var(--accent); }
+.deckmenu-date { display: flex; gap: 10px; align-items: center; }
+.deckmenu-date input { flex: 1; min-width: 0; }
+/* Anleitung (help.html) über Home */
+.search.with-help { display: flex; align-items: center; gap: 6px; }
+.search.with-help > .q { flex: 1; min-width: 0; }
+.help-btn { flex: 0 0 auto; width: 36px; height: 36px; min-width: 36px; padding: 0; border-radius: 50%; border: 1px solid var(--line); font-weight: 700; color: var(--muted); }
+.help-btn:hover { color: var(--accent); border-color: var(--accent); }
+.help-overlay { position: fixed; inset: 0; z-index: 60; background: var(--bg); }
+.help-frame { width: 100%; height: 100%; border: 0; display: block; }
+.help-close { position: absolute; top: 8px; right: 10px; z-index: 1; font-size: 1.4rem; background: var(--surface); border-radius: 50%; width: 40px; height: 40px; }

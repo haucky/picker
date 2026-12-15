@@ -15,6 +15,7 @@ import { openReviewAI, sheetOpen } from './reviewai.js';
 import { popMenu, closeMenu } from './qeditor.js';
 import { relatedTo } from './similar.js';
 import { openCollection } from './collection.js';
+import { bindDeckMenu } from './deckmenu.js';
 import { setWeights, WEIGHTS } from './fsrs.js';
 import { buildDataset, countReviews, train, chain, WEIGHT_INFO, WEIGHT_GROUPS, MIN_REVIEWS, GOOD_REVIEWS } from './fsrstrain.js';
 import { relatedRows } from './related.js';
@@ -197,12 +198,12 @@ function renderOverview() {
     // Klausur vorbei: Stapel grau, keine eigene Sitzung mehr (#keep-Karten kommen in „Alle“ weiter dran)
     if (e.deck && examPassed(e.deck, day)) {
       const mine = cardsFor(e.key, cards);
-      return h('li', { class: 'deck-row' }, h('button', { type: 'button', class: 'deck done exam-over', disabled: true,
+      return bindDeckMenu(h('li', { class: 'deck-row' }, h('button', { type: 'button', class: 'deck done exam-over', disabled: true,
         title: 'Klausur vorbei: Karten mit #keep laufen in „Alle“ weiter, die übrigen sind pausiert' },
       h('div', { class: 'deck-main' }, h('div', { class: 'deck-title' }, e.title), h('div', { class: 'deck-sub' }, e.sub)),
       h('div', { class: 'deck-counts' }, h('span', { class: 'muted' }, 'Klausur vorbei'),
         h('span', { class: 'keep' }, `${mine.filter((c) => c.keep).length} ♾`),
-        h('span', { class: 'muted' }, `${mine.filter((c) => c.paused).length} pausiert`))));
+        h('span', { class: 'muted' }, `${mine.filter((c) => c.paused).length} pausiert`)))), ui, e.deck);
     }
     // reicht das Tageslimit, um bis zur Klausur alle neuen Karten einzuführen?
     let warn = null;
@@ -213,7 +214,7 @@ function renderOverview() {
       if (left && per && Math.ceil(left / per) > days - 1) warn = `⚠ ${left} neue übrig: bei ${per}/Tag ${Math.ceil(left / per)} Tage, Klausur in ${days}`;
       else if (left && !per) warn = `⚠ ${left} neue übrig, aber 0 neue/Tag`;
     }
-    return h('li', { class: 'deck-row' }, h('button', {
+    const row = h('li', { class: 'deck-row' }, h('button', {
       type: 'button', class: 'deck' + (empty ? ' done' : ''), disabled: empty,
       onclick: () => startSession(e.key, e.title),
     },
@@ -228,6 +229,7 @@ function renderOverview() {
       waiting ? h('span', { class: 'muted' }, `${waiting} warten`) : null)),
     empty && waiting ? h('button', { type: 'button', class: 'btn small deck-more', title: `Heute ${MORE} weitere lernen`,
       onclick: () => { addExtra(e.key, ds); renderOverview(); } }, `+${MORE}`) : null);
+    return e.deck ? bindDeckMenu(row, ui, e.deck) : row;
   })));
 
   if (cfg) children.push(limitFields(cfg, st, fixedCount), modelBox(cfg, st));

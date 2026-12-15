@@ -1,0 +1,615 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Picker – Anleitung</title>
+<script>
+  // gleiche Darstellung wie die App (Settings → Darstellung)
+  if (window.parent !== window) document.documentElement.classList.add('embedded');
+  try { const t = localStorage.getItem('theme'); if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t; } catch {}
+</script>
+<style>
+  :root {
+    --bg: #002b36; --surface: #073642; --line: #0d4654; --text: #93a1a1; --strong: #eee8d5; --muted: #657b83;
+    --accent: #268bd2; --yellow: #b58900; --orange: #cb4b16; --red: #dc322f; --magenta: #d33682; --violet: #6c71c4;
+    --cyan: #2aa198; --green: #859900; --code-bg: rgba(147, 161, 161, .08);
+  }
+  @media (prefers-color-scheme: light) {
+    :root:not([data-theme="dark"]) { --bg: #fdf6e3; --surface: #eee8d5; --line: #e2dbc6; --text: #586e75; --strong: #073642; --muted: #93a1a1; --code-bg: rgba(88, 110, 117, .07); }
+  }
+  :root[data-theme="light"] { --bg: #fdf6e3; --surface: #eee8d5; --line: #e2dbc6; --text: #586e75; --strong: #073642; --muted: #93a1a1; --code-bg: rgba(88, 110, 117, .07); }
+
+  * { box-sizing: border-box; }
+  html { scroll-padding-top: 76px; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.55 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  a { color: var(--accent); }
+  h1, h2, h3, h4 { color: var(--strong); line-height: 1.25; }
+  h2 { font-size: 1.45rem; margin: 0 0 6px; }
+  h3 { font-size: 1.08rem; margin: 26px 0 6px; }
+  h4 { font-size: .95rem; margin: 18px 0 4px; }
+  p { margin: 6px 0 10px; }
+  ul, ol { padding-left: 22px; margin: 6px 0 12px; }
+  li { margin: 3px 0; }
+  code, kbd, pre { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: .88em; }
+  code { background: var(--code-bg); padding: 1px 5px; border-radius: 5px; color: var(--cyan); }
+  pre { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; overflow-x: auto; line-height: 1.45; margin: 8px 0 14px; }
+  pre code { background: none; padding: 0; color: var(--text); }
+  kbd { border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 5px; padding: 0 5px; background: var(--surface); color: var(--strong); white-space: nowrap; }
+  strong { color: var(--strong); }
+
+  /* Kopf */
+  .top { position: sticky; top: 0; z-index: 5; background: var(--bg); border-bottom: 1px solid var(--line); }
+  .top-in { max-width: 1180px; margin: 0 auto; padding: 10px 16px; display: flex; gap: 12px; align-items: center; }
+  .top h1 { font-size: 1.1rem; margin: 0; white-space: nowrap; }
+  .top h1 span { color: var(--muted); font-weight: 500; }
+  #q { flex: 1; min-width: 0; font: inherit; color: var(--strong); background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; }
+  #q:focus { outline: none; border-color: var(--accent); }
+  .embedded .top-in { padding-right: 62px; } /* Platz für × der App */
+  .toc-btn { display: none; font: inherit; border: 1px solid var(--line); background: var(--surface); color: var(--strong); border-radius: 10px; padding: 7px 11px; cursor: pointer; }
+
+  /* Layout */
+  .wrap { max-width: 1180px; margin: 0 auto; display: grid; grid-template-columns: 240px minmax(0, 1fr); gap: 32px; padding: 0 16px 80px; }
+  nav.toc { position: sticky; top: 64px; align-self: start; max-height: calc(100vh - 72px); overflow: auto; padding: 18px 0; font-size: .9rem; }
+  nav.toc a { display: block; text-decoration: none; color: var(--text); padding: 4px 10px; border-radius: 8px; border-left: 2px solid transparent; }
+  nav.toc a:hover { background: var(--surface); }
+  nav.toc a.on { color: var(--accent); border-left-color: var(--accent); background: var(--surface); }
+  nav.toc a.sub { padding-left: 24px; font-size: .84rem; color: var(--muted); }
+  nav.toc a.sub.on { color: var(--accent); }
+  main { padding-top: 18px; min-width: 0; }
+  @media (max-width: 860px) {
+    .top h1 span { display: none; }
+    .wrap { grid-template-columns: 1fr; }
+    .toc-btn { display: block; }
+    nav.toc { display: none; position: fixed; top: 58px; left: 0; right: 0; max-height: calc(100vh - 58px); background: var(--bg); z-index: 4; padding: 10px 16px 30px; border-bottom: 1px solid var(--line); }
+    body.toc-open nav.toc { display: block; }
+  }
+
+  /* Abschnitte */
+  section.chapter { padding: 22px 0 18px; border-bottom: 1px solid var(--line); }
+  section.chapter:last-of-type { border-bottom: 0; }
+  .lead { font-size: 1.02rem; color: var(--strong); opacity: .9; }
+  .eyebrow { color: var(--accent); font-size: .78rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
+  .card { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 12px 16px; margin: 12px 0; }
+  .card > :first-child { margin-top: 0; }
+  .card > :last-child { margin-bottom: 0; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 12px; margin: 12px 0; }
+  .grid .card { margin: 0; }
+  .grid .card h4 { margin-top: 0; }
+  .tip { border-left: 3px solid var(--green); background: var(--surface); padding: 8px 12px; border-radius: 0 10px 10px 0; margin: 12px 0; }
+  .tip::before { content: "Tipp  "; color: var(--green); font-weight: 700; }
+  .warn { border-left: 3px solid var(--orange); background: var(--surface); padding: 8px 12px; border-radius: 0 10px 10px 0; margin: 12px 0; }
+  .warn::before { content: "Achtung  "; color: var(--orange); font-weight: 700; }
+  .new { display: inline-block; font-size: .7rem; font-weight: 700; color: var(--bg); background: var(--magenta); border-radius: 999px; padding: 0 7px; vertical-align: 2px; margin-left: 4px; }
+  table { border-collapse: collapse; width: 100%; margin: 8px 0 16px; font-size: .92rem; }
+  th, td { text-align: left; vertical-align: top; padding: 7px 10px; border-bottom: 1px solid var(--line); }
+  th { color: var(--muted); font-weight: 600; font-size: .82rem; text-transform: uppercase; letter-spacing: .04em; }
+  td:first-child { white-space: nowrap; }
+  td.wrap-ok { white-space: normal; }
+  .tbl { overflow-x: auto; }
+  .kind { font-size: .72rem; font-weight: 700; padding: 1px 7px; border-radius: 999px; white-space: nowrap; }
+  .k-q { color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent); }
+  .k-tag { color: var(--cyan); background: color-mix(in srgb, var(--cyan) 14%, transparent); }
+  .k-md { color: var(--violet); background: color-mix(in srgb, var(--violet) 14%, transparent); }
+  .k-file { color: var(--yellow); background: color-mix(in srgb, var(--yellow) 14%, transparent); }
+  .tabs-pic { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0 4px; }
+  .tabs-pic a { text-decoration: none; padding: 6px 12px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface); color: var(--strong); font-weight: 600; font-size: .9rem; }
+  .tabs-pic a:hover { border-color: var(--accent); }
+  .hidden-by-filter { display: none !important; }
+  #nohit { display: none; padding: 30px 0; color: var(--muted); }
+  mark { background: rgba(181, 137, 0, .35); color: inherit; border-radius: 3px; }
+  .q { color: var(--accent); font-weight: 600; }
+  .todo { color: var(--orange); }
+  .todo2 { color: var(--magenta); }
+  .todo3 { color: var(--red); font-weight: 700; }
+  .date { color: var(--violet); }
+  .tg { color: var(--cyan); }
+  .dim { color: var(--muted); }
+  footer { color: var(--muted); font-size: .85rem; padding: 20px 0; }
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="top-in">
+    <button class="toc-btn" type="button" aria-label="Inhalt" onclick="document.body.classList.toggle('toc-open')">☰</button>
+    <h1>Picker <span>Anleitung</span></h1>
+    <input id="q" type="search" placeholder="In der Anleitung suchen … (z. B. Klausur, #keep, Tab)" aria-label="In der Anleitung suchen" autocomplete="off">
+  </div>
+</header>
+
+<div class="wrap">
+<nav class="toc" id="toc" aria-label="Inhalt"></nav>
+<main id="main">
+
+<!-- ================================================================ -->
+<section class="chapter" id="ueberblick" data-title="Überblick">
+  <div class="eyebrow">Start</div>
+  <h2>Was Picker kann</h2>
+  <p class="lead">Picker ist eine App für deinen Obsidian-Vault: Vorlesungen als Fragen mitschreiben, diese Fragen per Karteikarten-System bis zur Klausur (und darüber hinaus) lernen, Tagebuch führen und alles blitzschnell durchsuchen. Alles steht als normale Markdown-Notizen in deinem Vault – Picker lädt nichts hoch.</p>
+
+  <div class="tabs-pic">
+    <a href="#home">🏠 Home &amp; Suche</a>
+    <a href="#study">📚 Study</a>
+    <a href="#review">🧠 Review</a>
+    <a href="#diary">📓 Diary</a>
+    <a href="#editor">✍️ Editor</a>
+    <a href="#ki">✦ KI</a>
+    <a href="#settings">⚙️ Settings</a>
+  </div>
+
+  <div class="grid">
+    <div class="card"><h4>1 · Mitschreiben (Study)</h4><p>Pro Fach und Vorlesung ein Dokument. Jede Zeile, die mit <code>?</code> endet, ist eine Frage; was darunter steht, ihre Antwort. Beim Speichern wird jede Frage eine eigene Notiz.</p></div>
+    <div class="card"><h4>2 · Freigeben</h4><p>Der Punkt vor jeder Frage zeigt ihren Status: <b>offen</b> → <b>bereit</b> → <b>nicht abfragen</b>. Nur <i>bereite</i> Fragen kommen ins Review.</p></div>
+    <div class="card"><h4>3 · Lernen (Review)</h4><p>Karteikarten mit FSRS (wie Anki): Nochmal / Schwer / Gut / Leicht. Mit Klausurdatum plant Picker so, dass am Klausurtag alles sitzt.</p></div>
+    <div class="card"><h4>4 · Finden (Home)</h4><p>Volltextsuche über Titel und Inhalt, mehrere Treffer gemeinsam bearbeiten, wichtige Todos und angepinnte Notizen.</p></div>
+  </div>
+
+  <h3 id="start">Erste Schritte</h3>
+  <ol>
+    <li><b>Installieren:</b> In Chrome (Android oder Computer) öffnen → Menü ⋮ → <i>Zum Startbildschirm hinzufügen</i> bzw. <i>App installieren</i>. Läuft danach im eigenen Fenster und offline.</li>
+    <li><b>Vault öffnen:</b> Nur den Vault-Ordner wählen (den mit <code>.obsidian/</code>) – nicht „Interner Speicher“ o. Ä.</li>
+    <li><b>Fach anlegen:</b> Study → <b>+ Neues Fach</b> (Name + Tag). Das schreibt einen Abschnitt in <code>Review.md</code>.</li>
+    <li><b>Vorlesung:</b> Fach antippen → <b>+ Neue VL heute</b> → Fragen tippen → <b>Speichern</b>.</li>
+    <li><b>Lernen:</b> Fragen auf <i>bereit</i> stellen (Punkt antippen) → Review → Stapel antippen.</li>
+  </ol>
+  <div class="tip">Unten wechselst du die Module; am Computer auch mit <kbd>Tab</kbd> / <kbd>Shift</kbd>+<kbd>Tab</kbd> (außerhalb von Textfeldern). Die App startet immer auf Home – dort öffnet das <b>?</b> oben links diese Anleitung.</div>
+  <p class="dim">Browser: Chrome / Edge / Brave auf Android und am Computer. Firefox, Safari und iPhone/iPad gehen nicht (es fehlt der Dateizugriff).</p>
+</section>
+
+<!-- ================================================================ -->
+<section class="chapter" id="spickzettel" data-title="Syntax-Spickzettel">
+  <div class="eyebrow">Übersicht</div>
+  <h2>Syntax-Spickzettel</h2>
+  <p class="lead">Alles, was du in Notizen schreiben kannst und was Picker daraus macht – auf einen Blick.</p>
+
+  <h3 id="syntax-fragen">In einer VL (Study-Editor)</h3>
+  <pre><code><span class="q">Was ist ein Equi-Join?</span>
+- Join mit Gleichheitsbedingung
+
+<span class="q">Wozu Normalisierung?</span> <span class="tg">#not-for-exam</span>
+- Anomalien vermeiden
+<span class="todo">!!! Folie 23 nochmal anschauen</span>
+
+<span class="date">14.10.2026</span>
+
+<span class="q">Welche Normalformen gibt es?</span> <span class="tg">#n/3 #keep</span>
+- 1NF, 2NF, 3NF</code></pre>
+  <div class="tbl"><table>
+    <tr><th>Schreibweise</th><th>Art</th><th>Bedeutung</th></tr>
+    <tr><td><code>Text?</code></td><td><span class="kind k-q">Frage</span></td><td class="wrap-ok">Nicht eingerückte Zeile, die mit <code>?</code> endet und nicht mit <code>- * + 1. &gt; # | ` ! &lt; ~ ::</code> beginnt. Alles bis zur nächsten Frage ist ihr Inhalt. Dateiname = Frage ohne „?“.</td></tr>
+    <tr><td><code>Frage? #tag</code></td><td><span class="kind k-tag">Tag</span></td><td class="wrap-ok">Zusätzliche Tags hinter der Frage (Fach- und Datums-Tag der VL werden nicht angezeigt).</td></tr>
+    <tr><td><code>!!! Text</code></td><td><span class="kind k-md">Todo</span></td><td class="wrap-ok"><span class="todo">normal</span>; <code>!!!!</code> <span class="todo2">wichtig</span>, <code>!!!!!</code> <span class="todo3">unbedingt schnell</span>. Ab „wichtig“ auch auf Home. Erledigt = Zeile löschen.</td></tr>
+    <tr><td><code>TT.MM.JJJJ</code></td><td><span class="kind k-md">Datumszeile</span></td><td class="wrap-ok">Allein in einer Zeile: alle Fragen darunter gehören zur VL dieses Tages (verschieben, nachtragen).</td></tr>
+    <tr><td><code>#n/4</code></td><td><span class="kind k-tag">Tag</span></td><td class="wrap-ok">„4 Punkte erwartet“ – Zähler beim Antwort-Notieren im Review.</td></tr>
+    <tr><td><code>#keep</code></td><td><span class="kind k-tag">Tag</span></td><td class="wrap-ok">♾ Fürs Leben: Karte läuft nach der Klausur weiter (Zeile lila). Rechtsklick auf die Frage → ♾.</td></tr>
+    <tr><td><code>::15.12.2026::</code></td><td><span class="kind k-md">Antwort</span></td><td class="wrap-ok">Eigene Antwort mit Datum („✍️ Antwort notieren“, „Heute sehe ich das so …“). Steht am Ende der Notiz, im Review eingeklappt.</td></tr>
+  </table></div>
+
+  <h3 id="syntax-tags">Tags mit Sonderbedeutung</h3>
+  <div class="tbl"><table>
+    <tr><th>Tag</th><th>Wirkung</th></tr>
+    <tr><td><code>#date/2026/10/14</code></td><td class="wrap-ok">Datum der VL bzw. des Diary-Eintrags. Fach-Tag + Datum = eine VL.</td></tr>
+    <tr><td><code>#review/weekly</code></td><td class="wrap-ok">Festes Intervall: <code>daily</code>, <code>weekly</code>, <code>monthly</code>, <code>yearly</code> oder frei <code>3d</code>, <code>2w</code>, <code>3m</code>, <code>2y</code>.</td></tr>
+    <tr><td><code>#reviewed/2026/12/15</code></td><td class="wrap-ok">Wann eine Karte mit festem Intervall zuletzt erledigt wurde.</td></tr>
+    <tr><td><code>#pinned</code></td><td class="wrap-ok">Auf Home angepinnt. Varianten: <code>#pinned/recent-answer</code> (neueste Antwort zeigen), <code>#pinned/always</code> (mit festem Intervall: auch an nicht fälligen Tagen zeigen).</td></tr>
+    <tr><td><code>#life/diary</code></td><td class="wrap-ok">Diary-Eintrag. Unterkategorien zum Taggen und für Streams: <code>#diary/…</code></td></tr>
+    <tr><td><code>#keep</code></td><td class="wrap-ok">Fürs Leben – siehe <a href="#klausur">Klausur</a>.</td></tr>
+    <tr><td><code>#n/4</code></td><td class="wrap-ok">Erwartete Anzahl Punkte einer Listen-Frage.</td></tr>
+  </table></div>
+
+  <h3 id="syntax-markdown">Markdown im Editor</h3>
+  <div class="tbl"><table>
+    <tr><th>Schreibweise</th><th>Ergebnis</th></tr>
+    <tr><td><code>**fett**</code> · <code>*kursiv*</code> · <code>~~weg~~</code></td><td class="wrap-ok"><b>fett</b>, <i>kursiv</i>, <s>durchgestrichen</s> – <kbd>Strg/⌘</kbd>+<kbd>B</kbd> / <kbd>I</kbd></td></tr>
+    <tr><td><code>==markiert==</code></td><td class="wrap-ok"><mark>gelb</mark>; farbig mit Emoji vorne: <code>==🔴rot==</code>, 🟠 🟡 🟢 🔵 🟣</td></tr>
+    <tr><td><code>[[Notiz]]</code></td><td class="wrap-ok">Link auf eine Notiz/Frage (öffnet im Nebenfenster). <kbd>Strg/⌘</kbd>+<kbd>K</kbd> fügt Links ein.</td></tr>
+    <tr><td><code>[Text](https://…)</code></td><td class="wrap-ok">Web-Link (Text markieren und URL einfügen geht auch).</td></tr>
+    <tr><td><code>![[bild.png|small]]</code></td><td class="wrap-ok">Bild. Größe: <code>small</code> (drei nebeneinander), <code>normal</code>, <code>big</code>, oder <code>|100</code> / <code>|100x145</code> px. Mehrere in einer Zeile = Bildreihe.</td></tr>
+    <tr><td><code>- [*]</code> · <code>- [!]</code> · <code>- [e]</code></td><td class="wrap-ok">★ Merke · ⚠ Wichtig · ✎ Beispiel (Listen-Marker wie im Minimal-Theme)</td></tr>
+    <tr><td><code>- [ ]</code> / <code>- [x]</code></td><td class="wrap-ok">Checkbox (antippen schaltet um)</td></tr>
+    <tr><td><code>```mermaid</code></td><td class="wrap-ok">Diagramm (Ablauf, Mindmap, Zeitstrahl, Sequenz …), antippen = groß</td></tr>
+    <tr><td><code>-&gt;</code> <code>&lt;=</code> <code>...</code> <code>--</code> <code>"</code></td><td class="wrap-ok">Smart Typography: → ≤ … – „“ (Backspace direkt danach macht es rückgängig)</td></tr>
+  </table></div>
+
+  <h3 id="syntax-dateien">Steuer-Dateien im Vault</h3>
+  <div class="tbl"><table>
+    <tr><th>Datei</th><th>Wofür</th></tr>
+    <tr><td><code>Review.md</code></td><td class="wrap-ok">Fächer/Stapel, Tageslimits, Klausuren, VL-Titel, trainierte Gewichte – siehe <a href="#review-md">Review.md</a>.</td></tr>
+    <tr><td><code>Streams.md</code></td><td class="wrap-ok">Streams im Diary (Tag über die Zeit, Kapitel).</td></tr>
+    <tr><td><code>Prompts.md</code></td><td class="wrap-ok">Eigene KI-Abkürzungen (<code>## summary</code> + Prompt, <code>{{text}}</code> = markierter Text).</td></tr>
+    <tr><td><code>Transkripte/</code></td><td class="wrap-ok">Live-Transkripte der Vorlesungen (<code>Stapel TT.MM.JJJJ.md</code>).</td></tr>
+    <tr><td><code>images/</code></td><td class="wrap-ok">Eingefügte Bilder (Screenshots, Ziehen).</td></tr>
+    <tr><td><code>.picker/</code></td><td class="wrap-ok">Technisches: Änderungs-Log des Obsidian-Plugins, Vektoren für ähnliche Fragen.</td></tr>
+    <tr><td><code>.trash/</code></td><td class="wrap-ok">Papierkorb – gelöschte Fragen landen hier (wie in Obsidian).</td></tr>
+  </table></div>
+
+  <h3 id="syntax-frontmatter">Felder in der Frontmatter einer Frage</h3>
+  <p>Schreibt Picker selbst – du musst sie nicht anfassen, aber gut zu wissen, was sie bedeuten:</p>
+  <div class="tbl"><table>
+    <tr><th>Feld</th><th>Bedeutung</th></tr>
+    <tr><td><code>review-state</code></td><td class="wrap-ok"><code>ready</code> (bereit), <code>skip</code> (nicht abfragen), <code>open</code>; ohne Feld = offen</td></tr>
+    <tr><td><code>study-order</code></td><td class="wrap-ok">Reihenfolge innerhalb der VL</td></tr>
+    <tr><td><code>fsrs-due</code>, <code>fsrs-stability</code>, <code>fsrs-difficulty</code>, <code>fsrs-last</code>, <code>fsrs-reps</code>, <code>fsrs-lapses</code></td><td class="wrap-ok">Lernstand (wann fällig, wie stabil, wie schwer)</td></tr>
+    <tr><td><code>fsrs-log</code></td><td class="wrap-ok">Verlauf aller Bewertungen (Datum + Note 1–4, 0 = neu lernen) – fürs Modell-Training</td></tr>
+    <tr><td><code>sr-start</code></td><td class="wrap-ok">Tag der ersten Bewertung (zählt fürs Tageslimit neuer Karten)</td></tr>
+    <tr><td><code>written</code></td><td class="wrap-ok">Uhrzeit, zu der die Frage in der VL getippt wurde (Sprung ins Transkript)</td></tr>
+    <tr><td><code>asked-again</code></td><td class="wrap-ok">Diary: Tage, an denen du dir die Frage erneut gestellt hast</td></tr>
+  </table></div>
+</section>
+
+<!-- ================================================================ -->
+<section class="chapter" id="home" data-title="Home &amp; Suche">
+  <div class="eyebrow">Modul</div>
+  <h2>🏠 Home &amp; Suche</h2>
+  <p class="lead">Startbildschirm: oben die Suche, darunter wichtige Todos und angepinnte Notizen.</p>
+
+  <h3 id="suche">Suche</h3>
+  <ul>
+    <li>Sucht in <b>Dateiname und Inhalt</b> aller Notizen; mehrere Wörter müssen alle vorkommen. Treffer im Namen oben, darunter ein Ausschnitt mit markierter Fundstelle. <kbd>Enter</kbd> öffnet den ersten Treffer, <kbd>Esc</kbd> oder ✕ leert.</li>
+    <li><b>Fragen</b> (aus einem Stapel oder mit <code>#date/…</code>) öffnen sich im <b>Fragen-Editor</b> wie in Study; alles andere im normalen Editor.</li>
+    <li>Oben rechts im Fragen-Editor <b>⋯</b>: <i>In VL öffnen</i>, <i>Als Datei bearbeiten</i> (mit Frontmatter), <i>Link kopieren</i>.</li>
+  </ul>
+
+  <h3 id="gemeinsam">Mehrere Fragen gemeinsam bearbeiten</h3>
+  <ol>
+    <li>Treffer <b>lang drücken</b> (Handy) bzw. <b>Rechtsklick</b> (Computer) startet die Auswahl; danach wählt Antippen weitere aus – auch über mehrere Suchen hinweg.</li>
+    <li>Unten <b>✎ Gemeinsam bearbeiten</b>: alle Fragen in einem Editor, jede mit Farbe und <b>Nummer · Stapel · Datum</b> am Rand.</li>
+  </ol>
+  <div class="grid">
+    <div class="card"><h4>Frage umschreiben</h4><p>= Datei umbenennen. Lernstand bleibt, <code>[[Links]]</code> ziehen mit.</p></div>
+    <div class="card"><h4>Frage-Zeile löschen</h4><p>= Papierkorb (beim Speichern mit Rückfrage; oben steht „1 wird gelöscht“).</p></div>
+    <div class="card"><h4>Neue Frage-Zeile</h4><p>= neue Notiz mit Ordner und Tags der Frage darüber („neu“ am Rand).</p></div>
+    <div class="card"><h4>Badge antippen</h4><p>Tag-Zeile bearbeiten – so verschiebst du eine Frage in eine andere VL / ein anderes Fach.</p></div>
+  </div>
+
+  <h3 id="todos-home">Wichtige Todos &amp; Angepinnt</h3>
+  <ul>
+    <li><b>Wichtige Todos:</b> alle <code>!!!!</code> und <code>!!!!!</code> aus dem ganzen Vault (eingeklappt, die Überschrift zeigt die Anzahl). Antippen springt in die VL an die Stelle.</li>
+    <li><b>Angepinnt:</b> Notizen mit <code>#pinned</code>. Mit festem Intervall (<code>#pinned #review/weekly</code>) erscheinen sie nur, wenn fällig – mit Antwortfeld und <b>Bestätigen</b>.</li>
+  </ul>
+</section>
+
+<!-- ================================================================ -->
+<section class="chapter" id="study" data-title="Study">
+  <div class="eyebrow">Modul</div>
+  <h2>📚 Study – Vorlesungen nacharbeiten</h2>
+  <p class="lead">Fächer → Vorlesungen → ein Dokument pro VL. Eine <b>VL</b> sind alle Notizen eines Fachs mit demselben <code>#date/…</code>.</p>
+
+  <h3 id="faecher">Fächer und VLs</h3>
+  <ul>
+    <li><b>Übersicht:</b> jedes Fach mit offenen Todos, Zahl der VLs/Fragen und einem Balken für den Review-Status (gelb offen, grün bereit, grau nicht abfragen). Alles bereit → leicht grün mit hüpfendem ✦.</li>
+    <li><b>+ Neues Fach</b> (Name + Tag) und <b>Review.md bearbeiten</b> stehen oben.</li>
+    <li><b>Rechtsklick auf ein Fach</b> (Handy: lang drücken): Klausurdatum und Lern-Parameter setzen – siehe <a href="#stapel-parameter">Stapel-Parameter</a>. <span class="new">NEU</span></li>
+    <li><b>Fach antippen:</b> <i>+ Neue VL heute</i> (optional mit Titel, z. B. „Chapter 1 + 2“), offene Todos des Fachs, alle VLs.</li>
+  </ul>
+
+  <h3 id="vl-editor">Der VL-Editor</h3>
+  <p>Fragen sind blau/lila hinterlegt, Todos orange, Fehler rot – du siehst beim Tippen sofort, was als Frage gilt. Syntax: siehe <a href="#spickzettel">Spickzettel</a>.</p>
+  <div class="grid">
+    <div class="card"><h4>Review-Status</h4><p>Punkt vor der Frage antippen: <b>offen</b> (○) → <b>bereit</b> (grün) → <b>nicht abfragen</b> (grau). Bereite Fragen sind gegen versehentliches Umschreiben gesperrt.</p></div>
+    <div class="card"><h4>Menü an der Frage</h4><p>Punkt lang drücken / Rechtsklick: KI-Aktionen, ◇ Diagramm, Umbenennen (mit Lernstand), 🔗 Link kopieren, ♾ Fürs Leben, ⟲ Neu lernen, 🎙 Zur Stelle im Transkript.</p></div>
+    <div class="card"><h4>Frage gibt es schon</h4><p>Orange unterkringelt mit <b>!</b>: antippen zeigt die vorhandene im Nebenfenster → <i>Zusammenführen</i>, <i>… und hierher holen</i> oder <i>Link einfügen</i>.</p></div>
+    <div class="card"><h4>Ähnliche Fragen</h4><p><b>≈</b> = dieselbe Frage anders formuliert (KI-geprüft), <b>↔ N</b> = verwandte Fragen zum Nachschlagen.</p></div>
+  </div>
+
+  <h3 id="speichern-study">Speichern – was passiert?</h3>
+  <ul>
+    <li>Gleiche Frage → nur der Inhalt wird ersetzt (Lernstand, Tags bleiben).</li>
+    <li>Neue Frage → neue Notiz im Ordner der VL mit den Tags der VL.</li>
+    <li>Fehlende Frage → nach Rückfrage in den Papierkorb.</li>
+    <li>Direkt im Text umformuliert = <b>neue</b> Notiz (Lernstand weg)! Zum Umformulieren mit Lernstand: Menü → <b>Umbenennen</b>.</li>
+  </ul>
+  <div class="tip">Ungespeicherter Text bleibt als Entwurf erhalten, auch wenn die App zugeht. Selbst „verwerfen“ ist 30 Tage lang wiederherstellbar.</div>
+
+  <h3 id="vl-extras">Extras im VL-Editor</h3>
+  <ul>
+    <li><b>✦ KI für die ganze VL → ◇ Zeitstrahl:</b> Mermaid-Zeitstrahl aus deinen Antworten (grob / fein), als eigene Frage ganz oben.</li>
+    <li><b>PDF:</b> die VL als schlichtes Dokument (LaTeX-Stil) zum Weitergeben – ohne Todos und Tags.</li>
+    <li><b>Review-Modus ◐:</b> nach dem ersten <kbd>Tab</kbd> oben – alles verschwommen, <kbd>Tab</kbd> deckt Schritt für Schritt auf.</li>
+    <li><b>Blättern:</b> ohne Fokus springt <kbd>Tab</kbd> / <kbd>Shift</kbd>+<kbd>Tab</kbd> von Frage zu Frage.</li>
+  </ul>
+
+  <h3 id="transkript">Live-Transkript der Vorlesung</h3>
+  <p class="dim">Nur am Computer (Chrome/Edge mit WebGPU). Das Sprachmodell läuft lokal im Browser.</p>
+  <ul>
+    <li>Oben rechts im VL-Editor: <b>○</b> startet die Aufnahme – währenddessen dreht sich eine <b>🌞</b>. Klick = Pause (⏸), <b>Rechtsklick → ■ Beenden</b>.</li>
+    <li><b>▤</b> klappt das Transkript-Panel auf: Fließtext mit Uhrzeiten, grau der noch vorläufige Rest.</li>
+    <li>Text markieren → Rechtsklick → <b>✦ Stichpunkte (KI)</b>: wörtliche, aufgeräumte Stichpunkte.</li>
+    <li><b>Audio</b> (Opus, ~16 MB / 90 min, nur im Browser): nach dem Beenden <i>Behalten</i> oder <i>Löschen</i>; ohne Antwort 7 Tage. Mit Audio spielt ein Klick auf einen Satz ab dieser Stelle.</li>
+    <li>Rechtsklick auf eine Frage → <b>🎙 Zur Stelle im Transkript</b> springt dorthin, wo du die Frage getippt hast.</li>
+    <li>Das Transkript selbst ist eine Notiz in <code>Transkripte/</code> – die Suche findet es.</li>
+  </ul>
+  <div class="warn">Tonaufnahmen der Vorlesung nur mit Zustimmung (§ 201 StGB).</div>
+
+  <h3 id="study-tastatur">Ohne Maus (Computer)</h3>
+  <p>In der Fächer-Liste einfach lostippen filtert; <kbd>↑</kbd>/<kbd>↓</kbd> wählen, <kbd>Enter</kbd> öffnet, <kbd>←</kbd>/<kbd>→</kbd> Ebene hoch/runter. In einem Fach öffnet <kbd>Enter</kbd> die VL von heute (oder legt sie an). <kbd>Esc</kbd> im VL-Editor speichert und geht zur Übersicht. Ablauf: <kbd>Esc</kbd> → Fach tippen → <kbd>Enter</kbd> → <kbd>Enter</kbd>.</p>
+</section>
+
+<!-- ================================================================ -->
+<section class="chapter" id="review" data-title="Review">
+  <div class="eyebrow">Modul</div>
+  <h2>🧠 Review – Karteikarten</h2>
+  <p class="lead">Vorderseite = Frage (Dateiname), Rückseite = Inhalt. Abgefragt werden nur Fragen mit Status <b>bereit</b>.</p>
+
+  <h3 id="review-ablauf">Ablauf einer Karte</h3>
+  <div class="tbl"><table>
+    <tr><th>Knopf</th><th>Taste</th><th>Wirkung</th></tr>
+    <tr><td>Antwort zeigen</td><td><kbd>Leertaste</kbd></td><td class="wrap-ok">Rückseite aufdecken</td></tr>
+    <tr><td>Nochmal</td><td><kbd>N</kbd></td><td class="wrap-ok">Nicht gewusst – morgen wieder, und am Ende dieser Sitzung nochmal („Gewusst ✓“)</td></tr>
+    <tr><td>Schwer / Gut / Leicht</td><td><kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd></td><td class="wrap-ok">Unter jedem Knopf steht der nächste Abstand</td></tr>
+    <tr><td>↶ Rückgängig</td><td><kbd>U</kbd></td><td class="wrap-ok">Letzte Bewertung zurücknehmen</td></tr>
+    <tr><td>↷ Überspringen</td><td></td><td class="wrap-ok">Karte unverändert lassen</td></tr>
+    <tr><td>⊘ Aussortieren</td><td></td><td class="wrap-ok">Status „nicht abfragen“ (z. B. Orga-Fragen)</td></tr>
+    <tr><td>⟲ Neu lernen</td><td></td><td class="wrap-ok">Lernstand zurücksetzen (z. B. nach großer Überarbeitung)</td></tr>
+  </table></div>
+  <ul>
+    <li>Über jeder Karte steht der <b>Stapel</b>, aus dem sie kommt; darunter 🧠 wie sicher du sie jetzt weißt.</li>
+    <li><b>✍️ Antwort notieren</b> hängt eine datierte eigene Antwort an. <b>✎</b> neben der Frage benennt um (Lernstand und Links bleiben).</li>
+    <li>Links auf der Rückseite öffnen sich im Nebenfenster; <b>Verwandte Fragen</b> stehen eingeklappt unter der Antwort.</li>
+  </ul>
+
+  <h3 id="ki-karte">✦ KI zu einer Karte</h3>
+  <p>Oben rechts in der Kopfzeile:</p>
+  <ul>
+    <li><b>Erklären &amp; korrigieren</b>, <b>Merkhilfe</b>, <b>Beispiel</b> oder ein eigener Prompt.</li>
+    <li><b>Karte verbessern:</b> minimale Korrektur deiner Rückseite, Änderungen grün/rot – <i>Übernehmen</i>, <i>Anpassen</i>, <i>Verwerfen</i>.</li>
+    <li><b>Frage besser formulieren:</b> drei Vorschläge → umbenennen mit Lernstand.</li>
+    <li><b>Frage aufteilen:</b> der Vorschlag öffnet sich im <b>Fragen-Editor</b> – dort frei bearbeiten. Speichern fragt immer nach („So übernehmen?“), dann kommen die neuen Karten ans Ende der Sitzung und die alte in den Papierkorb. Zurück verwirft.</li>
+  </ul>
+
+  <h3 id="fsrs">Wie geplant wird (FSRS)</h3>
+  <p>FSRS-6 (wie in Anki) schätzt pro Karte <b>Stabilität</b> und <b>Schwierigkeit</b> und legt die nächste Wiederholung auf den Tag, an dem deine Erinnerung auf die <b>Ziel-Erinnerung</b> fällt (Standard <b>95 %</b>). Immer „Gut“ ergibt etwa 1 → 3 → 8 → 19 Tage, immer „Leicht“ 3 → 14 → 52.</p>
+  <ul>
+    <li>Fällige Karten kommen immer alle dran (überfälligste zuerst), dann neue – älteste VL zuerst.</li>
+    <li><b>Tageslimit neue Karten</b> (Standard 5) und <b>feste Intervalle</b> (Standard 5): Felder unten in der Review-Übersicht. Ist ein Stapel durch, holt <b>+5</b> heute fünf weitere.</li>
+    <li>Im Hintergrund wird der Reihe nach gespeichert; ein Punkt in der Kopfzeile zeigt Ausstehendes.</li>
+  </ul>
+
+  <h3 id="stapel-parameter">Stapel-Parameter per Rechtsklick <span class="new">NEU</span></h3>
+  <p><b>Rechtsklick auf einen Stapel</b> (Review-Übersicht oder Study-Fächerliste; am Handy lang drücken) öffnet ein kleines Formular:</p>
+  <div class="tbl"><table>
+    <tr><th>Feld</th><th>Bedeutung</th><th>in Review.md</th></tr>
+    <tr><td>Neue Karten pro Tag</td><td class="wrap-ok">Limit nur für diesen Stapel (leer = Standard)</td><td><code>- new: 8</code></td></tr>
+    <tr><td>Reihenfolge</td><td class="wrap-ok">älteste VL zuerst · neueste zuerst · zufällig</td><td><code>- order: random</code></td></tr>
+    <tr><td>Ziel-Erinnerung %</td><td class="wrap-ok">Höher = öfter wiederholen, sicherer behalten</td><td><code>- retention: 0.92</code></td></tr>
+    <tr><td>Klausur</td><td class="wrap-ok">Datum der Klausur („keine Klausur“ entfernt es)</td><td><code>- exam: 2027-02-10</code></td></tr>
+    <tr><td>Am Klausurtag %</td><td class="wrap-ok">So sicher soll jede Karte am Klausurtag sitzen</td><td><code>- exam-retention: 0.97</code></td></tr>
+  </table></div>
+  <p><kbd>Enter</kbd> oder <b>Speichern</b> schreibt es in <code>Review.md</code>; Name und Tag änderst du über <b>Review.md bearbeiten</b>.</p>
+
+  <h3 id="klausur">Klausur &amp; ♾ Fürs Leben</h3>
+  <div class="grid">
+    <div class="card"><h4>🎓 Bis zur Klausur</h4><p>Ziel: am Klausurtag sitzt jede Karte mit mindestens „Am Klausurtag %“. Reicht der nächste Abstand darüber hinaus, ist die Karte <b>abgegolten</b>; sonst kommt sie am Tag vor der Klausur noch einmal.</p></div>
+    <div class="card"><h4>Auf der Karte</h4><p>🧠 = jetzt, 🎓 = am Klausurtag. Ist es das <b>letzte Mal vor der Klausur</b>, siehst du das vorher – mit den Schaltern <i>🔁 kurz vor der Klausur nochmal</i> und <i>♾ fürs Leben</i>.</p></div>
+    <div class="card"><h4>Nach der Klausur</h4><p>Der Stapel wird grau. Karten mit <code>#keep</code> laufen in „Alle“ weiter, die übrigen sind pausiert (Lernstand bleibt).</p></div>
+    <div class="card"><h4>♾ #keep setzen</h4><p>VL-Editor: Rechtsklick auf die Frage → ♾ Fürs Leben (Zeile wird lila). Im Review über den Schalter, oder von Hand.</p></div>
+  </div>
+  <p>Die Übersicht zeigt „🎓 10.02.2027 (in 57 T)“ und warnt, wenn das Tageslimit nicht reicht, um bis dahin alle neuen Karten einzuführen.</p>
+
+  <h3 id="feste-intervalle">Feste Intervalle</h3>
+  <p>Für Dinge, die nicht per FSRS, sondern regelmäßig kommen sollen: <code>#review/weekly</code>, <code>#review/3m</code> … plus <code>#reviewed/JJJJ/MM/TT</code>. Im Review: <b>✅ Erledigt – wieder:</b> mit Auswahl des nächsten Intervalls (<kbd>Enter</kbd> = wie bisher, <kbd>1</kbd>–<kbd>7</kbd> = aus der Auswahl). Intervall ändern ohne zu erledigen: 📅 antippen.</p>
+
+  <h3 id="modell">🧠 Modell trainieren</h3>
+  <p>Unten in der Review-Übersicht. Ab 50 Bewertungen (verlässlich ab ~1000) passt <b>Auf meine Bewertungen trainieren</b> die 21 Gewichte von FSRS an dich an – nach dem Verfahren des offiziellen Optimierers, im Browser. Vorher siehst du: wie viel genauer die Vorhersage wird, die Abstände in Tagen bisher/neu und alle Gewichte mit Bedeutung. <b>Übernehmen</b> schreibt sie in <code>Review.md</code>; beliebig oft wiederholbar, <b>Zurück zum Standard</b> jederzeit.</p>
+
+  <h3 id="review-md">Review.md im Ganzen</h3>
+  <pre><code><span class="dim">---</span>
+new-per-day: 5            <span class="dim"># neue Karten pro Tag (alle Stapel)</span>
+fixed-per-day: 5          <span class="dim"># feste Intervalle pro Tag</span>
+fixed-name: Wiederholen   <span class="dim"># Anzeigename „Feste Intervalle“</span>
+retention: 0.95           <span class="dim"># Ziel-Erinnerung</span>
+exam-retention: 0.95      <span class="dim"># am Klausurtag</span>
+<span class="dim">---</span>
+## Analysis I             <span class="dim"># Überschrift = Name des Stapels</span>
+- tag: #uni/ana1          <span class="dim"># genau ein Tag (Untertags zählen mit)</span>
+- new: 10
+- order: random           <span class="dim"># date-asc (Standard) | date-desc | random</span>
+- retention: 0.92
+- exam: 2027-02-10
+- exam-retention: 0.97
+- vl: 2026-10-14 Chapter 1 + 2   <span class="dim"># VL-Titel</span></code></pre>
+</section>
+
+<!-- ================================================================ -->
+<section class="chapter" id="diary" data-title="Diary">
+  <div class="eyebrow">Modul</div>
+  <h2>📓 Diary</h2>
+  <p class="lead">Tagebuch-Fragen schreiben, lesen, taggen und über die Zeit verfolgen. Einträge sind Notizen mit <code>#life/diary</code> und <code>#date/…</code>.</p>
+  <div class="grid">
+    <div class="card"><h4>Schreiben</h4><p>Wie eine VL: Frage-Zeilen mit Antwort darunter; jede wird beim Speichern ein Eintrag von heute (eine Datumszeile <code>TT.MM.JJJJ</code> setzt ein anderes Datum). Chips setzen ein festes Wiederhol-Intervall. Gibt es die Frage schon: <b>↪ Als Antwort anhängen</b>.</p></div>
+    <div class="card"><h4>Einträge</h4><p>Die letzten 100 Einträge als ein Dokument, neueste Tage oben – lesen, ändern, ergänzen, löschen und alles auf einmal speichern.</p></div>
+    <div class="card"><h4>Taggen</h4><p>Einträge ohne <code>#diary/…</code> einsortieren: Tags rechts antippen, <b>Prüfen &amp; bestätigen</b> schreibt sie (nur hinzufügen, nie entfernen).</p></div>
+    <div class="card"><h4>Streams</h4><p>Ein Tag über die Zeit (z. B. <code>#diary/mental</code>): Zeitleiste, Kapitel, <b>Damals</b> (vor 1 Monat/3 Monaten/1 Jahr, Damals ↔ Heute) und <b>Muster</b> (auffällige Wörter pro Phase). „Heute sehe ich das so …“ hängt eine neue Antwort an.</p></div>
+  </div>
+  <pre><code>## Mental                                   <span class="dim"># Streams.md</span>
+- tag: #diary/mental
+- kapitel: 2026-01-12 bis 2026-02-20 Prüfungsphase
+- kapitel: 2026-10-06 bis heute Wintersemester</code></pre>
+</section>
+
+<!-- ================================================================ -->
+<section class="chapter" id="editor" data-title="Editor">
+  <div class="eyebrow">Überall</div>
+  <h2>✍️ Editor, Links &amp; Fenster</h2>
+  <p class="lead">Alle Editoren (Notiz, VL, Diary, Nebenfenster) sind derselbe Markdown-Editor mit Live-Vorschau wie Obsidian: gerendert wird alles, nur wo der Cursor steht, erscheint der Quelltext.</p>
+
+  <h3 id="bilder">Bilder &amp; Diagramme</h3>
+  <ul>
+    <li><b>Einfügen:</b> Screenshot/Bild einfügen oder hineinziehen → landet in <code>images/</code>, im Text <code>![[Pasted image ….png|small]]</code>.</li>
+    <li><b>Antippen</b> zeigt groß; mehrere Bilder in einer Zeile → mit ‹ › / Pfeiltasten / Wischen blättern.</li>
+    <li><b>Mermaid:</b> <code>```mermaid</code>-Block = Diagramm (offline). Antippen = groß, <b>‹›</b> zeigt den Code.</li>
+  </ul>
+
+  <h3 id="links">Links &amp; Suchen in Fenstern</h3>
+  <ul>
+    <li><kbd>Strg/⌘</kbd>+<kbd>K</kbd>: Notizname tippen → <code>[[Notiz]]</code>, oder URL → <code>[Text](URL)</code>.</li>
+    <li><kbd>⌥</kbd>+<kbd>Space</kbd> (bzw. <kbd>Alt</kbd>+<kbd>Space</kbd> oder <kbd>Strg/⌘</kbd>+<kbd>Shift</kbd>+<kbd>Space</kbd>) oder Rechtsklick → <b>🔍 Suchen …</b>: Suche überall in der App. <kbd>Enter</kbd> öffnet ein <b>Fenster</b>, <kbd>Strg/⌘</kbd>+<kbd>Enter</kbd> fügt <code>[[Frage]]</code> an der Cursorposition ein.</li>
+    <li><b>Fenster</b> zeigen Notizen zum Lesen: verschieben, Größe ziehen, 🔗 Link kopieren, ⤵ Link einfügen, ✎ bearbeiten. Unten eine <b>Taskleiste</b> mit allen Fenstern.</li>
+  </ul>
+
+  <h3 id="schreibhilfen">Schreibhilfen</h3>
+  <div class="grid">
+    <div class="card"><h4>Tag-Vorschläge</h4><p><code>#</code> + Zeichen → bis zu 6 Tags aus dem Vault; <kbd>Enter</kbd>/<kbd>Tab</kbd> übernimmt.</p></div>
+    <div class="card"><h4>Formatleiste (Handy)</h4><p>Über der Tastatur: <b>B</b>, <i>I</i>, <b>H</b> (markieren), 🔗 Link.</p></div>
+    <div class="card"><h4>Korrektur (Computer)</h4><p>Unbekanntes Wort → Vorschläge darunter (<kbd>Alt</kbd>+<kbd>1</kbd>…). Doppelklick → zusätzlich KI-Vorschläge.</p></div>
+    <div class="card"><h4>KI auf Markierung</h4><p>Text markieren → Feld darunter (<kbd>Strg/⌘</kbd>+<kbd>J</kbd>): Prompt oder Abkürzung aus <code>Prompts.md</code> → Antwort einfügen.</p></div>
+  </div>
+  <p>Rechtsklick in den Text: Suchen, Ausschneiden, Kopieren, Einfügen. <kbd>Shift</kbd>+Rechtsklick zeigt das Browser-Menü (z. B. Rechtschreibung).</p>
+</section>
+
+<!-- ================================================================ -->
+<section class="chapter" id="ki" data-title="KI">
+  <div class="eyebrow">Optional</div>
+  <h2>✦ KI einrichten</h2>
+  <p class="lead">Alle KI-Funktionen sind optional – ohne KI funktioniert alles andere normal. Einrichten unter <b>Settings → KI</b>.</p>
+  <div class="tbl"><table>
+    <tr><th>Anbieter</th><th>Wann</th><th>Hinweis</th></tr>
+    <tr><td><b>Claude</b></td><td class="wrap-ok">Vorrang, sobald ein API-Key gespeichert ist</td><td class="wrap-ok">Key verschlüsselt im Browser; „Schnell“ = Haiku, „Gut“ = Opus mit Thinking. <b>Testen</b> prüft alles.</td></tr>
+    <tr><td><b>Lokal (Ollama)</b></td><td class="wrap-ok">Wenn eingeschaltet und Claude nicht verfügbar</td><td class="wrap-ok">Nichts verlässt den Computer; auch für „ähnliche Fragen“ (Embeddings) nötig.</td></tr>
+    <tr><td><b>Tinfoil</b></td><td class="wrap-ok">Letzte Option, nur wenn eingeschaltet</td><td class="wrap-ok">Verschlüsselt, geprüfte Enclave.</td></tr>
+  </table></div>
+  <p><b>Stufen:</b> „Schnell“ für Korrektur und Vergleiche, „Gut“ für Erklärungen, Aufteilen, Diagramme. In Settings je Anbieter änderbar.</p>
+  <h3 id="aehnliche">Ähnliche Fragen</h3>
+  <p><b>Settings → Ähnliche Fragen → Berechnen &amp; vergleichen</b> (braucht Ollama mit <code>qwen3-embedding:0.6b</code>). Danach erkennt der Editor Dubletten (<b>≈</b>) und zeigt verwandte Fragen (<b>↔</b>) – das Nachschlagen klappt dann auch am Handy.</p>
+</section>
+
+<!-- ================================================================ -->
+<section class="chapter" id="settings" data-title="Settings &amp; Sync">
+  <div class="eyebrow">System</div>
+  <h2>⚙️ Settings, Abgleich &amp; Sync</h2>
+  <ul>
+    <li><b>Name</b> (für den PDF-Export), <b>KI</b>, <b>Ähnliche Fragen</b>, <b>Darstellung</b> (Automatisch / Hell / Dunkel, Solarized).</li>
+    <li><b>Abgleich:</b> Picker hält eine Kopie aller Notizen im Browser, damit die Suche sofort da ist, und liest beim Start nur Geänderte neu. <b>Jetzt abgleichen</b> / <b>Komplett abgleichen</b> von Hand. Eine dünne Linie oben zeigt den Fortschritt.</li>
+    <li><b>Zugriff erlauben:</b> Entzieht Chrome den Ordnerzugriff (z. B. nach langer Zeit im Hintergrund), erscheint oben eine Leiste – antippen genügt.</li>
+    <li><b>Obsidian-Plugin „Picker Changelog“</b> (optional, Handy): protokolliert Änderungen, damit der Abgleich nur die geänderten Dateien prüfen muss. Kontrolle unter Settings → Plugin-Log.</li>
+  </ul>
+  <div class="tip">Alles Wichtige steht in den Notizen selbst (Status, Lernstand, Verlauf) – über Obsidian Sync ist es auf allen Geräten gleich. Audio-Aufnahmen und Entwürfe bleiben dagegen nur im jeweiligen Browser.</div>
+</section>
+
+<!-- ================================================================ -->
+<section class="chapter" id="tasten" data-title="Tastenkürzel">
+  <div class="eyebrow">Computer</div>
+  <h2>⌨️ Tastenkürzel</h2>
+  <div class="tbl"><table>
+    <tr><th>Wo</th><th>Taste</th><th>Wirkung</th></tr>
+    <tr><td>Überall</td><td><kbd>Tab</kbd> / <kbd>Shift</kbd>+<kbd>Tab</kbd></td><td class="wrap-ok">Modul wechseln (außerhalb von Textfeldern)</td></tr>
+    <tr><td>Überall</td><td><kbd>⌥</kbd>+<kbd>Space</kbd></td><td class="wrap-ok">Suche in Fenstern</td></tr>
+    <tr><td>Editor</td><td><kbd>Strg/⌘</kbd>+<kbd>S</kbd></td><td class="wrap-ok">Speichern</td></tr>
+    <tr><td>Editor</td><td><kbd>Strg/⌘</kbd>+<kbd>B</kbd> / <kbd>I</kbd></td><td class="wrap-ok">fett / kursiv</td></tr>
+    <tr><td>Editor</td><td><kbd>Strg/⌘</kbd>+<kbd>K</kbd></td><td class="wrap-ok">Link einfügen</td></tr>
+    <tr><td>Editor</td><td><kbd>Strg/⌘</kbd>+<kbd>J</kbd></td><td class="wrap-ok">KI-Prompt auf markierten Text</td></tr>
+    <tr><td>Editor</td><td><kbd>Alt</kbd>+<kbd>1</kbd>…<kbd>9</kbd></td><td class="wrap-ok">Korrekturvorschlag übernehmen</td></tr>
+    <tr><td>Study-Liste</td><td>Tippen, <kbd>↑</kbd><kbd>↓</kbd>, <kbd>Enter</kbd>, <kbd>←</kbd><kbd>→</kbd></td><td class="wrap-ok">Filtern, wählen, öffnen, Ebene wechseln</td></tr>
+    <tr><td>VL-Editor</td><td><kbd>Tab</kbd> (ohne Fokus)</td><td class="wrap-ok">Zur nächsten Frage; danach ◐ Review-Modus</td></tr>
+    <tr><td>VL-Editor</td><td><kbd>Esc</kbd></td><td class="wrap-ok">Speichern und zur Fächer-Übersicht</td></tr>
+    <tr><td>Review</td><td><kbd>Leertaste</kbd></td><td class="wrap-ok">Antwort zeigen</td></tr>
+    <tr><td>Review</td><td><kbd>N</kbd> · <kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd></td><td class="wrap-ok">Nochmal · Schwer, Gut, Leicht</td></tr>
+    <tr><td>Review</td><td><kbd>Enter</kbd> · <kbd>1</kbd>–<kbd>7</kbd></td><td class="wrap-ok">Feste Intervalle: erledigt (wie bisher / mit Auswahl)</td></tr>
+    <tr><td>Review</td><td><kbd>U</kbd></td><td class="wrap-ok">Rückgängig</td></tr>
+  </table></div>
+
+  <h3 id="rechtsklick">Rechtsklick / lang drücken – wo es etwas gibt</h3>
+  <div class="tbl"><table>
+    <tr><th>Worauf</th><th>Was</th></tr>
+    <tr><td>Stapel / Fach</td><td class="wrap-ok">Klausur, neue Karten pro Tag, Reihenfolge, Ziel-Erinnerung <span class="new">NEU</span></td></tr>
+    <tr><td>Punkt vor einer Frage</td><td class="wrap-ok">Menü der Frage (KI, Diagramm, Umbenennen, Link, ♾, Neu lernen)</td></tr>
+    <tr><td>Frage im VL-Editor</td><td class="wrap-ok">♾ Fürs Leben, 🎙 Zur Stelle im Transkript</td></tr>
+    <tr><td>Text im Editor</td><td class="wrap-ok">Suchen, Ausschneiden, Kopieren, Einfügen</td></tr>
+    <tr><td>Suchtreffer</td><td class="wrap-ok">Auswahl für „Gemeinsam bearbeiten“</td></tr>
+    <tr><td>○ Aufnahme</td><td class="wrap-ok">Beenden, Audio behalten/löschen, Transkript löschen</td></tr>
+    <tr><td>Markierter Transkript-Text</td><td class="wrap-ok">✦ Stichpunkte (KI)</td></tr>
+  </table></div>
+</section>
+
+<p id="nohit">Nichts gefunden – anderes Stichwort probieren.</p>
+<footer>Picker · diese Anleitung liegt als <code>help.html</code> bei der App und funktioniert auch offline.</footer>
+</main>
+</div>
+
+<script>
+  // Inhaltsverzeichnis aus den Abschnitten (h2 + h3 mit id)
+  const toc = document.getElementById('toc');
+  const links = [];
+  for (const sec of document.querySelectorAll('section.chapter')) {
+    const a = document.createElement('a');
+    a.href = '#' + sec.id; a.textContent = sec.dataset.title || sec.querySelector('h2').textContent;
+    toc.append(a); links.push([a, sec]);
+    for (const h3 of sec.querySelectorAll('h3[id]')) {
+      const s = document.createElement('a');
+      s.href = '#' + h3.id; s.className = 'sub'; s.textContent = h3.textContent.replace(/NEU$/, '').trim();
+      toc.append(s); links.push([s, h3]);
+    }
+  }
+  toc.addEventListener('click', (e) => { if (e.target.tagName === 'A') document.body.classList.remove('toc-open'); });
+
+  // aktuellen Abschnitt im Inhaltsverzeichnis markieren
+  const mark = () => {
+    let cur = null;
+    for (const [a, el] of links) if (!el.closest('.hidden-by-filter') && el.getBoundingClientRect().top < 120) cur = a;
+    for (const [a] of links) a.classList.toggle('on', a === cur);
+  };
+  addEventListener('scroll', mark, { passive: true });
+  mark();
+
+  // Suche: blendet Absätze, Listenpunkte, Karten und Tabellenzeilen ohne Treffer aus und markiert die Fundstellen
+  const q = document.getElementById('q');
+  const blocks = [...document.querySelectorAll('main section p, main section li, main section .card, main section tr, main section pre, main section h3, main section .tip, main section .warn')];
+  const plain = new Map(blocks.map((b) => [b, b.innerHTML]));
+  const norm = (s) => s.toLowerCase();
+  q.addEventListener('input', () => {
+    const words = norm(q.value).split(/\s+/).filter(Boolean);
+    for (const [b, html] of plain) { b.innerHTML = html; b.classList.remove('hidden-by-filter'); }
+    for (const sec of document.querySelectorAll('section.chapter')) sec.classList.remove('hidden-by-filter');
+    if (!words.length) { document.getElementById('nohit').style.display = 'none'; mark(); return; }
+    let any = false;
+    for (const sec of document.querySelectorAll('section.chapter')) {
+      let hit = false;
+      for (const b of blocks.filter((x) => sec.contains(x))) {
+        if (b.tagName === 'TR' && b.querySelector('th')) continue;
+        if (b.parentElement.closest('.card, li, tr, pre, .tip, .warn')) continue; // innere Blöcke zählen mit ihrem Container
+        const ok = words.every((w) => norm(b.textContent).includes(w));
+        b.classList.toggle('hidden-by-filter', !ok && b.tagName !== 'H3');
+        if (ok) { hit = true; highlight(b, words); }
+      }
+      // Tabellen ohne sichtbare Zeile und Überschriften ohne Inhalt ausblenden
+      for (const t of sec.querySelectorAll('table')) {
+        const rows = [...t.querySelectorAll('tr')].filter((r) => !r.querySelector('th'));
+        t.closest('.tbl')?.classList.toggle('hidden-by-filter', rows.every((r) => r.classList.contains('hidden-by-filter')));
+      }
+      for (const g of sec.querySelectorAll('.grid')) g.classList.toggle('hidden-by-filter', [...g.children].every((c) => c.classList.contains('hidden-by-filter')));
+      for (const l of sec.querySelectorAll('ul, ol')) l.classList.toggle('hidden-by-filter', [...l.children].every((c) => c.classList.contains('hidden-by-filter')));
+      for (const h3 of sec.querySelectorAll('h3')) {
+        let n = h3.nextElementSibling, vis = false;
+        while (n && n.tagName !== 'H3') { if (!n.classList.contains('hidden-by-filter')) vis = true; n = n.nextElementSibling; }
+        h3.classList.toggle('hidden-by-filter', !vis && !words.every((w) => norm(h3.textContent).includes(w)));
+      }
+      sec.classList.toggle('hidden-by-filter', !hit);
+      any ||= hit;
+    }
+    document.getElementById('nohit').style.display = any ? 'none' : 'block';
+    scrollTo(0, 0);
+    mark();
+  });
+  function highlight(el, words) {
+    const re = new RegExp('(' + words.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|') + ')', 'gi');
+    const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    const nodes = [];
+    while (walk.nextNode()) nodes.push(walk.currentNode);
+    for (const t of nodes) {
+      if (!re.test(t.data)) continue;
+      re.lastIndex = 0;
+      const span = document.createElement('span');
+      span.innerHTML = t.data.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c])).replace(re, '<mark>$1</mark>');
+      t.replaceWith(...span.childNodes);
+    }
+  }
+  addEventListener('keydown', (e) => {
+    if (e.key === '/' && document.activeElement !== q) { e.preventDefault(); q.focus(); }
+    if (e.key === 'Escape') {
+      if (q.value) { q.value = ''; q.dispatchEvent(new Event('input')); }
+      else parent !== window && parent.postMessage({ picker: 'close-help' }, location.origin);
+    }
+  });
+</script>
+</body>
+</html>

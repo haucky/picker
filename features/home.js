@@ -181,6 +181,37 @@ function render() {
   view.show(children);
 }
 
+/* ---------- Anleitung ---------- */
+
+let helpEl = null;
+
+/** Öffnet help.html über der App (Zurück, ×, Esc schließen); die App bleibt darunter, wie sie war. */
+function openHelp() {
+  if (helpEl) return;
+  const close = (fromPop = false) => {
+    if (!helpEl) return;
+    helpEl.remove();
+    helpEl = null;
+    removeEventListener('popstate', onPop);
+    removeEventListener('message', onMsg);
+    removeEventListener('keydown', onKey, true);
+    if (!fromPop && history.state && history.state.help) history.back();
+  };
+  const onPop = () => close(true);
+  const onMsg = (e) => { if (e.origin === location.origin && e.data?.picker === 'close-help') close(); };
+  const onKey = (e) => { if (e.key === 'Escape') { e.preventDefault(); close(); } };
+  const frame = h('iframe', { src: 'help.html', title: 'Anleitung', class: 'help-frame' });
+  helpEl = h('div', { class: 'help-overlay', role: 'dialog', 'aria-label': 'Anleitung' },
+    h('button', { type: 'button', class: 'icon-btn help-close', 'aria-label': 'Anleitung schließen', title: 'Schließen (Esc)', onclick: () => close() }, '×'),
+    frame);
+  document.body.append(helpEl);
+  history.pushState({ ...(history.state || {}), help: true }, '');
+  addEventListener('popstate', onPop);
+  addEventListener('message', onMsg);
+  addEventListener('keydown', onKey, true);
+  frame.addEventListener('load', () => frame.contentWindow?.focus());
+}
+
 export default {
   id: 'home',
   title: 'Home',
@@ -197,6 +228,9 @@ export default {
     search.hits.hidden = true;
     root.classList.add('home-panel');
     root.append(search.bar, search.hits, content, search.footer);
+    // ? oben links: Anleitung (help.html) als Overlay
+    search.bar.classList.add('with-help');
+    search.bar.prepend(h('button', { type: 'button', class: 'icon-btn help-btn', 'aria-label': 'Anleitung', title: 'Anleitung: alle Funktionen und Syntax', onclick: openHelp }, '?'));
 
     let queued = false;
     core.on('change', () => {
