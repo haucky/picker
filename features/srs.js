@@ -1,7 +1,7 @@
 // Review-Logik ohne DOM: Spaced Repetition mit FSRS (features/fsrs.js, Stand in der Frontmatter), Klausurmodus,
 // feste Intervalle (#review/weekly, #review/3m, … + #reviewed/JJJJ/MM/TT) und Stapel aus Review.md.
 import { parseTags, parseFrontmatter, setFrontmatterFields, splitFrontmatter, addTagsToText } from '../core.js';
-import { GRADE, step, interval as fsrsInterval, retrievability } from './fsrs.js';
+import { GRADE, step, interval as fsrsInterval, retrievability, validWeights } from './fsrs.js';
 
 export const CONFIG_PATH = 'Review.md';
 
@@ -114,7 +114,7 @@ export function resetLearning(text, day = today()) {
 
 /**
  * Nächster Stand nach einer Bewertung (`response`: again | hard | good | easy) am Tag `day`.
- * opts: { retention (Ziel-Erinnerung, 0.9), exam: { day, retention } (Klausur dieses Stapels, noch nicht vorbei),
+ * opts: { retention (Ziel-Erinnerung, 0.95), exam: { day, retention } (Klausur dieses Stapels, noch nicht vorbei),
  *   beforeExam (trotzdem kurz vor der Klausur nochmal), dueDates (Lastausgleich) }.
  * Klausur: Liegt die nächste Wiederholung hinter der Klausur und wüsste man die Karte am Klausurtag nicht mehr
  * mit exam.retention (oder beforeExam), kommt sie am Tag vor der Klausur noch einmal.
@@ -314,7 +314,7 @@ export function markDone(text, iv, day) {
  * dann zählt der erste) und optional Titel einzelner VLs: `vl: JJJJ-MM-TT Titel`. Alte `ohne:`-Zeilen werden
  * ignoriert (ersetzt durch den Review-Status „skip“).
  * Optional `- new: 10`: neue Karten pro Tag in diesem Stapel (sonst `new-per-day` aus der Frontmatter, Standard 5);
- * `- retention: 0.9`: Ziel-Erinnerung (sonst `retention`, Standard 0.9); `- exam: JJJJ-MM-TT`: Klausur,
+ * `- retention: 0.9`: Ziel-Erinnerung (sonst `retention`, Standard 0.95); `- exam: JJJJ-MM-TT`: Klausur,
  * `- exam-retention: 0.95`: so sicher soll jede Karte am Klausurtag sitzen (sonst `exam-retention`, Standard 0.95);
  * `- order: random | date-asc | date-desc`: Reihenfolge neuer Karten (ohne Angabe: date-asc, älteste VL zuerst).
  * Gibt [{ name, tag (Originalschreibweise), titles: Map Tag → VL-Titel, newPerDay?, order? }] zurück (nur Stapel mit Tag).
@@ -358,8 +358,9 @@ export function tagFromName(name) {
 }
 
 /* Einstellungen in der Frontmatter von Review.md (alle optional) */
-export const DEFAULTS = { newPerDay: 5, fixedPerDay: 5, fixedName: 'Feste Intervalle', retention: 0.9, examRetention: 0.95 };
-const SETTING_KEYS = { newPerDay: 'new-per-day', fixedPerDay: 'fixed-per-day', fixedName: 'fixed-name', retention: 'retention', examRetention: 'exam-retention' };
+export const DEFAULTS = { newPerDay: 5, fixedPerDay: 5, fixedName: 'Feste Intervalle', retention: 0.95, examRetention: 0.95, weights: null, trained: null };
+const SETTING_KEYS = { newPerDay: 'new-per-day', fixedPerDay: 'fixed-per-day', fixedName: 'fixed-name', retention: 'retention', examRetention: 'exam-retention',
+  weights: 'fsrs-weights', trained: 'fsrs-trained' };
 
 /** Erinnerungsrate 0.7–0.99; „90“ bzw. „90 %“ geht auch. Ungültig → null. */
 export function parseRetention(v) {
@@ -371,7 +372,8 @@ export function parseRetention(v) {
 }
 
 // kurzzeitig deutsch geschrieben: wird noch gelesen und beim nächsten Speichern ersetzt
-const OLD_KEYS = { newPerDay: 'neu-pro-tag', fixedPerDay: 'intervalle-pro-tag', fixedName: 'intervalle-name', retention: 'retention', examRetention: 'exam-retention' };
+const OLD_KEYS = { newPerDay: 'neu-pro-tag', fixedPerDay: 'intervalle-pro-tag', fixedName: 'intervalle-name', retention: 'retention', examRetention: 'exam-retention',
+  weights: 'fsrs-weights', trained: 'fsrs-trained' };
 
 /** { newPerDay, fixedPerDay, fixedName } aus der Frontmatter von Review.md, sonst die Standardwerte. */
 export function reviewSettings(text) {
@@ -384,13 +386,17 @@ export function reviewSettings(text) {
     fixedName: (get('fixedName') || '').trim() || DEFAULTS.fixedName,
     retention: parseRetention(get('retention')) ?? DEFAULTS.retention,
     examRetention: parseRetention(get('examRetention')) ?? DEFAULTS.examRetention,
+    // eigene (trainierte) Gewichte: 21 Zahlen, sonst Standard
+    weights: (() => { const w = String(get('weights') || '').split(/[,\s]+/).filter(Boolean).map(Number); return validWeights(w) ? w : null; })(),
+    trained: (get('trained') || '').trim() || null,
   };
 }
 
 /** Eine Einstellung in die Frontmatter von Review.md schreiben (Standardwert → Feld weg). */
 export function setReviewSetting(text, key, value) {
   // start-ease galt nur für den alten Algorithmus (SM-2)
-  return setFrontmatterFields(text, { 'start-ease': null, [OLD_KEYS[key]]: null, [SETTING_KEYS[key]]: value === DEFAULTS[key] ? null : String(value) });
+  const v = value == null || value === DEFAULTS[key] ? null : Array.isArray(value) ? value.join(', ') : String(value);
+  return setFrontmatterFields(text, { 'start-ease': null, [OLD_KEYS[key]]: null, [SETTING_KEYS[key]]: v });
 }
 
 const VL_LINE_RE = /^\s*(?:[-*+]\s+)?vl\s*:\s*(\d{4}-\d{2}-\d{2})\s+(.*)$/i;

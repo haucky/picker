@@ -1316,3 +1316,21 @@ body.tb-auto .toast { z-index: 27; }
 .new-deck input { font: inherit; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--text); }
 .new-deck .nd-msg { font-size: .8rem; }
 .new-deck .btn-row { display: flex; gap: 8px; justify-content: flex-end; }
+.model-box { display: flex; flex-direction: column; gap: 8px; padding: 12px; border: 1px solid var(--line); border-radius: 12px; }
+.model-head { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; }
+.model-box .small { font-size: .82rem; margin: 0; }
+.model-box .btn-row { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+.model-progress { height: 6px; border-radius: 3px; background: var(--surface); overflow: hidden; }
+.model-progress span { display: block; height: 100%; background: var(--accent); transition: width .15s; }
+.model-err { color: var(--red); font-size: .85rem; }
+.model-result p { margin: 0 0 8px; font-size: .88rem; }
+.model-table { border-collapse: collapse; width: 100%; font-size: .82rem; margin-bottom: 8px; }
+.model-table th, .model-table td { padding: 3px 6px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+.model-table th { color: var(--muted); font-weight: 600; }
+.model-table .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.model-table .grp td { color: var(--muted); font-weight: 600; padding-top: 8px; border-bottom: 0; }
+.model-table tr.big td:first-child { font-weight: 600; }
+.model-table .up, .model-table .down { color: var(--text); }
+.model-table.effect td:nth-child(n+2) { font-variant-numeric: tabular-nums; }
+.model-weights summary { cursor: pointer; font-size: .85rem; color: var(--accent); margin-bottom: 6px; }
+.model-box .btn.primary:not(:disabled) { background: var(--accent); color: var(--on-accent); }

@@ -8,12 +8,14 @@ import {
   formatInterval, setReviewed, seedDay, splitAnswers, appendAnswer, cardBody, today, isConfig,
   setReviewState, expectedItems, fixedInterval, reviewedDay, setFixedInterval, markDone, addInterval,
   formatFixed, formatIntervalShort, sameInterval, intervalTag, dayToGerman, setCardBack, resetLearning,
-  reviewSettings, setReviewSetting, recall, setKeep, parseRetention,
+  reviewSettings, setReviewSetting, recall, setKeep, parseRetention, reviewLog, dayToIso,
 } from './srs.js';
 import { studyOrder, dayOfNote } from './studydoc.js';
 import { openReviewAI, sheetOpen } from './reviewai.js';
 import { popMenu, closeMenu } from './qeditor.js';
 import { relatedTo } from './similar.js';
+import { setWeights, WEIGHTS } from './fsrs.js';
+import { buildDataset, countReviews, train, chain, WEIGHT_INFO, WEIGHT_GROUPS, MIN_REVIEWS, GOOD_REVIEWS } from './fsrstrain.js';
 import { relatedRows } from './related.js';
 import { openPeek, closePeek } from './peek.js';
 import { checkTitle, affectedNotes, renameNote } from './rename.js';
@@ -56,10 +58,15 @@ function decks() {
   return cfg ? parseDecks(cfg.text) : [];
 }
 
-const settings = () => reviewSettings(configNote()?.text);
+/** Einstellungen aus Review.md; nebenbei: eigene FSRS-Gewichte aktivieren (sonst Standard). */
+function settings() {
+  const st = reviewSettings(configNote()?.text);
+  setWeights(st.weights);
+  return st;
+}
 
 /**
- * Planungs-Optionen einer Karte: Ziel-Erinnerung (Stapel `- retention:`, sonst `retention`, Standard 0.9) und die
+ * Planungs-Optionen einer Karte: Ziel-Erinnerung (Stapel `- retention:`, sonst `retention`, Standard 0.95) und die
  * nächste noch nicht vorbeie Klausur ihrer Stapel ({ day, retention }, Ziel am Klausurtag Standard 0.95).
  */
 function cardOpts(card, day = today(), ds = decks(), st = settings()) {
@@ -222,7 +229,7 @@ function renderOverview() {
       onclick: () => { addExtra(e.key, ds); renderOverview(); } }, `+${MORE}`) : null);
   })));
 
-  if (cfg) children.push(limitFields(cfg, st, fixedCount));
+  if (cfg) children.push(limitFields(cfg, st, fixedCount), modelBox(cfg, st));
 
   const unseeded = cards.filter((c) => c.unseeded);
   if (unseeded.length) {
@@ -271,6 +278,105 @@ function limitFields(cfg, st, fixedCount) {
     fixedCount ? field(`${st.fixedName} pro Tag`, 'fixedPerDay', 'Die am längsten überfälligen zuerst') : null,
     field('Ziel-Erinnerung %', 'retention', `So sicher sollst du eine Karte noch wissen, wenn sie wieder drankommt (70–99). Höher = öfter wiederholen. Pro Stapel: „- retention: 0.95“ in ${CONFIG_PATH}`, [70, 99], true),
     field('Am Klausurtag %', 'examRetention', `Mit Klausur (- exam: JJJJ-MM-TT unter dem Stapel): so sicher soll jede Karte am Klausurtag sitzen – schwächere kommen kurz davor noch einmal. Pro Stapel: „- exam-retention: 0.97“`, [70, 99], true));
+}
+
+/* ---------- Modell auf die eigenen Bewertungen trainieren ---------- */
+
+let training = null; // { running, progress, result, error, reviews } – bleibt über Neuzeichnen der Übersicht erhalten
+
+function trainingData() {
+  const logs = core.list().filter((n) => !isConfig(n.path) && n.text.includes('fsrs-log:')).map((n) => reviewLog(n.text));
+  return buildDataset(logs);
+}
+
+/** Kasten „Modell“: Stand, Knopf „Trainieren“, danach Vergleich alt → neu und Übernehmen. */
+function modelBox(cfg, st) {
+  const seqs = trainingData();
+  const n = countReviews(seqs);
+  const own = !!st.weights;
+  const head = h('div', { class: 'model-head' }, h('strong', {}, '🧠 Modell'),
+    h('span', { class: 'muted' }, own ? `eigene Gewichte${st.trained ? ` (${st.trained})` : ''}` : 'FSRS-6 Standard'));
+  const parts = [head];
+  if (training?.running) {
+    parts.push(h('div', { class: 'model-progress' }, h('span', { style: `width: ${Math.round(training.progress * 100)}%` })),
+      h('div', { class: 'muted small' }, `Trainiert auf ${training.reviews} Bewertungen …`));
+  } else if (training?.result) {
+    parts.push(trainingResult(cfg, st, training.result));
+  } else {
+    if (training?.error) parts.push(h('div', { class: 'model-err' }, training.error));
+    parts.push(h('p', { class: 'muted small' }, n < MIN_REVIEWS
+      ? `${n} Bewertungen im Verlauf (fsrs-log) – Training ab ${MIN_REVIEWS}, verlässlich ab etwa ${GOOD_REVIEWS}.`
+      : `${n} Bewertungen im Verlauf.` + (n < GOOD_REVIEWS ? ` Verlässlich ab etwa ${GOOD_REVIEWS} – bis dahin bleibt das Ergebnis nah am Standard.` : '')
+        + ' Das Training rechnet nur hier im Browser und ändert erst etwas, wenn du es übernimmst.'),
+    h('div', { class: 'btn-row' },
+      h('button', { type: 'button', class: 'btn small', disabled: n < MIN_REVIEWS, onclick: () => startTraining(seqs, st) }, 'Auf meine Bewertungen trainieren'),
+      own ? h('button', { type: 'button', class: 'link', onclick: () => applyWeights(cfg, null, null) }, 'Zurück zum Standard') : null));
+  }
+  return h('div', { class: 'model-box' }, ...parts);
+}
+
+async function startTraining(seqs, st) {
+  training = { running: true, progress: 0, reviews: countReviews(seqs) };
+  renderOverview();
+  let last = 0;
+  try {
+    const result = await train(seqs, {
+      start: st.weights || WEIGHTS,
+      onProgress: (p) => { training.progress = p; if (Date.now() - last > 150) { last = Date.now(); renderOverview(); } },
+    });
+    training = { result: { ...result, old: st.weights || WEIGHTS, retention: st.retention } };
+  } catch (err) {
+    training = { error: 'Training fehlgeschlagen: ' + err.message };
+  }
+  renderOverview();
+}
+
+const fmtW = (x) => (Math.abs(x) >= 10 ? x.toFixed(1) : Math.abs(x) >= 1 ? x.toFixed(2) : x.toFixed(3)).replace('.', ',');
+const days = (list) => list.map((d) => (d >= 365 ? `${(d / 365).toFixed(1).replace('.', ',')} J` : `${d}`)).join(' → ');
+
+/** Ergebnis: Güte vorher/nachher, Wirkung in Tagen, Gewichte mit Bedeutung (alt → neu). */
+function trainingResult(cfg, st, r) {
+  const { before, after, old, weights } = r;
+  const better = after.logloss < before.logloss;
+  const ret = r.retention;
+  const effect = [['immer „Gut“', 3, 5], ['immer „Leicht“', 4, 4], ['immer „Schwer“', 2, 5]].map(([label, g, k]) =>
+    h('tr', {}, h('td', {}, label), h('td', {}, days(chain(old, g, k, ret))), h('td', {}, days(chain(weights, g, k, ret)))));
+  const rows = [];
+  for (const [group, idx] of WEIGHT_GROUPS) {
+    rows.push(h('tr', { class: 'grp' }, h('td', { colspan: 4 }, group)));
+    for (const i of idx) {
+      const d = old[i] ? (weights[i] - old[i]) / Math.abs(old[i]) : 0;
+      const big = Math.abs(d) >= 0.2;
+      rows.push(h('tr', { class: big ? 'big' : '' },
+        h('td', { title: `w${i}` }, WEIGHT_INFO[i][0]),
+        h('td', { class: 'num' }, fmtW(old[i])), h('td', { class: 'num' }, fmtW(weights[i])),
+        h('td', { class: 'num ' + (d > 0.005 ? 'up' : d < -0.005 ? 'down' : '') }, Math.abs(d) < 0.005 ? '·' : `${d > 0 ? '+' : ''}${Math.round(d * 100)} %`)));
+    }
+  }
+  return h('div', { class: 'model-result' },
+    h('p', {}, `Trainiert auf ${r.reviews} Bewertungen. `,
+      h('strong', {}, better ? `Vorhersage um ${(((before.logloss - after.logloss) / before.logloss) * 100).toFixed(1).replace('.', ',')} % genauer` : 'Keine Verbesserung'),
+      ` (Log-Loss ${before.logloss.toFixed(3)} → ${after.logloss.toFixed(3)}). Gewusst hast du ${pct(after.actual)}; vorhergesagt waren bisher ${pct(before.predicted)}, jetzt ${pct(after.predicted)}.`),
+    h('table', { class: 'model-table effect' },
+      h('tr', {}, h('th', {}, `Abstände in Tagen (Ziel ${pct(ret)})`), h('th', {}, 'bisher'), h('th', {}, 'neu')), ...effect),
+    h('details', { class: 'model-weights' }, h('summary', {}, 'Die 21 Gewichte im Einzelnen'),
+      h('table', { class: 'model-table' }, h('tr', {}, h('th', {}, 'Gewicht'), h('th', {}, 'bisher'), h('th', {}, 'neu'), h('th', {}, '')), ...rows)),
+    h('div', { class: 'btn-row' },
+      h('button', { type: 'button', class: 'btn small', onclick: () => { training = null; renderOverview(); } }, 'Verwerfen'),
+      h('button', { type: 'button', class: 'btn small primary', disabled: !better,
+        onclick: () => applyWeights(cfg, weights, `${dayToIso(today())}, ${r.reviews} Bewertungen`) }, 'Übernehmen')));
+}
+
+async function applyWeights(cfg, weights, info) {
+  if (!weights && !confirm('Eigene Gewichte entfernen und zum FSRS-Standard zurück?')) return;
+  try {
+    await core.update(cfg.path, (text) => setReviewSetting(setReviewSetting(text, 'weights', weights), 'trained', info));
+    training = null;
+    ui.toast(weights ? 'Neue Gewichte übernommen – gelten ab der nächsten Bewertung' : 'Zurück zum FSRS-Standard');
+  } catch (err) {
+    ui.toast('Speichern fehlgeschlagen: ' + err.message, 4000);
+  }
+  renderOverview();
 }
 
 async function createConfig() {

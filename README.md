@@ -171,7 +171,7 @@ Neue Fächer lassen sich auch in **Study** mit **+ Neues Fach** anlegen (Name un
 
 Jeder Stapel hat genau einen Tag hinter `tag:` (bei `tags:` mit mehreren zählt der erste). Eine Notiz gehört zum Stapel, wenn sie diesen Tag hat (Untertags zählen mit). Abgefragt werden nur Notizen mit Review-Status *bereit* (siehe Study); offene und „nicht abfragen“ kommen nie dran. `Review.md` selbst wird nie abgefragt. (Frühere `ohne:`-Zeilen werden ignoriert.)
 
-**Spaced Repetition mit FSRS** (Free Spaced Repetition Scheduler, Version 6 – wie in Anki; Formeln und Standardgewichte aus [ts-fsrs](https://github.com/open-spaced-repetition/ts-fsrs), MIT). Das Modell schätzt pro Karte **Stabilität** (nach wie vielen Tagen du sie nur noch mit 90 % weißt) und **Schwierigkeit** (1–10) und legt die nächste Wiederholung auf den Tag, an dem die geschätzte Erinnerung auf die **Ziel-Erinnerung** fällt (Standard 90 %). Gerechnet wird in ganzen Tagen; im Fuzz-Bereich nimmt die App den Tag mit den wenigsten fälligen Karten. Der Stand steht in der Frontmatter:
+**Spaced Repetition mit FSRS** (Free Spaced Repetition Scheduler, Version 6 – wie in Anki; Formeln und Standardgewichte aus [ts-fsrs](https://github.com/open-spaced-repetition/ts-fsrs), MIT). Das Modell schätzt pro Karte **Stabilität** (nach wie vielen Tagen du sie nur noch mit 90 % weißt) und **Schwierigkeit** (1–10) und legt die nächste Wiederholung auf den Tag, an dem die geschätzte Erinnerung auf die **Ziel-Erinnerung** fällt (Standard 95 %). Gerechnet wird in ganzen Tagen; im Fuzz-Bereich nimmt die App den Tag mit den wenigsten fälligen Karten. Der Stand steht in der Frontmatter:
 
 ```markdown
 ---
@@ -189,7 +189,7 @@ fsrs-log: 2026-12-10 3, 2026-12-12 3, 2026-12-15 4
 …
 ```
 
-`fsrs-log` ist der Verlauf aller Bewertungen dieser Karte (Datum und Note 1 = Nochmal … 4 = Leicht; 0 = ⟲ Neu lernen). Er wird nur angehängt und ist dafür da, das Modell später auf die eigenen Erfahrungswerte zu trainieren (sinnvoll ab etwa 1000 Bewertungen); er steht in der Notiz, damit er mit Obsidian Sync auf alle Geräte kommt und Umbenennen übersteht. „Gewusst ✓“ bei einer Wiederholung in derselben Sitzung wird nicht eingetragen.
+`fsrs-log` ist der Verlauf aller Bewertungen dieser Karte (Datum und Note 1 = Nochmal … 4 = Leicht; 0 = ⟲ Neu lernen). Er wird nur angehängt und ist dafür da, das Modell später auf die eigenen Erfahrungswerte zu trainieren (siehe **Modell trainieren** unten); er steht in der Notiz, damit er mit Obsidian Sync auf alle Geräte kommt und Umbenennen übersteht. „Gewusst ✓“ bei einer Wiederholung in derselben Sitzung wird nicht eingetragen.
 
 Notizen ohne diese Felder sind „neu“. Karten mit altem Stand des Obsidian-Plugins (`sr-due`/`sr-interval`/`sr-ease`) gelten weiter: Der Abstand wird zur Stabilität, die Ease zur Schwierigkeit (250 → 5); beim nächsten Bewerten werden die alten Felder durch die neuen ersetzt (das Obsidian-Plugin rechnet damit nicht mehr weiter). Mit 90 % ergibt immer „Gut“ etwa 2 → 11 → 46 Tage, immer „Leicht“ 8 → 66, mit 95 %: Gut 1 → 3 → 8 → 19, Leicht 3 → 14 → 52.
 
@@ -205,7 +205,7 @@ Notizen ohne diese Felder sind „neu“. Karten mit altem Stand des Obsidian-Pl
 new-per-day: 5
 fixed-per-day: 5
 fixed-name: Wiederholen
-retention: 0.9
+retention: 0.95
 exam-retention: 0.95
 ---
 ## Analysis I
@@ -217,7 +217,7 @@ exam-retention: 0.95
 - exam-retention: 0.97
 ```
 
-**Ziel-Erinnerung:** Feld „Ziel-Erinnerung %“ in der Übersicht (`retention:`, Standard 90 %, 70–99), pro Stapel `- retention: 0.92` (`92` geht auch). Höher = öfter wiederholen, sicherer behalten.
+**Ziel-Erinnerung:** Feld „Ziel-Erinnerung %“ in der Übersicht (`retention:`, Standard 95 %, 70–99), pro Stapel `- retention: 0.92` (`92` geht auch). Höher = öfter wiederholen, sicherer behalten.
 
 **Klausur:** `- exam: JJJJ-MM-TT` unter dem Stapel. Ziel: Am Klausurtag soll jede Karte mit mindestens **„Am Klausurtag %“** sitzen (Feld in der Übersicht, `exam-retention:`, Standard 95 %, pro Stapel `- exam-retention: 0.97`).
 - Liegt die nächste Wiederholung hinter der Klausur und wüsstest du die Karte dort noch mit mindestens diesem Wert, ist sie **abgegolten** – vor der Klausur kommt sie nicht mehr. Sonst kommt sie am Tag vor der Klausur noch einmal (so spät wie möglich).
@@ -227,6 +227,13 @@ exam-retention: 0.95
 - Am Ende der Sitzung: „🎓 N Karten bis zur Klausur abgeschlossen“.
 - Die Übersicht zeigt das Datum („🎓 10.02.2027 (in 57 T)“) und warnt, wenn das Tageslimit nicht reicht, um bis dahin alle neuen Karten einzuführen.
 - **Nach der Klausur** ist der Stapel grau und lässt sich nicht mehr starten („Klausur vorbei · 25 ♾ · 180 pausiert“). Karten mit **`#keep`** laufen in **Alle** normal weiter (ohne Klausur-Grenze), alle anderen des Stapels sind **pausiert** (Lernstand bleibt; wieder aktiv mit `#keep` oder ohne/mit späterem `exam:`). Gehört eine Karte noch zu einem anderen Stapel ohne vergangene Klausur, läuft sie weiter.
+
+**Modell trainieren:** Unter den Feldern der Übersicht steht der Kasten **🧠 Modell** – „FSRS-6 Standard“ oder „eigene Gewichte (Datum, N Bewertungen)“. Ab 50 Bewertungen im `fsrs-log` aller Karten (verlässlich ab etwa 1000) passt **„Auf meine Bewertungen trainieren“** die 21 Gewichte des Modells an deine Bewertungen an: Es sucht die Gewichte, mit denen die vorhergesagte Erinnerung am besten trifft, ob du eine Karte gewusst hast (alles außer „Nochmal“). Gerechnet wird nur im Browser (einige Sekunden), mit einer leichten Bremse zum Standard hin, damit wenige Daten nichts verbiegen. Danach siehst du, **bevor sich etwas ändert**:
+- wie viel genauer die Vorhersage wird (Log-Loss vorher → nachher) und gewusst vs. vorhergesagt,
+- die Wirkung in Tagen: Abstände bei immer „Gut“/„Leicht“/„Schwer“ bisher und neu,
+- aufklappbar die 21 Gewichte mit Bedeutung, bisher → neu und Änderung in % (große Änderungen fett).
+
+**Übernehmen** schreibt `fsrs-weights: …` und `fsrs-trained: JJJJ-MM-TT, N Bewertungen` in die `Review.md` (gilt damit auf allen Geräten), **Verwerfen** lässt alles wie es ist, **Zurück zum Standard** entfernt die eigenen Gewichte. Der Knopf lässt sich beliebig oft drücken; jedes Training rechnet auf dem ganzen Verlauf neu (ausgehend von den aktuellen Gewichten), es sammelt sich also nichts auf. Neue Gewichte gelten ab der nächsten Bewertung – der gespeicherte Stand (Stabilität, Schwierigkeit, Fälligkeit) bestehender Karten wird nicht umgerechnet. Den offiziellen FSRS-Optimierer (Rust/WASM) kann die App nicht nutzen, er braucht Cross-Origin-Isolation; der eigene ist kleiner (gleiche Formeln, einfacheres Verfahren).
 
 **Fürs Leben (`#keep`):** ein normaler Tag – im VL-Editor per **Rechtsklick auf die Frage** (oder Menü am Punkt) **♾ Fürs Leben (#keep)** bzw. **♾ Nicht mehr fürs Leben**; die Zeile ist dann **lila** statt grün hinterlegt, `#keep` steht hinter der Frage (gespeichert mit dem Dokument). Im Review über den Schalter ♾ beim letzten Mal vor der Klausur, oder einfach von Hand in die Tag-Zeile schreiben.
 
@@ -405,7 +412,7 @@ In nicht unterstützten Browsern zeigt die App einen entsprechenden Hinweis.
 
 - `core.js` – Datenschicht: Vault-Zugriff, Zwischenspeicher (IndexedDB), Abgleich, CRUD (`read`, `create`, `update`, `remove`), Auslesen von Tags/Datum, Events (`change`, `status`).
 - `app.js` – Rahmen: Startseite, Tab-Leiste, gemeinsamer Editor.
-- `features/srs.js` – Review-Logik ohne DOM (Planung, Klausur, feste Intervalle, `Review.md`); `features/fsrs.js` – FSRS-6-Gedächtnismodell (aus ts-fsrs, MIT); `features/markdown.js` – Markdown-Renderer für die Rückseite.
+- `features/srs.js` – Review-Logik ohne DOM (Planung, Klausur, feste Intervalle, `Review.md`); `features/fsrs.js` – FSRS-6-Gedächtnismodell (aus ts-fsrs, MIT); `features/fsrstrain.js` – Training der Gewichte auf dem `fsrs-log`; `features/markdown.js` – Markdown-Renderer für die Rückseite.
 - `features/mermaid.js` – Mermaid-Diagramme mit Pele (`vendor/pele.js`) rendern, für Editor und Markdown-Renderer; `features/aidiagram.js` – KI: Frage als Diagramm (drei Vorschläge, Auswahl-Dialog).
 - `features/similar.js` – ähnliche Fragen: Embeddings über Ollama, `.picker/embeddings.json`, Paare finden, verwandte Fragen (Oberfläche in Settings, `features/conflicts.js`, `features/related.js`).
 - `features/conflicts.js` – Fragen, die es schon gibt: Erkennen, Optionen, Link einfügen; `features/peek.js` – Nebenfenster zum Bearbeiten einer vorhandenen Notiz (Frage, Tags, Inhalt).
