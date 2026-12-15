@@ -619,6 +619,7 @@ function renderCard() {
   const { back, answers, count } = splitAnswers(cardBody(note.text));
   const parts = [
     header,
+    deckLabel(card),
     badge(card),
     session.renaming ? renameBox(card, note) : h('div', { class: 'card-front-row' },
       h('button', { type: 'button', class: 'card-front', onclick: () => ui.openNote(note.path),
@@ -780,6 +781,13 @@ async function splitInEditor(card, items, note) {
     },
   } });
   if (!ok) ui.toast('Diese Karte lässt sich nicht im Fragen-Editor öffnen.', 4000);
+}
+
+/** Aus welchem Stapel die Karte kommt (Name aus Review.md, nicht der Tag) – Kontext zum Verstehen der Frage. */
+function deckLabel(card) {
+  const names = card.kind === 'fixed' ? [settings().fixedName] : card.decks.map((i) => decks()[i]?.name).filter(Boolean);
+  if (!names.length) return null;
+  return h('div', { class: 'card-deck', title: 'Stapel' }, names.join(' · '));
 }
 
 function renameBox(card, note) {

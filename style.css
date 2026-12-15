@@ -317,6 +317,8 @@ mark { background: var(--mark); color: inherit; border-radius: 3px; }
   border: 1px solid var(--accent); background: var(--bg); color: inherit; }
 .card-rename-msg { margin: 0; color: var(--red); font-size: .85rem; }
 .card-rename-actions { display: flex; gap: 8px; justify-content: flex-end; }
+.card-deck { display: table; margin: 10px auto -2px; text-align: center; color: var(--accent); font-weight: 600; font-size: .85rem; letter-spacing: .02em;
+  padding: 3px 12px; border-radius: 999px; background: color-mix(in srgb, var(--accent) 12%, transparent); overflow-wrap: anywhere; }
 .card-path { color: var(--muted); font-size: .75rem; text-align: center; overflow-wrap: anywhere; margin-top: -8px; }
 .review-session > .link.accent { align-self: center; }
 .btn.reveal { margin-top: 8px; }

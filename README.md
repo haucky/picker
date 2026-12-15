@@ -235,6 +235,8 @@ exam-retention: 0.95
 
 **Übernehmen** schreibt `fsrs-weights: …` und `fsrs-trained: JJJJ-MM-TT, N Bewertungen` in die `Review.md` (gilt damit auf allen Geräten), **Verwerfen** lässt alles wie es ist, **Zurück zum Standard** entfernt die eigenen Gewichte. Der Knopf lässt sich beliebig oft drücken; jedes Training rechnet auf dem ganzen Verlauf neu (vom Standard aus, nicht von den zuletzt trainierten Gewichten) – gleiche Daten geben das gleiche Ergebnis, es sammelt sich nichts auf. Neue Gewichte gelten ab der nächsten Bewertung – der gespeicherte Stand (Stabilität, Schwierigkeit, Fälligkeit) bestehender Karten wird nicht umgerechnet. Den offiziellen Optimierer selbst (Rust/WASM) kann die App nicht laden, er braucht Cross-Origin-Isolation; der Nachbau rechnet die Gradienten numerisch statt per Autodiff.
 
+**Stapel auf der Karte:** Über jeder Karte steht, aus welchem Stapel sie kommt – der Name aus der Überschrift in `Review.md` (nicht der Tag), bei mehreren Stapeln alle; bei festen Intervallen deren Anzeigename. So ist der Kontext auch in „Alle“ klar.
+
 **Fürs Leben (`#keep`):** ein normaler Tag – im VL-Editor per **Rechtsklick auf die Frage** (oder Menü am Punkt) **♾ Fürs Leben (#keep)** bzw. **♾ Nicht mehr fürs Leben**; die Zeile ist dann **lila** statt grün hinterlegt, `#keep` steht hinter der Frage (gespeichert mit dem Dokument). Im Review über den Schalter ♾ beim letzten Mal vor der Klausur, oder einfach von Hand in die Tag-Zeile schreiben.
 
 Reihenfolge neuer Karten pro Stapel mit `- order:` – `date-asc` (Standard, auch ohne Angabe: älteste VL zuerst), `date-desc` (neueste VL zuerst) oder `random` (gemischt, pro Tag fest, damit Übersicht, Sitzung und „+5“ zusammenpassen). Innerhalb einer VL gilt die Reihenfolge aus dem Study-Editor.
