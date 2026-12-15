@@ -1,6 +1,6 @@
 // Feature: Notizen wiederholen – Spaced Repetition (Stapel aus Review.md, Stand in der Frontmatter wie beim
 // Obsidian-Plugin) und feste Intervalle (#review/weekly, #review/3m, …). Vorderseite = Dateiname, Rückseite = Inhalt.
-import { parseTags, splitFrontmatter, setFrontmatterFields } from '../core.js';
+import { parseTags } from '../core.js';
 import { h, stableView, copyQuestionLink } from './dom.js';
 import { renderMarkdown } from './markdown.js';
 import {
@@ -14,6 +14,7 @@ import { studyOrder, dayOfNote } from './studydoc.js';
 import { openReviewAI, sheetOpen } from './reviewai.js';
 import { popMenu, closeMenu } from './qeditor.js';
 import { relatedTo } from './similar.js';
+import { openCollection } from './collection.js';
 import { setWeights, WEIGHTS } from './fsrs.js';
 import { buildDataset, countReviews, train, chain, WEIGHT_INFO, WEIGHT_GROUPS, MIN_REVIEWS, GOOD_REVIEWS } from './fsrstrain.js';
 import { relatedRows } from './related.js';
@@ -711,12 +712,7 @@ function openAI(rect) {
       ui.toast('Rückseite aktualisiert – ↶ Rückgängig stellt sie wieder her', 3500);
     },
     rename: (value) => renameCard(card, value),
-    split: (items) => splitCard(card, items),
-    // neue Frage im selben Ordner: gültig und frei? (auch der Name der alten Karte ist belegt – sie wird erst danach entfernt)
-    checkTitle: (title) => {
-      const dir = card.path.includes('/') ? card.path.slice(0, card.path.lastIndexOf('/') + 1) : '';
-      return checkTitle(core, dir + '\u0000.md', title, { question: card.kind === 'sr' }).error || null;
-    },
+    edit: (items, note) => splitInEditor(card, items, note),
   });
 }
 
@@ -759,52 +755,31 @@ async function renameCard(card, value) {
 }
 
 /**
- * Teilt die Karte in neue Fragen auf: legt sie im selben Ordner mit der Tag-Zeile der alten an (Status bereit,
- * study-order direkt hinter der alten), hängt sie ans Ende der Sitzung und legt die alte in den Papierkorb.
- * Gibt einen Fehlertext zurück oder null.
+ * Aufteilungs-Vorschlag der KI im Fragen-Editor (wie „Gemeinsam bearbeiten“) öffnen. Speichern legt die neuen Fragen
+ * im Ordner und mit den Tags der alten an (bereit, study-order direkt dahinter) und die alte in den Papierkorb;
+ * danach geht es in der Sitzung weiter: alte Karte raus, neue ans Ende.
  */
-async function splitCard(card, items) {
-  if (busy) return 'Einen Moment – es wird gerade gespeichert.';
+async function splitInEditor(card, items, note) {
   await writesIdle();
-  const note = core.get(card.path);
-  if (!note) return 'Die Karte gibt es nicht mehr.';
-  const dir = card.path.includes('/') ? card.path.slice(0, card.path.lastIndexOf('/') + 1) : '';
-  const first = splitFrontmatter(note.text).body.split(/\r?\n/)[0] || '';
-  const tagLine = /^\s*#[^\s#]/.test(first) ? first.trim() : '';
-  const order = studyOrder(note.text);
-  const step = createSteps(30000);
-  const created = [];
-  busy = true;
-  try {
-    for (const [i, it] of items.entries()) {
-      let text = (tagLine ? tagLine + '\n' : '') + (it.back ? it.back + '\n' : '');
-      if (Number.isFinite(order)) text = setFrontmatterFields(text, { 'study-order': String(+(order + (i + 1) / 100).toFixed(4)) });
-      text = setReviewState(text, 'ready');
-      const path = dir + it.title + '.md';
-      try {
-        await step(() => core.create(path, text));
-        created.push(path);
-      } catch (err) {
-        // schon angelegte wieder entfernen, damit nichts halb aufgeteilt bleibt
-        for (const p of created) await core.remove(p).catch(() => {});
-        return `„${it.title}?“ konnte nicht angelegt werden: ${err.message}`;
+  const ok = openCollection(ui, [card.path], { proposal: {
+    title: 'Frage aufteilen', note, state: 'ready', items,
+    onSaved: ({ created, deleted }) => {
+      if (!session) return;
+      const i = session.queue.findIndex((c) => c.path === card.path);
+      if (i >= 0 && deleted.includes(card.path)) {
+        session.queue.splice(i, 1);
+        if (i < session.index) session.index--;
       }
-    }
-    await step(() => core.trash(card.path)).catch((err) => alert('Neue Fragen angelegt, aber die alte Karte konnte nicht in den Papierkorb: ' + err.message));
-  } finally {
-    busy = false;
-  }
-  // Sitzung: alte Karte raus, neue ans Ende (als Karten wie aus buildCards)
-  const fresh = buildCards(created.map((p) => core.get(p)).filter(Boolean), decks(), today());
-  session.queue.splice(session.index, 1);
-  session.queue.push(...fresh);
-  session.revealed = false;
-  session.answering = false;
-  session.renaming = false;
-  window.scrollTo(0, 0);
-  renderCard();
-  ui.toast(`Aufgeteilt ✓ ${created.length} neue Fragen am Ende dieser Sitzung · alte Karte im Papierkorb`, 4000);
-  return null;
+      session.queue.push(...buildCards(created.map((p) => core.get(p)).filter(Boolean), decks(), today()));
+      session.revealed = false;
+      session.answering = false;
+      session.renaming = false;
+      window.scrollTo(0, 0);
+      renderCard();
+      ui.toast(`Aufgeteilt ✓ ${created.length} neue Fragen am Ende dieser Sitzung` + (deleted.includes(card.path) ? ' · alte Karte im Papierkorb' : ''), 4000);
+    },
+  } });
+  if (!ok) ui.toast('Diese Karte lässt sich nicht im Fragen-Editor öffnen.', 4000);
 }
 
 function renameBox(card, note) {
@@ -1197,7 +1172,7 @@ export default {
     document.addEventListener('keydown', (e) => {
       if (!session || root.hidden || sessionEl.hidden || e.ctrlKey || e.metaKey || e.altKey || sheetOpen()) return;
       if (/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName) || document.activeElement?.isContentEditable) return; // z. B. im Nebenfenster
-      if (document.querySelector('aside.peek')) return; // verlinkte Frage im Nebenfenster offen
+      if (document.querySelector('aside.peek') || document.body.classList.contains('collection-open')) return; // Nebenfenster oder Fragen-Editor offen
       if (!document.getElementById('view-editor').hidden) return;
       const card = current();
       if (!card) return;

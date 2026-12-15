@@ -76,11 +76,10 @@ export function cardContext(card) {
 
 /**
  * Menü am ✦: `rect` = Position des Knopfs, `card` = { title, back, answers, deck, vl }, `prompts` = ui.prompts,
- * `apply(newBack)` speichert eine neue Rückseite, `rename(title)` benennt die Frage um, `split([{ title, back }])`
- * legt neue Fragen an und entfernt die alte, `checkTitle(title)` → Fehlertext oder null (alle async außer checkTitle;
- * rename/split geben bei einem Problem einen Fehlertext zurück).
+ * `apply(newBack)` speichert eine neue Rückseite, `rename(title)` benennt die Frage um (gibt bei einem Problem einen
+ * Fehlertext zurück), `edit([{ title, back }], hinweis)` öffnet einen Aufteilungs-Vorschlag im Fragen-Editor.
  */
-export function openReviewAI(rect, { card, prompts, apply, rename, split, checkTitle }) {
+export function openReviewAI(rect, { card, prompts, apply, rename, edit }) {
   const item = (label, onclick, title) => h('button', { type: 'button', class: 'qmenu-item', role: 'menuitem', onclick, title }, label);
   const run = (label, user, tier = 'good') => { closeMenu(); openSheet({ label, user, tier, card, apply }); };
   const ctx = cardContext(card);
@@ -96,8 +95,8 @@ export function openReviewAI(rect, { card, prompts, apply, rename, split, checkT
     item('✦ ' + ACTIONS[0].label, () => run(ACTIONS[0].label, ctx + '\n\n' + ACTIONS[0].task, ACTIONS[0].tier), ACTIONS[0].title),
     item('✦ Frage besser formulieren', () => { closeMenu(); openRephrase({ card, user: ctx + '\n\n' + REPHRASE, rename }); },
       'Drei Vorschläge; einer davon wird die neue Frage (Lernstand und Links bleiben)'),
-    item('✦ Frage aufteilen', () => { closeMenu(); openSplit({ card, user: ctx + '\n\n' + SPLIT, split, checkTitle }); },
-      'In mehrere kleinere Fragen aufteilen – du kannst alles vor dem Anlegen bearbeiten'),
+    item('✦ Frage aufteilen', () => { closeMenu(); openSplit({ card, user: ctx + '\n\n' + SPLIT, edit }); },
+      'In mehrere kleinere Fragen aufteilen – der Vorschlag öffnet sich im Fragen-Editor'),
     ...ACTIONS.slice(1).map((a) => item('✦ ' + a.label, () => run(a.label, ctx + '\n\n' + a.task, a.tier), a.title)),
     input), 'review-ai-menu');
 }
@@ -301,54 +300,11 @@ function openRephrase({ card, user, rename }) {
 /* ---------- Frage aufteilen ---------- */
 
 /**
- * KI schlägt mehrere Fragen mit ihrem Teil der Rückseite vor (Stufe „Gut“); alles ist bearbeitbar, einzelne lassen
- * sich entfernen oder ergänzen. „Anlegen“ ruft split([{ title, back }]) auf.
+ * KI schlägt mehrere Fragen mit ihrem Teil der Rückseite vor (Stufe „Gut“). Das Ergebnis geht an
+ * edit([{ title, back }], hinweis) – der Fragen-Editor zeigt es zum Bearbeiten und Anlegen.
  */
-function openSplit({ card, user, split, checkTitle }) {
-  const { s, body, foot, title, btn, status, stream } = createSheet('Frage aufteilen');
-  let rows = [];
-  const row = (q = '', back = '') => {
-    const input = h('input', { type: 'text', class: 'ai-split-title', value: q ? q + '?' : '', placeholder: 'Frage?', 'aria-label': 'Frage' });
-    const ta = h('textarea', { class: 'ai-split-back', 'aria-label': 'Rückseite', rows: 3 });
-    ta.value = back;
-    const fit = () => { ta.style.height = 'auto'; ta.style.height = Math.min(ta.scrollHeight + 2, 320) + 'px'; };
-    ta.addEventListener('input', fit);
-    const msg = h('p', { class: 'card-rename-msg', hidden: true });
-    const r = { input, ta, msg };
-    r.el = h('div', { class: 'ai-split-item' },
-      h('div', { class: 'ai-split-head' }, h('span', { class: 'ai-split-num' }),
-        h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Frage entfernen', title: 'Entfernen',
-          onclick: () => { rows = rows.filter((x) => x !== r); r.el.remove(); renumber(); } }, '×')),
-      input, ta, msg);
-    setTimeout(fit);
-    return r;
-  };
-  const list = h('div', { class: 'ai-split-list' });
-  const renumber = () => {
-    rows.forEach((r, i) => { r.el.querySelector('.ai-split-num').textContent = `Frage ${i + 1}`; });
-    create.textContent = `${rows.length} Fragen anlegen`;
-    create.disabled = rows.length < 2;
-  };
-  const create = btn('Anlegen', async () => {
-    let bad = false;
-    const seen = new Set();
-    const items = rows.map((r) => {
-      const t = cleanTitle(r.input.value);
-      const err = !t ? 'Frage fehlt.' : seen.has(t.toLowerCase()) ? 'Diese Frage steht schon weiter oben.' : checkTitle(t);
-      seen.add(t.toLowerCase());
-      r.msg.textContent = err || '';
-      r.msg.hidden = !err;
-      if (err) bad = true;
-      return { title: t, back: r.ta.value.trim() };
-    });
-    if (bad) { body.querySelector('.card-rename-msg:not([hidden])')?.scrollIntoView({ block: 'center' }); return; }
-    for (const b of foot.querySelectorAll('button')) b.disabled = true;
-    const err = await split(items).catch((e) => e.message);
-    if (!err) { s.close(); return; }
-    for (const b of foot.querySelectorAll('button')) b.disabled = false;
-    body.prepend(status(err, true));
-    body.scrollTop = 0;
-  }, 'primary');
+function openSplit({ card, user, edit }) {
+  const { s, body, foot, btn, status, stream } = createSheet('Frage aufteilen');
   const ask = async () => {
     body.replaceChildren(status('Teilt die Karte auf …'));
     foot.replaceChildren(btn('Abbrechen', () => s.close()));
@@ -356,26 +312,30 @@ function openSplit({ card, user, split, checkTitle }) {
     if (text == null) return;
     const parsed = extractJSON(text);
     const items = (Array.isArray(parsed) ? parsed : [])
-      .map((x) => ({ q: cleanTitle(x && (x.frage ?? x.question ?? x.title)), back: String((x && (x.inhalt ?? x.back ?? x.content)) || '').trim() }))
-      .filter((x) => x.q);
+      .map((x) => ({ title: cleanTitle(x && (x.frage ?? x.question ?? x.title)), back: String((x && (x.inhalt ?? x.back ?? x.content)) || '').trim() }))
+      .filter((x) => x.title);
     if (items.length < 2) {
       body.replaceChildren(status(items.length ? 'Die KI sieht hier nur eine Frage – Aufteilen lohnt sich wohl nicht.' : 'Keine brauchbare Aufteilung bekommen.', true));
       foot.replaceChildren(btn('Nochmal', ask), btn('Schließen', () => s.close()));
       return;
     }
-    rows = items.map((x) => row(x.q, x.back));
-    list.replaceChildren(...rows.map((r) => r.el));
     const lost = lostEmbeds(card.back, items.map((x) => x.back).join('\n'));
-    body.replaceChildren(
-      h('p', { class: 'ai-proposal-hint' }, 'Alles lässt sich noch ändern. „Anlegen“ erstellt die Fragen (bereit, kommen ans Ende dieser Sitzung) und legt die bisherige Karte in den Papierkorb.'),
-      ...(lost.length ? [h('p', { class: 'ai-dialog-note err' }, '⚠ In keiner neuen Frage steht: ' + lost.join(', '))] : []),
-      list,
-      h('button', { type: 'button', class: 'link', onclick: () => { const r = row(); rows.push(r); list.append(r.el); renumber(); r.input.focus(); } }, '+ Frage hinzufügen'));
-    body.scrollTop = 0;
-    foot.replaceChildren(btn('Abbrechen', () => s.close()), create);
-    renumber();
+    const note = `Vorschlag der KI für „${card.title}?“ – alles lässt sich wie in der VL bearbeiten (Fragen umschreiben, löschen, ergänzen). ` +
+      'Speichern legt die Fragen an (bereit, kommen ans Ende dieser Sitzung) und die alte Karte in den Papierkorb; Zurück verwirft den Vorschlag.' +
+      (lost.length ? ' ⚠ In keiner neuen Frage steht: ' + lost.join(', ') : '');
+    await closeThen(s);
+    edit(items, note);
   };
   ask();
+}
+
+/** Panel schließen und warten, bis sein Verlaufseintrag weg ist (sonst nähme das Zurück den nächsten mit). */
+function closeThen(s) {
+  if (!(history.state && history.state.reviewAi)) { s.close(); return Promise.resolve(); }
+  return new Promise((resolve) => {
+    window.addEventListener('popstate', () => setTimeout(resolve), { once: true });
+    s.close();
+  });
 }
 
 /** Entfernt einen Codeblock um die ganze Antwort (falls das Modell doch einen setzt). */

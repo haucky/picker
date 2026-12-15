@@ -197,14 +197,19 @@ class ImageWidget extends WidgetType {
   constructor(link, resolve, size) { super(); this.link = link; this.resolve = resolve; this.size = size; }
   eq(o) { return o.link === this.link && JSON.stringify(o.size) === JSON.stringify(this.size); }
   toDOM() {
+    // Hülle als Wurzel: Austausch darin (Bild fehlt) sieht CodeMirror nicht als Eingabe – sonst würde es den
+    // Platzhaltertext „🖼 …“ als getippten Text ins Dokument übernehmen und ![[…]] überschreiben.
+    const wrap = document.createElement('span');
+    wrap.className = 'cm-img-wrap';
     const img = sizeImage(document.createElement('img'), this.size);
     img.classList.add('cm-img');
     img.alt = this.link;
+    wrap.append(img);
     if (this.resolve) {
       this.resolve(this.link).then((url) => { if (url) img.src = url; else img.replaceWith(missing(this.link)); })
         .catch(() => img.replaceWith(missing(this.link)));
     }
-    return img;
+    return wrap;
   }
 }
 function missing(link) {

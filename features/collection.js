@@ -150,12 +150,18 @@ function dropDraft() { try { localStorage.removeItem(DRAFT_KEY); } catch { /* eg
 
 /* ---------- Öffnen ---------- */
 
-/** Öffnet die Notizen `paths` zum gemeinsamen Bearbeiten (Reihenfolge: Datum, dann Titel; `keepOrder`: wie übergeben). */
-export function openCollection(ui, paths, { keepOrder = false } = {}) {
-  return open(ui, paths, keepOrder);
+/**
+ * Öffnet die Notizen `paths` zum gemeinsamen Bearbeiten (Reihenfolge: Datum, dann Titel; `keepOrder`: wie übergeben).
+ * `proposal` (nur mit einer Notiz): Vorschlag, der die Frage ersetzt – { title, note, state, items: [{ title, back }],
+ * onSaved({ created, deleted }) }. Der Editor startet dann mit den vorgeschlagenen Fragen statt der alten (die beim
+ * Speichern in den Papierkorb kommt); neue Fragen bekommen Ordner und Tags der alten und den Status `state`.
+ * Nach dem Speichern schließt er und ruft onSaved auf; Zurück verwirft den Vorschlag.
+ */
+export function openCollection(ui, paths, { keepOrder = false, proposal = null } = {}) {
+  return open(ui, paths, keepOrder, proposal);
 }
 
-function open(ui, paths, keepOrder) {
+function open(ui, paths, keepOrder, proposal) {
   if (view) closeView({ force: true });
   const core = ui.core;
   const ds = decks(core);
@@ -184,11 +190,16 @@ function open(ui, paths, keepOrder) {
   const states = new Map(statesBase);
   let nextId = usable.length + 1;
   let text = base;
+  if (proposal) {
+    const orig = usable[0];
+    text = buildDoc(proposal.items.map((it) => ({ title: it.title, text: setContent(orig.text, it.back || '') })), tagLineTags(orig.text));
+    markers = []; // alte Frage ist nicht im Dokument → kommt beim Speichern in den Papierkorb
+  }
 
   // Entwurf derselben Auswahl wiederherstellen (Text, Zuordnung, neue Fragen, Tags, Status)
   const key = usable.map((n) => n.path).join('\n');
   const draft = loadDraft();
-  if (draft && draft.key === key && draft.text !== base) {
+  if (!proposal && draft && draft.key === key && draft.text !== base) {
     text = draft.text;
     markers = draft.markers;
     for (const [k, st] of Object.entries(draft.states || {})) states.set(Number(k), st);
@@ -209,11 +220,11 @@ function open(ui, paths, keepOrder) {
   const el = h('section', { class: 'collection-view', role: 'dialog', 'aria-label': 'Gemeinsam bearbeiten' },
     h('header', { class: 'bar' },
       h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Zurück', onclick: () => history.back() }, '←'),
-      h('div', { class: 'bar-title' }, h('h1', { class: 'ellipsis' }, single ? 'Frage' : 'Gemeinsam bearbeiten'), h('div', { class: 'bar-sub' }, count)),
-      single ? h('button', { type: 'button', class: 'icon-btn coll-more', 'aria-label': 'Mehr', title: 'In VL öffnen, als Datei bearbeiten …',
+      h('div', { class: 'bar-title' }, h('h1', { class: 'ellipsis' }, proposal?.title || (single ? 'Frage' : 'Gemeinsam bearbeiten')), h('div', { class: 'bar-sub' }, count)),
+      single && !proposal ? h('button', { type: 'button', class: 'icon-btn coll-more', 'aria-label': 'Mehr', title: 'In VL öffnen, als Datei bearbeiten …',
         onclick: (ev) => moreMenu(ev.currentTarget.getBoundingClientRect()) }, '⋯') : null,
       save),
-    single ? null : h('p', { class: 'path' }, 'Jede Frage bleibt ihre Datei (Nummer am Rand). Frage umschreiben = umbenennen, Frage löschen = Papierkorb, ' +
+    proposal ? h('p', { class: 'path' }, proposal.note) : single ? null : h('p', { class: 'path' }, 'Jede Frage bleibt ihre Datei (Nummer am Rand). Frage umschreiben = umbenennen, Frage löschen = Papierkorb, ' +
       'neue Frage = Ordner und Tags der Frage darüber. Nummer antippen = Tags/VL ändern. Punkt antippen = Review-Status, ' +
       'lang drücken bzw. Rechtsklick = Menü.'),
     skipped.length ? h('div', { class: 'notice' }, h('strong', {}, 'Nicht im Editor: '),
@@ -222,7 +233,8 @@ function open(ui, paths, keepOrder) {
   document.body.append(el);
   document.body.classList.add('collection-open');
 
-  const v = { el, ui, core, ds, entries, field, states, statesBase, base, key, issues, save, count, cm: null };
+  const v = { el, ui, core, ds, entries, field, states, statesBase, base, key, issues, save, count, cm: null,
+    newState: proposal?.state || 'open', onSaved: proposal?.onSaved || null };
   view = v;
 
   const assignment = () => assign(v.cm.view.state, field, entries);
@@ -274,11 +286,13 @@ function open(ui, paths, keepOrder) {
         if (map.has(q.line)) continue;
         const above = [...map].filter(([l]) => l < q.line).sort((a, b) => b[0] - a[0])[0];
         const below = [...map].filter(([l]) => l > q.line).sort((a, b) => a[0] - b[0])[0];
-        const parent = entries.get((above || below || [])[1]);
+        const parent = entries.get((above || below || [])[1]) || [...entries.values()].find((e) => e.path) || null;
         const id = nextId++;
+        // Reihenfolge (study-order) richtet sich nach der Datei-Frage, an der die neue hängt
+        const anchor = parent && !parent.path ? parent.parent : parent?.id ?? null;
         entries.set(id, { id, path: null, title: q.title, text: null, folder: parent ? parent.folder : '', tags: parent ? [...parent.tags] : [],
-          tagsBase: [], color: parent ? parent.color : 0, parent: parent ? parent.id : null });
-        v.states.set(id, 'open');
+          tagsBase: [], color: parent ? parent.color : 0, parent: anchor });
+        v.states.set(id, v.newState);
         map.set(q.line, id);
         effects.push(addMarker.of({ id, pos: state.doc.line(q.line + 1).from }));
       }
@@ -430,6 +444,7 @@ function open(ui, paths, keepOrder) {
   }
 
   function storeDraft() {
+    if (v.onSaved) return; // Vorschlag: kein Entwurf (Zurück verwirft ihn, Sicherung über keepBackup)
     try {
       if (!isDirty()) { dropDraft(); return; }
       localStorage.setItem(DRAFT_KEY, JSON.stringify({
@@ -445,6 +460,7 @@ function open(ui, paths, keepOrder) {
   // Verlaufseintrag mit allem, was zum Wiederherstellen nötig ist (Zurück aus VL/Datei-Editor kommt hierher)
   v.nav = { collection: true, paths: usable.map((n) => n.path), tab: ui.activeTab?.() };
   history.pushState(v.nav, '');
+  if (proposal) adoptNew(); // vorgeschlagene Fragen als neue Fragen übernehmen
   update();
   window.scrollTo(0, 0);
   return true;
@@ -561,7 +577,12 @@ async function saveAll() {
   }
   const changes = plan.filter((p) => p.text !== p.e.text || p.rename);
   if (!changes.length && !deletes.length && !creates.length) { ui.toast('Nichts zu speichern'); return; }
-  if (deletes.length && !confirm(`${deletes.length === 1 ? 'Diese Frage kommt' : 'Diese Fragen kommen'} in den Papierkorb (.trash):\n\n` +
+  if (v.onSaved) {
+    // Vorschlag: immer nachfragen (⌘S aus Gewohnheit soll nicht gleich anlegen)
+    const lines = items.map((it) => `• ${it.title}?${entries.get(it.id)?.path ? '' : '  (neu)'}`);
+    if (!confirm(`So übernehmen?\n\n${creates.length === 1 ? '1 neue Frage' : creates.length + ' neue Fragen'}:\n${lines.join('\n')}` +
+      (deletes.length ? `\n\nIn den Papierkorb (.trash):\n${deletes.map((e) => `• ${e.title}?`).join('\n')}` : ''))) return;
+  } else if (deletes.length && !confirm(`${deletes.length === 1 ? 'Diese Frage kommt' : 'Diese Fragen kommen'} in den Papierkorb (.trash):\n\n` +
     deletes.map((e) => `• ${e.id}: ${e.title}?  (${labelFor(e.tagsBase, v.ds) || e.path})`).join('\n') + '\n\nSpeichern?')) return;
 
   saving = true;
@@ -618,6 +639,13 @@ async function saveAll() {
   if (errors.length) {
     alert('Nicht alles wurde gespeichert' + (summary ? ` (${summary})` : '') + ':\n\n' + errors.join('\n'));
     v.update();
+    return;
+  }
+  // Vorschlag: schließen und Bescheid geben (z. B. Review hängt die neuen Karten an)
+  if (v.onSaved) {
+    closeView({ force: true });
+    history.back();
+    v.onSaved({ created: creates.filter((c) => c.e.path).map((c) => c.path), deleted: deletes.map((e) => e.path) });
     return;
   }
   // neu aufbauen: übrige und neue Fragen mit frischem Stand, in der Reihenfolge des Dokuments
