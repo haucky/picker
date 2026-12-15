@@ -1,7 +1,12 @@
-// FSRS auf die eigenen Bewertungen trainieren (fsrs-log der Karten). Gleiches Modell und gleiche Fehlerfunktion
-// wie der offizielle Optimierer (fsrs-rs): Log-Loss der vorhergesagten Erinnerung bei jeder Wiederholung mit
-// Abstand ≥ 1 Tag („gewusst“ = Note 2–4). Training vereinfacht: Adam mit numerischen Gradienten über alle Daten,
-// mit Strafterm zu den Standardgewichten (wirkt bei wenig Daten stark, bei vielen kaum) – keine Daten im Netz.
+// FSRS auf die eigenen Bewertungen trainieren (fsrs-log der Karten) – Nachbau des offiziellen FSRS-6-Optimierers
+// (fsrs-rs, BSD-3, github.com/open-spaced-repetition/fsrs-rs: parameter_initialization.rs, training.rs, dataset.rs):
+//  1. Ausreißer filtern: seltene oder sehr lange Abstände nach der ersten Bewertung fliegen samt Karte raus.
+//  2. Start-Stabilitäten (w0–w3) direkt schätzen: Wie oft wusstest du eine Karte beim ersten Wiederholen,
+//     je nach erster Bewertung und Abstand? Fehlende Bewertungen werden aus den anderen ergänzt.
+//  3. Mini-Batch-Adam (5 Durchgänge, Lernrate 0,04 mit Kosinus-Abfall, Batches à 512) auf dem Log-Loss,
+//     neuere Bewertungen stärker gewichtet, mit Strafterm zum Startpunkt (je Gewicht nach typischer Streuung).
+//  4. Grenzen einhalten, Start-Stabilitäten am Ende ordnen.
+// Abweichung: Gradienten numerisch statt per Autodiff (gleiche Richtung, nur langsamer). Alles läuft im Browser.
 import { WEIGHTS, BOUNDS, makeModel } from './fsrs.js';
 
 export const MIN_REVIEWS = 50; // darunter kein Training
@@ -27,8 +32,8 @@ export const WEIGHT_GROUPS = [
 ];
 
 /**
- * Lernverläufe → Sequenzen [{ dt, g }] (dt = Tage seit der vorigen Bewertung). Ein Neustart (Note 0, ⟲ Neu lernen)
- * beginnt eine neue Sequenz; Sequenzen mit nur einer Bewertung tragen nichts bei.
+ * Lernverläufe → Sequenzen [{ dt, g, day }] (dt = Tage seit der vorigen Bewertung). Ein Neustart (Note 0,
+ * ⟲ Neu lernen) beginnt eine neue Sequenz; Sequenzen mit nur einer Bewertung tragen nichts bei.
  */
 export function buildDataset(logs) {
   const seqs = [];
@@ -37,7 +42,7 @@ export function buildDataset(logs) {
     let prev = null;
     for (const { day, grade } of [...log].sort((a, b) => a.day - b.day)) {
       if (grade === 0) { if (cur.length > 1) seqs.push(cur); cur = []; prev = null; continue; }
-      cur.push({ dt: prev == null ? 0 : day - prev, g: grade });
+      cur.push({ dt: prev == null ? 0 : day - prev, g: grade, day });
       prev = day;
     }
     if (cur.length > 1) seqs.push(cur);
@@ -48,6 +53,8 @@ export function buildDataset(logs) {
 /** Bewertungen, die fürs Training zählen (Abstand ≥ 1 Tag nach einer früheren Bewertung). */
 export const countReviews = (seqs) => seqs.reduce((n, s) => n + s.filter((r, i) => i > 0 && r.dt > 0).length, 0);
 
+const clampR = (R) => Math.min(0.9999, Math.max(0.0001, R));
+
 /** Güte der Gewichte `w` auf den Daten: { logloss, n, predicted (mittlere Vorhersage), actual (gewusst-Quote) }. */
 export function evaluate(w, seqs) {
   const m = makeModel(w);
@@ -56,7 +63,7 @@ export function evaluate(w, seqs) {
     let mem = null;
     for (const r of seq) {
       if (mem && r.dt > 0) {
-        const R = Math.min(1 - 1e-6, Math.max(1e-6, m.retrievability(r.dt, mem.stability)));
+        const R = clampR(m.retrievability(r.dt, mem.stability));
         const ok = r.g > 1 ? 1 : 0;
         sum -= ok ? Math.log(R) : Math.log(1 - R);
         n++; p += R; y += ok;
@@ -67,54 +74,251 @@ export function evaluate(w, seqs) {
   return { logloss: n ? sum / n : 0, n, predicted: n ? p / n : 0, actual: n ? y / n : 0 };
 }
 
-// Training in normierten Koordinaten x = (w − Standard) / scale, damit alle Gewichte ähnlich große Schritte machen
-const SCALE = WEIGHTS.map((d, i) => Math.max(Math.abs(d) * 0.5, (BOUNDS[i][1] - BOUNDS[i][0]) * 0.02, 0.01));
-const toW = (x) => {
-  const w = x.map((v, i) => Math.min(BOUNDS[i][1], Math.max(BOUNDS[i][0], WEIGHTS[i] + v * SCALE[i])));
-  for (let i = 1; i < 4; i++) w[i] = Math.max(w[i], w[i - 1]); // Start-Stabilität: Nochmal ≤ Schwer ≤ Gut ≤ Leicht
-  return w;
-};
-const GAMMA = 2; // Strafterm-Stärke (geteilt durch die Anzahl Bewertungen)
+/* ---------- 1. Ausreißer (dataset.rs: outlier_bucket_decisions) ---------- */
+
+/** Erste Wiederholung mit Abstand ≥ 1 Tag: { rating (erste Bewertung), dt, ok } oder null. */
+function firstLongTerm(seq) {
+  const i = seq.findIndex((r, k) => k > 0 && r.dt >= 1);
+  return i < 0 ? null : { rating: seq[0].g, dt: seq[i].dt, ok: seq[i].g > 1 };
+}
+
+/** Gibt { keep: Sequenzen fürs Training, init: erste Wiederholungen für die Start-Stabilitäten } zurück. */
+export function filterOutliers(seqs) {
+  const firsts = seqs.map(firstLongTerm);
+  const buckets = new Map(); // "rating:dt" → { rating, dt, count }
+  const totals = [0, 0, 0, 0, 0];
+  for (const f of firsts) {
+    if (!f) continue;
+    const key = `${f.rating}:${f.dt}`;
+    const b = buckets.get(key) || buckets.set(key, { rating: f.rating, dt: f.dt, count: 0 }).get(key);
+    b.count++;
+    totals[f.rating]++;
+  }
+  const removed = [0, 0, 0, 0, 0];
+  const drop = new Set();
+  // je erster Bewertung: kleinste Gruppen zuerst (bei Gleichstand kürzere Abstände)
+  for (const b of [...buckets.values()].sort((a, c) => a.rating - c.rating || a.count - c.count || a.dt - c.dt)) {
+    let discard;
+    if (removed[b.rating] + b.count < Math.max(20, Math.floor(totals[b.rating] / 20))) {
+      removed[b.rating] += b.count;
+      discard = true;
+    } else discard = b.count < 6 || b.dt > (b.rating !== 4 ? 100 : 365);
+    if (discard) drop.add(`${b.rating}:${b.dt}`);
+  }
+  const keep = [], init = [];
+  seqs.forEach((seq, i) => {
+    const f = firsts[i];
+    if (f && drop.has(`${f.rating}:${f.dt}`)) return;
+    keep.push(seq);
+    if (f) init.push(f);
+  });
+  return { keep, init };
+}
+
+/* ---------- 2. Start-Stabilitäten (parameter_initialization.rs) ---------- */
+
+const INIT_S_MIN = 0.001; // = untere Grenze von w0–w3 in fsrs.js
+const INIT_S_MAX = 100;
+
+/** Steigung und Krümmung des Log-Loss der Standard-Vergessenskurve nach der Stabilität s. */
+function lossDerivatives(data, s) {
+  const decay = WEIGHTS[20];
+  const factor = Math.pow(0.9, -1 / decay) - 1;
+  let slope = 0, curvature = 0;
+  for (const { dt, recall: y, count: n } of data) {
+    const c = dt * factor;
+    const p = Math.pow(1 + c / s, -decay);
+    const b = (decay * c) / (s * (s + c));
+    const a = (p - y) / (1 - p);
+    slope += n * a * b;
+    curvature += n * ((1 - y) * p * (b / (1 - p)) ** 2 - a * b * (1 / s + 1 / (s + c)));
+  }
+  return [slope, curvature];
+}
+
+/** Minimiert Log-Loss + |s − Standard| / 16 (Newton mit Bisektion als Absicherung). */
+function initialStability(data, def) {
+  const [slope0] = lossDerivatives(data, def);
+  if (Math.abs(slope0) <= 1 / 16) return def;
+  let [low, high, prior] = slope0 > 0 ? [INIT_S_MIN, def, -1 / 16] : [def, INIT_S_MAX, 1 / 16];
+  const boundary = slope0 > 0 ? low : high;
+  const bSlope = lossDerivatives(data, boundary)[0] + prior;
+  if ((slope0 > 0 && bSlope >= 0) || (slope0 < 0 && bSlope <= 0)) return boundary;
+  let s = def;
+  for (let k = 0; k < 80; k++) {
+    const [d1, d2] = lossDerivatives(data, s);
+    const slope = d1 + prior;
+    if (slope > 0) high = s; else low = s;
+    if (Math.abs(high - low) < 1e-7 * Math.max(1, high)) break;
+    const newton = s - slope / d2;
+    const next = d2 > 0 && newton > low && newton < high ? newton : (low + high) / 2;
+    if (Math.abs(next - s) < 1e-9 * Math.max(1, s)) return next;
+    s = next;
+  }
+  return (low + high) / 2;
+}
+
+/** Start-Stabilitäten ordnen (Nochmal ≤ Schwer ≤ Gut ≤ Leicht) und fehlende ergänzen; null ohne Daten. */
+export function smoothAndFill(stab, count) {
+  const st = new Map([...stab].filter(([r]) => count.has(r)));
+  for (let changed = true; changed;) {
+    changed = false;
+    for (const [a, b] of [[1, 2], [2, 3], [3, 4], [1, 3], [2, 4], [1, 4]]) {
+      if (st.has(a) && st.has(b) && st.get(a) > st.get(b)) {
+        if (count.get(a) > count.get(b)) st.set(b, st.get(a)); else st.set(a, st.get(b));
+        changed = true;
+      }
+    }
+  }
+  const w1 = 0.41, w2 = 0.54;
+  let r = [null, st.get(1) ?? null, st.get(2) ?? null, st.get(3) ?? null, st.get(4) ?? null];
+  const has = (i) => r[i] != null;
+  const pw = Math.pow;
+  if (st.size === 0) return null;
+  if (st.size === 1) {
+    const [rating, v] = [...st][0];
+    const f = v / WEIGHTS[rating - 1];
+    r = [null, ...WEIGHTS.slice(0, 4).map((x) => x * f).sort((a, b) => a - b)];
+  } else if (st.size === 2) {
+    const [, r1, r2, r3, r4] = r;
+    const k = w1 + w2 - w1 * w2;
+    if (!has(1) && !has(2)) { r[2] = pw(r3, 1 / (1 - w2)) * pw(r4, 1 - 1 / (1 - w2)); r[1] = pw(r[2], 1 / w1) * pw(r3, 1 - 1 / w1); }
+    else if (!has(1) && !has(3)) { r[3] = pw(r2, 1 - w2) * pw(r4, w2); r[1] = pw(r2, 1 / w1) * pw(r[3], 1 - 1 / w1); }
+    else if (!has(1) && !has(4)) { r[4] = pw(r2, 1 - 1 / w2) * pw(r3, 1 / w2); r[1] = pw(r2, 1 / w1) * pw(r3, 1 - 1 / w1); }
+    else if (!has(2) && !has(3)) { r[2] = pw(r1, w1 / k) * pw(r4, 1 - w1 / k); r[3] = pw(r1, 1 - w2 / k) * pw(r4, w2 / k); }
+    else if (!has(2) && !has(4)) { r[2] = pw(r1, w1) * pw(r3, 1 - w1); r[4] = pw(r[2], 1 - 1 / w2) * pw(r3, 1 / w2); }
+    else if (!has(3) && !has(4)) { r[3] = pw(r1, 1 - 1 / (1 - w1)) * pw(r2, 1 / (1 - w1)); r[4] = pw(r2, 1 - 1 / w2) * pw(r[3], 1 / w2); }
+  } else if (st.size === 3) {
+    if (!has(1)) r[1] = pw(r[2], 1 / w1) * pw(r[3], 1 - 1 / w1);
+    else if (!has(2)) r[2] = pw(r[1], w1) * pw(r[3], 1 - w1);
+    else if (!has(3)) r[3] = pw(r[2], 1 - w2) * pw(r[4], w2);
+    else if (!has(4)) r[4] = pw(r[2], 1 - 1 / w2) * pw(r[3], 1 / w2);
+  }
+  return r.slice(1, 5).map((v) => Math.min(INIT_S_MAX, Math.max(INIT_S_MIN, v)));
+}
+
+/** w0–w3 aus den ersten Wiederholungen schätzen; gibt { s0, count } zurück (s0 = null ohne Daten). */
+export function initStabilities(init, averageRecall) {
+  const groups = new Map(); // rating → Map(dt → [gewusst, gesamt])
+  for (const { rating, dt, ok } of init) {
+    const g = groups.get(rating) || groups.set(rating, new Map()).get(rating);
+    const e = g.get(dt) || g.set(dt, [0, 0]).get(dt);
+    e[0] += ok ? 1 : 0;
+    e[1]++;
+  }
+  const stab = new Map(), count = new Map();
+  for (const [rating, g] of groups) {
+    const data = [...g].sort((a, b) => a[0] - b[0])
+      // Laplace-Glättung zur mittleren Erinnerung hin
+      .map(([dt, [ok, n]]) => ({ dt, count: n, recall: (ok + averageRecall) / (n + 1) }));
+    count.set(rating, data.reduce((s, d) => s + d.count, 0));
+    stab.set(rating, initialStability(data, WEIGHTS[rating - 1]));
+  }
+  return { s0: smoothAndFill(stab, count), count };
+}
+
+/* ---------- 3. Training (training.rs) ---------- */
+
+const PARAMS_STDDEV = [6.43, 9.66, 17.58, 27.85, 0.57, 0.28, 0.6, 0.12, 0.39, 0.18, 0.33, 0.3, 0.09, 0.16, 0.57, 0.25,
+  1.03, 0.31, 0.32, 0.14, 0.27];
+const L2_WEIGHT = 0.5;
+const EPOCHS = 5, BATCH = 512, LR = 0.04, BETA1 = 0.7, BETA2 = 0.98, EPS = 1e-8;
+const MIN_ITEMS_TO_TRAIN = 64;
+
+const clip = (w) => w.map((v, i) => Math.min(BOUNDS[i][1], Math.max(BOUNDS[i][0], v)));
+
+/** Kleiner fester Zufallsgenerator (Mulberry32), damit gleiche Daten das gleiche Ergebnis geben. */
+function rng(seed) {
+  return () => {
+    seed = (seed + 0x6d2b79f5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/** Gewichteter Log-Loss eines Batches, summiert (wie fsrs-rs; der Strafterm ist darauf abgestimmt) (Einträge { seq, i, weight }: Vorhersage für seq[i]). */
+function batchLoss(w, batch) {
+  const m = makeModel(w);
+  let loss = 0;
+  for (const { seq, i, weight } of batch) {
+    let mem = null;
+    for (let k = 0; k < i; k++) mem = m.step(mem, seq[k].dt, seq[k].g);
+    const R = clampR(m.retrievability(seq[i].dt, mem.stability));
+    loss -= (seq[i].g > 1 ? Math.log(R) : Math.log(1 - R)) * weight;
+  }
+  return loss;
+}
 
 /**
- * Trainiert neue Gewichte. `start` = bisher verwendete Gewichte (Startpunkt), onProgress(0..1) für die Anzeige;
- * gibt { weights, before, after, iterations } zurück. Läuft in kleinen Schritten, damit die Oberfläche reagiert.
+ * Trainiert neue Gewichte auf allen Daten. Ergebnis hängt nur von den Daten ab (nicht von bisher trainierten
+ * Gewichten): beliebig oft wiederholbar. `current` = bisher verwendete Gewichte (nur für den Vergleich).
+ * Gibt { weights, before, after, iterations, reviews, initial } zurück.
  */
-export async function train(seqs, { start = WEIGHTS, onProgress, maxIter = 300, signal } = {}) {
+export async function train(seqs, { current = WEIGHTS, onProgress, signal } = {}) {
   const n = countReviews(seqs);
   if (n < MIN_REVIEWS) throw new Error(`Zu wenig Bewertungen (${n} von mindestens ${MIN_REVIEWS})`);
-  const penalty = (x) => (GAMMA / n) * x.reduce((s, v) => s + v * v, 0);
-  const objective = (x) => evaluate(toW(x), seqs).logloss + penalty(x);
-  let x = start.map((v, i) => (v - WEIGHTS[i]) / SCALE[i]);
-  const m = new Array(21).fill(0);
-  const v = new Array(21).fill(0);
-  const lr = 0.05, b1 = 0.9, b2 = 0.999, eps = 1e-8, h = 1e-3;
-  let best = { x: [...x], f: objective(x) };
-  let stale = 0;
-  let it = 0;
-  for (; it < maxIter; it++) {
-    if (signal?.aborted) throw new Error('abgebrochen');
-    const g = x.map((_, i) => {
-      const a = [...x]; a[i] += h;
-      const b = [...x]; b[i] -= h;
-      return (objective(a) - objective(b)) / (2 * h);
-    });
-    for (let i = 0; i < 21; i++) {
-      m[i] = b1 * m[i] + (1 - b1) * g[i];
-      v[i] = b2 * v[i] + (1 - b2) * g[i] * g[i];
-      const mh = m[i] / (1 - b1 ** (it + 1));
-      const vh = v[i] / (1 - b2 ** (it + 1));
-      x[i] -= (lr * mh) / (Math.sqrt(vh) + eps);
+  const { keep, init } = filterOutliers(seqs);
+
+  // Trainingsbeispiele: jede Wiederholung mit Abstand ≥ 1 Tag, nach Datum geordnet (für die Gewichtung)
+  let items = [];
+  for (const seq of keep) for (let i = 1; i < seq.length; i++) if (seq[i].dt > 0) items.push({ seq, i, day: seq[i].day ?? 0 });
+  items.sort((a, b) => a.day - b.day);
+  const total = items.length;
+  const span = Math.max(1, total - 1);
+  items.forEach((it, idx) => { it.weight = 0.25 + 0.75 * (idx / span) ** 3; });
+
+  const averageRecall = total ? items.filter((it) => it.seq[it.i].g > 1).length / total : 0.9;
+  const { s0, count } = initStabilities(init, averageRecall);
+  const start = (s0 || WEIGHTS.slice(0, 4)).concat(WEIGHTS.slice(4));
+  let w = [...start];
+  let steps = 0;
+
+  if (total >= MIN_ITEMS_TO_TRAIN) {
+    // Batches aus ähnlich langen Verläufen, Reihenfolge pro Durchgang gemischt
+    const byLen = [...items].sort((a, b) => a.i - b.i);
+    const batches = [];
+    for (let k = 0; k < byLen.length; k += BATCH) batches.push(byLen.slice(k, k + BATCH));
+    const horizon = (Math.floor(total / BATCH) + 1) * EPOCHS;
+    const rand = rng(2023);
+    const m1 = new Array(21).fill(0), m2 = new Array(21).fill(0);
+    const order = batches.map((_, i) => i);
+    let lr = LR;
+    const allSteps = EPOCHS * batches.length;
+    for (let epoch = 0; epoch < EPOCHS; epoch++) {
+      for (let k = order.length - 1; k > 0; k--) { const j = Math.floor(rand() * (k + 1)); [order[k], order[j]] = [order[j], order[k]]; }
+      for (const bi of order) {
+        if (signal?.aborted) throw new Error('abgebrochen');
+        const batch = batches[bi];
+        const scale = (L2_WEIGHT * batch.length) / total;
+        const grad = w.map((v, i) => {
+          const hstep = Math.max(1e-4, Math.abs(v) * 1e-3);
+          const a = [...w]; a[i] += hstep;
+          const b = [...w]; b[i] -= hstep;
+          const g = (batchLoss(a, batch) - batchLoss(b, batch)) / (2 * hstep);
+          return g + (2 * (v - start[i]) / PARAMS_STDDEV[i] ** 2) * scale;
+        });
+        // Kosinus-Abfall der Lernrate (wie CosineAnnealingLR)
+        if (steps > 0) lr = ((1 + Math.cos((Math.PI * steps) / horizon)) / (1 + Math.cos((Math.PI * (steps - 1)) / horizon))) * lr;
+        steps++;
+        const mc = 1 - BETA1 ** steps, vc = 1 - BETA2 ** steps;
+        for (let i = 0; i < 21; i++) {
+          m1[i] = m1[i] * BETA1 + grad[i] * (1 - BETA1);
+          m2[i] = m2[i] * BETA2 + grad[i] ** 2 * (1 - BETA2);
+          w[i] -= (lr * (m1[i] / mc)) / (Math.sqrt(m2[i] / vc) + EPS);
+        }
+        w = clip(w);
+        onProgress?.(steps / allSteps);
+        await new Promise((r) => setTimeout(r));
+      }
     }
-    x = toW(x).map((w, i) => (w - WEIGHTS[i]) / SCALE[i]); // Grenzen einhalten
-    const f = objective(x);
-    if (f < best.f - 1e-7) { best = { x: [...x], f }; stale = 0; } else if (++stale >= 25) break;
-    onProgress?.((it + 1) / maxIter);
-    if (it % 2 === 1) await new Promise((r) => setTimeout(r));
   }
+  // 4. Start-Stabilitäten ordnen (mit den Anzahlen der ersten Bewertungen)
+  const filled = smoothAndFill(new Map(w.slice(0, 4).map((v, i) => [i + 1, v])), count.size ? count : new Map([[1, 1], [2, 1], [3, 1], [4, 1]]));
+  if (filled) w.splice(0, 4, ...filled);
   onProgress?.(1);
-  const weights = toW(best.x).map((w) => Math.round(w * 10000) / 10000);
-  return { weights, before: evaluate(start, seqs), after: evaluate(weights, seqs), iterations: it, reviews: n };
+  const weights = clip(w).map((v) => Math.round(v * 10000) / 10000);
+  return { weights, before: evaluate(current, seqs), after: evaluate(weights, seqs), iterations: steps, reviews: n, filtered: n - total, initial: start };
 }
 
 /** Wirkung in Tagen: Abstände bei immer derselben Bewertung (neue Karte, pünktlich wiederholt). */

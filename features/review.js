@@ -321,7 +321,7 @@ async function startTraining(seqs, st) {
   let last = 0;
   try {
     const result = await train(seqs, {
-      start: st.weights || WEIGHTS,
+      current: st.weights || WEIGHTS,
       onProgress: (p) => { training.progress = p; if (Date.now() - last > 150) { last = Date.now(); renderOverview(); } },
     });
     training = { result: { ...result, old: st.weights || WEIGHTS, retention: st.retention } };
@@ -354,7 +354,7 @@ function trainingResult(cfg, st, r) {
     }
   }
   return h('div', { class: 'model-result' },
-    h('p', {}, `Trainiert auf ${r.reviews} Bewertungen. `,
+    h('p', {}, `Trainiert auf ${r.reviews} Bewertungen${r.filtered ? ` (${r.filtered} davon als Ausreißer ausgelassen)` : ''}. `,
       h('strong', {}, better ? `Vorhersage um ${(((before.logloss - after.logloss) / before.logloss) * 100).toFixed(1).replace('.', ',')} % genauer` : 'Keine Verbesserung'),
       ` (Log-Loss ${before.logloss.toFixed(3)} → ${after.logloss.toFixed(3)}). Gewusst hast du ${pct(after.actual)}; vorhergesagt waren bisher ${pct(before.predicted)}, jetzt ${pct(after.predicted)}.`),
     h('table', { class: 'model-table effect' },
