@@ -1,5 +1,5 @@
 // Live-Transkript der Vorlesung im VL-Editor (Study), nur am Computer mit WebGPU. In der Kopfzeile ein kleiner Knopf
-// (○ starten · ● läuft, Klick pausiert · ⏸ pausiert, Klick setzt fort; Rechtsklick: beenden) und ▤, das das
+// (○ starten · 🌞 läuft, Klick pausiert · ⏸ pausiert, Klick setzt fort; Rechtsklick: beenden) und ▤, das das
 // Transkript als Teil des Editors rechts aufklappt. Dort steht der Text, wie er kommt (Fließtext, ab und zu eine
 // Uhrzeit); markieren und kopieren wie überall. Rechtsklick auf markierten Text: „✦ Stichpunkte (KI)“ – nah am
 // Wortlaut, nur lesbar gemacht. Das Transkript landet als Datei in Transkripte/; das Panel zeigt alle Aufnahmen der VL.
@@ -48,12 +48,6 @@ let tick = 0;
 const two = (n) => String(n).padStart(2, '0');
 const clock = (ms) => { const d = new Date(ms); return `${two(d.getHours())}:${two(d.getMinutes())}`; };
 const clockSec = (ms) => `${clock(ms)}:${two(new Date(ms).getSeconds())}`;
-function duration(ms) {
-  const s = Math.floor(ms / 1000);
-  const hh = Math.floor(s / 3600);
-  return hh ? `${hh}:${two(Math.floor(s / 60) % 60)}:${two(s % 60)}` : `${Math.floor(s / 60)}:${two(s % 60)}`;
-}
-const elapsed = () => (rec ? rec.elapsed + (rec.runFrom ? Date.now() - rec.runFrom : 0) : 0);
 
 /* ---------- Modell ---------- */
 
@@ -432,7 +426,7 @@ async function loadSaved(vl) {
   paint();
 }
 
-/** Editor geht zu: Anzeige lösen (die Aufnahme läuft weiter, ● in der Taskleiste). */
+/** Editor geht zu: Anzeige lösen (die Aufnahme läuft weiter, 🌞 in der Taskleiste). */
 export function detachLecture() {
   stopPlayer();
   document.removeEventListener('pointerup', onPointerUp);
@@ -630,15 +624,27 @@ function paintLevel() {
   view.level.firstChild.style.width = `${Math.round((rec?.level || 0) * 100)}%`;
 }
 
+/** Text setzen (nur bei Änderung). */
+function setLabel(el, text) {
+  if (el.dataset.label !== text) { el.dataset.label = text; el.textContent = text; }
+}
+
+/** Während der Aufnahme: eine sich langsam drehende Sonne (nur bei Änderung neu bauen, sonst springt die Drehung). */
+function sunLabel(el, rest) {
+  const key = '🌞' + rest;
+  if (el.dataset.label === key) return;
+  el.dataset.label = key;
+  el.replaceChildren(h('span', { class: 'tx-sun', 'aria-label': 'Aufnahme läuft' }, '🌞'), rest);
+}
+
 /** Knopf, Panel-Zustand und Taskleiste auf den aktuellen Stand bringen. */
 function paint() {
   const state = loading ? 'loading' : !rec ? 'idle' : rec.paused ? 'paused' : 'rec';
-  const time = duration(elapsed());
   if (view) {
     const { btn, toggle, panel, status } = view;
     btn.className = 'tx-btn ' + state;
-    btn.textContent = state === 'loading' ? (loadPct == null ? '◌ Lädt …' : `◌ ${Math.round(loadPct * 100)} %`)
-      : state === 'idle' ? '○' : state === 'rec' ? `● ${time}` : `⏸ ${time}`;
+    if (state === 'rec') sunLabel(btn, '');
+    else setLabel(btn, state === 'loading' ? (loadPct == null ? '◌ Lädt …' : `◌ ${Math.round(loadPct * 100)} %`) : state === 'idle' ? '○' : '⏸');
     btn.title = state === 'loading' ? `Sprachmodell „${MODEL_NAME}“ wird geladen (einmalig)`
       : state === 'idle' ? 'Vorlesung transkribieren (Mikrofon) – Rechtsklick: Optionen'
       : state === 'rec' ? `Transkription läuft${rec.vl.label !== view.vl.label ? ` (${rec.vl.label})` : ''} – Klick pausiert, Rechtsklick: beenden`
@@ -646,8 +652,8 @@ function paint() {
     toggle.classList.toggle('on', panelOpen);
     panel.hidden = !panelOpen;
     document.body.classList.toggle('tx-open', panelOpen);
-    status.textContent = state === 'rec' ? `${rec.vl.label !== view.vl.label ? rec.vl.label + ' · ' : ''}${time}`
-      : state === 'paused' ? `pausiert · ${time}` : state === 'loading' ? 'Modell lädt …' : '';
+    status.textContent = state === 'rec' ? (rec.vl.label !== view.vl.label ? rec.vl.label : '')
+      : state === 'paused' ? 'pausiert' : state === 'loading' ? 'Modell lädt …' : '';
     panel.querySelector('.tx-stop').hidden = !rec || !!archive;
     const back = panel.querySelector('.tx-back');
     back.hidden = !archive;
@@ -660,7 +666,8 @@ function paint() {
   }
   if (rec?.chip) {
     rec.chip.className = 'taskbar-chip tx-chip ' + state;
-    rec.chipName.textContent = `${rec.paused ? '⏸' : '●'} ${time} · ${rec.vl.deck}`;
+    if (rec.paused) setLabel(rec.chipName, `⏸ ${rec.vl.deck}`);
+    else sunLabel(rec.chipName, ' ' + rec.vl.deck);
     rec.chipName.title = `Transkript ${rec.vl.label} – Klick: ${rec.paused ? 'fortsetzen' : 'pausieren'}`;
   }
 }
