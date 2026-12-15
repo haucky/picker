@@ -1346,3 +1346,11 @@ body.tb-auto .toast { z-index: 27; }
 .help-overlay { position: fixed; inset: 0; z-index: 60; background: var(--bg); }
 .help-frame { width: 100%; height: 100%; border: 0; display: block; }
 .help-close { position: absolute; top: 8px; right: 10px; z-index: 1; font-size: 1.4rem; background: var(--surface); border-radius: 50%; width: 40px; height: 40px; }
+
+/* VL an anderem Tag nachtragen (Study → Fach) */
+.vl-past { margin: 4px 0 6px; }
+.vl-past-link { font-size: .85rem; color: var(--muted); }
+.vl-past .vl-new { margin-top: 4px; }
+.vl-past .vl-past-date { flex: 0 0 auto; width: auto; }
+.vl-past .btn.small { flex: 0 0 auto; }
+.vl-past-msg { display: block; font-size: .8rem; margin-top: 4px; }

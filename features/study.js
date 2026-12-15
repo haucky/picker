@@ -11,7 +11,7 @@ import { keepBackup, getBackup, dropBackup, backupTime, createSteps } from './ba
 import { bindDeckMenu } from './deckmenu.js';
 import {
   CONFIG_PATH, parseDecks, inDeck, isConfig, today, dayToGerman, reviewState, nextReviewState, countStates, setVLTitle,
-  srState, resetLearning, addDeck, tagFromName, isKeep,
+  srState, resetLearning, addDeck, tagFromName, isKeep, dayToIso, isoToDay,
 } from './srs.js';
 import {
   todos, todoItems, todoText, groupByDay, dayOfNote, PRIO_LABEL, buildDoc, parseDoc, planSave, roundtripIssues, baseTags, parseQuestion,
@@ -226,6 +226,7 @@ function newDeckForm(ds) {
 /* ---------- Stapel: VLs und Todos ---------- */
 
 function openDeck(i) {
+  pastOpen = false;
   deckIndex = i;
   deckPushed = true;
   filter = ''; kbdNav = false; active = 0;
@@ -257,6 +258,7 @@ function renderDeck(deck, notes) {
     titleIn.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); create(btn); } });
     children.push(h('div', { class: 'vl-new' }, btn, titleIn));
   }
+  children.push(pastVL(deck, groups));
 
   const open = [];
   for (const g of groups) {
@@ -287,6 +289,68 @@ function renderDeck(deck, notes) {
         h('div', { class: 'deck-sub' }, plural(g.notes.length, 'Frage', 'Fragen'))),
       h('div', { class: 'deck-counts' }, todoBadge(countTodos(g.notes)), stateBar(deck, g.notes)))))));
   listView.show(children);
+}
+
+/**
+ * Vorschlag für eine nachzutragende VL: letzte VL + häufigster Abstand zwischen den bisherigen VLs
+ * (bei Gleichstand der kleinere). Nie heute oder später – dann gestern.
+ */
+export function suggestPastDay(days, day = today()) {
+  const ds = [...new Set(days.filter((d) => d != null && d < day))].sort((a, b) => a - b);
+  if (ds.length < 2) return day - 1;
+  const count = new Map();
+  for (let i = 1; i < ds.length; i++) { const d = ds[i] - ds[i - 1]; count.set(d, (count.get(d) || 0) + 1); }
+  const delta = [...count].sort((a, b) => b[1] - a[1] || a[0] - b[0])[0][0];
+  const s = ds[ds.length - 1] + delta;
+  return s < day ? s : day - 1;
+}
+
+let pastOpen = false;
+
+/** Dezenter Link „VL an anderem Tag nachtragen …“ → Datum (vorgeschlagen), Titel (optional), Anlegen/Öffnen. */
+function pastVL(deck, groups) {
+  const wrap = h('div', { class: 'vl-past' });
+  const day = today();
+  const show = () => {
+    if (!pastOpen) {
+      wrap.replaceChildren(h('button', { type: 'button', class: 'link vl-past-link', onclick: () => { pastOpen = true; show(); } }, 'VL an anderem Tag nachtragen …'));
+      return;
+    }
+    const existing = new Set(groups.map((g) => g.day));
+    const dateIn = h('input', { type: 'date', class: 'filter vl-past-date', max: dayToIso(day - 1), value: dayToIso(suggestPastDay([...existing], day)), 'aria-label': 'Datum der VL' });
+    const titleIn = h('input', { type: 'text', class: 'filter vl-title-input', placeholder: 'Titel (optional)', 'aria-label': 'Titel der VL (optional)' });
+    const btn = h('button', { type: 'button', class: 'btn small' });
+    const msg = h('span', { class: 'hint left vl-past-msg' });
+    const sync = () => {
+      const d = isoToDay(dateIn.value);
+      const has = d != null && existing.has(d);
+      btn.textContent = has ? 'Öffnen' : 'Anlegen';
+      titleIn.hidden = has;
+      msg.textContent = d == null ? '' : has ? `Am ${dayToGerman(d)} gibt es schon eine VL${deck.titles.get(d) ? ' („' + deck.titles.get(d) + '“)' : ''}.` : d >= day ? 'Nur vergangene Tage – für heute den Knopf oben nehmen.' : '';
+      btn.disabled = d == null || d >= day;
+    };
+    const go = async () => {
+      const d = isoToDay(dateIn.value);
+      if (d == null || d >= day) return;
+      if (!existing.has(d) && titleIn.value.trim()) await saveVLTitle(deck, d, titleIn.value);
+      pastOpen = false;
+      openVL(deck, d, null, btn);
+    };
+    btn.onclick = go;
+    dateIn.addEventListener('input', sync);
+    const keys = (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); go(); }
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); pastOpen = false; show(); }
+    };
+    dateIn.addEventListener('keydown', keys);
+    titleIn.addEventListener('keydown', keys);
+    sync();
+    wrap.replaceChildren(h('div', { class: 'vl-new' }, dateIn, titleIn, btn,
+      h('button', { type: 'button', class: 'btn small', onclick: () => { pastOpen = false; show(); } }, 'Abbrechen')), msg);
+    setTimeout(() => dateIn.focus());
+  };
+  show();
+  return wrap;
 }
 
 /* ---------- VL-Editor ---------- */
