@@ -10,7 +10,7 @@ import { openDiagramDialog, openTimelineDialog, isTimelineTitle } from './aidiag
 import { keepBackup, getBackup, dropBackup, backupTime, createSteps } from './backup.js';
 import {
   CONFIG_PATH, parseDecks, inDeck, isConfig, today, dayToGerman, reviewState, nextReviewState, countStates, setVLTitle,
-  srState, resetLearning, addDeck, tagFromName,
+  srState, resetLearning, addDeck, tagFromName, isKeep,
 } from './srs.js';
 import {
   todos, todoItems, todoText, groupByDay, dayOfNote, PRIO_LABEL, buildDoc, parseDoc, planSave, roundtripIssues, baseTags, parseQuestion,
@@ -545,10 +545,35 @@ function cycleState(line) {
 function stateDot(q, line) {
   if (!ed) return [];
   const st = stateOf(q.title);
-  const out = [{ line, dot: { class: st, title: `Review: ${STATE_LABEL[st]} – antippen zum Ändern, lang drücken bzw. Rechtsklick für mehr`,
+  const keep = st !== 'skip' && isKeep(q.tags);
+  const out = [{ line, dot: { class: st, title: `Review: ${STATE_LABEL[st]}${keep ? ' · ♾ fürs Leben (#keep)' : ''} – antippen zum Ändern, lang drücken bzw. Rechtsklick für mehr`,
     onClick: cycleState, onMenu: openQuestionMenu } }];
-  if (st !== 'open') out.push({ line, class: 'cm-q-' + st });
+  if (keep) out.push({ line, class: 'cm-q-keep' }); // fürs Leben: lila statt grün
+  else if (st !== 'open') out.push({ line, class: 'cm-q-' + st });
   return out;
+}
+
+/** #keep (fürs Leben) an der Frage in Zeile `line` setzen bzw. entfernen; gespeichert wird mit dem Dokument. */
+function toggleKeep(line) {
+  if (!ed) return;
+  const doc = ed.cm.view.state.doc;
+  const ln = doc.line(line + 1);
+  const q = parseQuestion(ln.text);
+  if (!q) return;
+  const text = isKeep(q.tags)
+    ? ln.text.replace(/\s+#keep(?:\/[^\s#]*)?(?=\s|$)/gi, '')
+    : ln.text.replace(/\s+$/, '') + ' #keep';
+  ed.cm.view.dispatch({ changes: { from: ln.from, to: ln.to, insert: text } });
+  ui.toast(isKeep(q.tags) ? 'Nicht mehr fürs Leben – pausiert nach der Klausur (beim Speichern)' : '♾ Fürs Leben (#keep) – läuft nach der Klausur weiter (beim Speichern)', 3000);
+}
+
+/** Menüeintrag ♾ für die Frage in Zeile `line` (Rechtsklick im Editor und Menü am Punkt). */
+function keepItem(line) {
+  const q = ed && parseQuestion(ed.cm.value.split('\n')[line] || '');
+  if (!q) return null;
+  const on = isKeep(q.tags);
+  return { label: on ? '♾ Nicht mehr fürs Leben' : '♾ Fürs Leben (#keep)', run: () => toggleKeep(line),
+    title: on ? '#keep entfernen: nach der Klausur pausiert die Karte' : 'Tag #keep: die Karte läuft nach der Klausur im Review weiter' };
 }
 
 function jumpToLine(line) {
@@ -715,11 +740,13 @@ function questionBlock(title) {
 function transcriptMenu(line) {
   if (!ed) return [];
   const q = parseQuestion(ed.cm.value.split('\n')[line] || '');
-  if (!q || !hasTranscript()) return [];
+  if (!q) return [];
+  const keep = keepItem(line);
+  if (!hasTranscript()) return [keep];
   const orig = ed.originals.find((o) => o.title === (ed.renames.get(q.title) ?? q.title));
   const at = writtenAt(q.title, orig);
   return at ? [{ label: '🎙 Zur Stelle im Transkript', run: () => jumpToTranscript(new Date(at).getTime()),
-    title: `Getippt um ${at.slice(11, 16)} – Transkript an dieser Stelle aufklappen` }] : [];
+    title: `Getippt um ${at.slice(11, 16)} – Transkript an dieser Stelle aufklappen` }, keep] : [keep];
 }
 
 /** Wann die Frage getippt wurde (Frontmatter der Datei, bei neuen Fragen der gemerkte Zeitpunkt) oder null. */
@@ -782,6 +809,7 @@ function openQuestionMenu(line, rect) {
       item('🔗 Link kopieren', () => { closeMenu(); copyQuestionLink(ui, title); }, { title: `[[${title}]] in die Zwischenablage – woanders einfügen` }),
       writtenAt(title, orig) && hasTranscript() ? item('🎙 Zur Stelle im Transkript', () => { closeMenu(); jumpToTranscript(new Date(writtenAt(title, orig)).getTime()); },
         { title: `Getippt um ${writtenAt(title, orig).slice(11, 16)} – Transkript an dieser Stelle aufklappen` }) : null,
+      (() => { const k = keepItem(line); return k ? item(k.label, () => { closeMenu(); k.run(); }, { title: k.title }) : null; })(),
       orig && srState(orig.text) ? item('⟲ Neu lernen', () => { closeMenu(); relearn(orig); },
         { title: 'Lernstand zurücksetzen – kommt im Review wieder als neue Karte (sofort gespeichert)' }) : null,
       item('✎ Umbenennen', showRename));

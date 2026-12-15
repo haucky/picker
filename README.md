@@ -171,19 +171,24 @@ Neue Fächer lassen sich auch in **Study** mit **+ Neues Fach** anlegen (Name un
 
 Jeder Stapel hat genau einen Tag hinter `tag:` (bei `tags:` mit mehreren zählt der erste). Eine Notiz gehört zum Stapel, wenn sie diesen Tag hat (Untertags zählen mit). Abgefragt werden nur Notizen mit Review-Status *bereit* (siehe Study); offene und „nicht abfragen“ kommen nie dran. `Review.md` selbst wird nie abgefragt. (Frühere `ohne:`-Zeilen werden ignoriert.)
 
-**Spaced Repetition** wie im Obsidian-Plugin [Spaced Repetition](https://github.com/st3v3nmw/obsidian-spaced-repetition) (Notiz-Review, Algorithmus SM-2-OSR mit dessen Standardwerten – außer der Start-Ease: 200 statt 250, siehe unten –, Leicht-Bonus 1,3, Schwer halbiert den Abstand, Lastausgleich). Der Stand steht wie beim Plugin in der Frontmatter:
+**Spaced Repetition mit FSRS** (Free Spaced Repetition Scheduler, Version 6 – wie in Anki; Formeln und Standardgewichte aus [ts-fsrs](https://github.com/open-spaced-repetition/ts-fsrs), MIT). Das Modell schätzt pro Karte **Stabilität** (nach wie vielen Tagen du sie nur noch mit 90 % weißt) und **Schwierigkeit** (1–10) und legt die nächste Wiederholung auf den Tag, an dem die geschätzte Erinnerung auf die **Ziel-Erinnerung** fällt (Standard 90 %). Gerechnet wird in ganzen Tagen; im Fuzz-Bereich nimmt die App den Tag mit den wenigsten fälligen Karten. Der Stand steht in der Frontmatter:
 
 ```markdown
 ---
-sr-due: 2026-10-20
-sr-interval: 7
-sr-ease: 250
+review-state: ready
+sr-start: 2026-12-10
+fsrs-due: 2026-12-31
+fsrs-stability: 16.44
+fsrs-difficulty: 4.99
+fsrs-last: 2026-12-15
+fsrs-reps: 3
+fsrs-lapses: 0
 ---
-#life/diary #date/2026/10/01
+#uni/ana #date/2026/12/01
 …
 ```
 
-Notizen ohne diese Felder sind „neu“; die Felder werden beim ersten Bewerten angelegt. Wer doch in Obsidian wiederholen will, trägt im Plugin unter „Tags to review“ dieselben Tags ein – es liest dieselben Felder. (Unterschied: Das Plugin leitet die Start-Ease neuer Notizen aus verlinkten Notizen ab, die PWA nimmt die Start-Ease aus `Review.md`, Standard 200.)
+Notizen ohne diese Felder sind „neu“. Karten mit altem Stand des Obsidian-Plugins (`sr-due`/`sr-interval`/`sr-ease`) gelten weiter: Der Abstand wird zur Stabilität, die Ease zur Schwierigkeit (250 → 5); beim nächsten Bewerten werden die alten Felder durch die neuen ersetzt (das Obsidian-Plugin rechnet damit nicht mehr weiter). Mit 90 % ergibt immer „Gut“ etwa 2 → 11 → 46 Tage, immer „Leicht“ 8 → 66, mit 95 %: Gut 1 → 3 → 8 → 19, Leicht 3 → 14 → 52.
 
 **Feste Intervalle** wie bisher in Obsidian: `#review/daily`, `#review/weekly`, `#review/monthly`, `#review/yearly` oder frei als Zahl + Einheit, z. B. `#review/3d`, `#review/2w`, `#review/3m`, `#review/2y` (d = Tage, w = Wochen, m = Monate, y = Jahre), dazu `#reviewed/JJJJ/MM/TT`. Fällig, wenn seit dem letzten Review das Intervall vergangen ist; Monate und Jahre zählen nach dem Kalender (15.01. + 3 Monate = 15.04.). Notizen mit festem Intervall werden nie zusätzlich per Spaced Repetition abgefragt. Fehlt `#reviewed/…`, gilt die Notiz als heute fällig; „Startdatum verteilen“ setzt (nach Rückfrage) ein zufälliges Datum innerhalb des Intervalls.
 
@@ -197,16 +202,30 @@ Notizen ohne diese Felder sind „neu“; die Felder werden beim ersten Bewerten
 new-per-day: 5
 fixed-per-day: 5
 fixed-name: Wiederholen
-start-ease: 200
+retention: 0.9
+exam-retention: 0.95
 ---
 ## Analysis I
 - tag: #uni/ana1
 - new: 10
-- ease: 230
 - order: random
+- retention: 0.92
+- exam: 2027-02-10
+- exam-retention: 0.97
 ```
 
-**Start-Ease:** Mit welcher Ease eine neue Karte beginnt (wie im Plugin in Prozent: 200 = Faktor 2; erlaubt 130–500, `2.5` geht auch). Standard 200 (das Plugin nimmt 250) – „Gut“ ergibt dann 2 → 4 → 8 → 16 Tage, „Leicht“ 3 → 9 → 30, einstellbar mit dem Feld „Start-Ease“ in der Übersicht (`start-ease:` in der Frontmatter), pro Stapel mit `- ease: 230`. Niedriger = kürzere Abstände (bei „Gut“ wird der Abstand jeweils mit Ease/100 malgenommen, schon beim ersten Mal: 250 → 2–3 Tage, 200 → 2 Tage). Gilt nur für Karten ohne Lernstand; einmal gelernte behalten ihre Ease (⟲ Neu lernen setzt zurück).
+**Ziel-Erinnerung:** Feld „Ziel-Erinnerung %“ in der Übersicht (`retention:`, Standard 90 %, 70–99), pro Stapel `- retention: 0.92` (`92` geht auch). Höher = öfter wiederholen, sicherer behalten.
+
+**Klausur:** `- exam: JJJJ-MM-TT` unter dem Stapel. Ziel: Am Klausurtag soll jede Karte mit mindestens **„Am Klausurtag %“** sitzen (Feld in der Übersicht, `exam-retention:`, Standard 95 %, pro Stapel `- exam-retention: 0.97`).
+- Liegt die nächste Wiederholung hinter der Klausur und wüsstest du die Karte dort noch mit mindestens diesem Wert, ist sie **abgegolten** – vor der Klausur kommt sie nicht mehr. Sonst kommt sie am Tag vor der Klausur noch einmal (so spät wie möglich).
+- Auf der Karte steht oben, wie sicher du sie **jetzt** weißt (🧠 87 %) und – ohne weitere Wiederholung – **am Klausurtag** (🎓 64 %). Unter jedem Knopf steht der nächste Abstand und die Schätzung für den Klausurtag; führt ein Knopf hinter die Klausur, steht dort 🎓 und der Wert.
+- Ist es für einen Knopf **das letzte Mal vor der Klausur**, steht darüber „🎓 Gut oder Leicht: das letzte Mal vor der Klausur“ – ein Moment zum Innehalten. Dazu zwei Schalter: **🔁 kurz vor der Klausur nochmal** (die Karte kommt am Tag vor der Klausur trotzdem noch einmal) und **♾ fürs Leben** (setzt `#keep`).
+- Nach dem Bewerten erscheint kurz, wie sich die Schätzung verändert hat – mit Klausur für den Klausurtag („🎓 64 % → 93 % (+29)“), sonst für „in 30 Tagen“. Die nächste Karte ist da schon zu sehen.
+- Am Ende der Sitzung: „🎓 N Karten bis zur Klausur abgeschlossen“.
+- Die Übersicht zeigt das Datum („🎓 10.02.2027 (in 57 T)“) und warnt, wenn das Tageslimit nicht reicht, um bis dahin alle neuen Karten einzuführen.
+- **Nach der Klausur** ist der Stapel grau und lässt sich nicht mehr starten („Klausur vorbei · 25 ♾ · 180 pausiert“). Karten mit **`#keep`** laufen in **Alle** normal weiter (ohne Klausur-Grenze), alle anderen des Stapels sind **pausiert** (Lernstand bleibt; wieder aktiv mit `#keep` oder ohne/mit späterem `exam:`). Gehört eine Karte noch zu einem anderen Stapel ohne vergangene Klausur, läuft sie weiter.
+
+**Fürs Leben (`#keep`):** ein normaler Tag – im VL-Editor per **Rechtsklick auf die Frage** (oder Menü am Punkt) **♾ Fürs Leben (#keep)** bzw. **♾ Nicht mehr fürs Leben**; die Zeile ist dann **lila** statt grün hinterlegt, `#keep` steht hinter der Frage (gespeichert mit dem Dokument). Im Review über den Schalter ♾ beim letzten Mal vor der Klausur, oder einfach von Hand in die Tag-Zeile schreiben.
 
 Reihenfolge neuer Karten pro Stapel mit `- order:` – `date-asc` (Standard, auch ohne Angabe: älteste VL zuerst), `date-desc` (neueste VL zuerst) oder `random` (gemischt, pro Tag fest, damit Übersicht, Sitzung und „+5“ zusammenpassen). Innerhalb einer VL gilt die Reihenfolge aus dem Study-Editor.
 
@@ -217,8 +236,8 @@ Gezählt wird, was heute schon gelernt wurde – auf allen Geräten gleich: Beim
 - Titel antippen öffnet die Notiz, **Antwort zeigen** deckt die Rückseite auf. Eigene Antworten (`::TT.MM.JJJJ::`-Blöcke) stehen eingeklappt darunter.
 - **✍️ Antwort notieren** hängt `::TT.MM.JJJJ::` + `- Antwort` ans Dateiende (wie „New Answer“ im Obsidian-Snippet).
 - **Listen-Fragen:** `#n/4` hinter der Frage (bzw. in der Tag-Zeile) heißt „4 Punkte erwartet“ – das steht unter der Frage, und beim Antwort-Notieren zählt ein kleiner Zähler „3 / 4“ mit (eine nicht leere Zeile = ein Punkt). In den Tag-Vorschlägen erscheinen `#n/…` erst, wenn man `#n/` tippt.
-- **Nochmal** (Taste N): nicht gewusst – wird wie *Schwer* gespeichert, und die Karte kommt am Ende dieser Sitzung noch einmal („🔁 nochmal – gewusst?“). Dort **Gewusst ✓** (Enter) geht weiter, ohne erneut zu bewerten; **Nochmal** hängt sie wieder ans Ende. Rückgängig nimmt auch die Wiederholung wieder heraus.
-- **Schwer / Gut / Leicht** zeigen den nächsten Abstand; die nächste Karte kommt sofort, gespeichert wird im Hintergrund der Reihe nach (ein kleiner Punkt in der Kopfzeile, solange etwas aussteht). Klappt ein Speichern nicht, steht dort „⚠ N nicht gespeichert – nochmal“; Schließen der App fragt dann nach. Rückgängig, Umbenennen, Aufteilen und eine neue Sitzung warten, bis alles gespeichert ist. **↶ Rückgängig** stellt die letzte Bewertung wieder her (nur, wenn die Datei seitdem nicht geändert wurde). **↷ Überspringen** lässt die Karte unverändert. **⟲ Neu lernen** (bei Karten mit Lernstand) setzt den Lernstand zurück (`sr-due`/`sr-interval`/`sr-ease` weg, Status bleibt *bereit*) – z. B. nach einer großen Überarbeitung der Antwort; die Karte kommt in der nächsten Sitzung als neue, rückgängig machbar. Dasselbe gibt es im Menü am Punkt einer Frage im VL-Editor und in „Gemeinsam bearbeiten“ (dort sofort gespeichert). **⊘ Aussortieren** setzt den Review-Status auf *nicht abfragen* (z. B. für Orga-Fragen; rückgängig machbar, im Study-Editor wieder änderbar). Das geht auch bei Karten mit festem Intervall: `#review/…` und `#reviewed/…` bleiben stehen, die Notiz kommt aber in keinem Review mehr vor (zurückholen: Zeile `review-state: skip` in der Frontmatter löschen).
+- **Nochmal** (Taste N): nicht gewusst – wird als *Nochmal* gespeichert (FSRS: vergessen, morgen wieder), und die Karte kommt am Ende dieser Sitzung noch einmal („🔁 nochmal – gewusst?“). Dort **Gewusst ✓** (Enter) geht weiter, ohne erneut zu bewerten; **Nochmal** hängt sie wieder ans Ende. Rückgängig nimmt auch die Wiederholung wieder heraus.
+- **Schwer / Gut / Leicht** zeigen den nächsten Abstand (mit Klausur dazu die Schätzung für den Klausurtag); die nächste Karte kommt sofort, gespeichert wird im Hintergrund der Reihe nach (ein kleiner Punkt in der Kopfzeile, solange etwas aussteht). Klappt ein Speichern nicht, steht dort „⚠ N nicht gespeichert – nochmal“; Schließen der App fragt dann nach. Rückgängig, Umbenennen, Aufteilen und eine neue Sitzung warten, bis alles gespeichert ist. **↶ Rückgängig** stellt die letzte Bewertung wieder her (nur, wenn die Datei seitdem nicht geändert wurde). **↷ Überspringen** lässt die Karte unverändert. **⟲ Neu lernen** (bei Karten mit Lernstand) setzt den Lernstand zurück (`fsrs-…`- bzw. alte `sr-…`-Felder weg, Status bleibt *bereit*) – z. B. nach einer großen Überarbeitung der Antwort; die Karte kommt in der nächsten Sitzung als neue, rückgängig machbar. Dasselbe gibt es im Menü am Punkt einer Frage im VL-Editor und in „Gemeinsam bearbeiten“ (dort sofort gespeichert). **⊘ Aussortieren** setzt den Review-Status auf *nicht abfragen* (z. B. für Orga-Fragen; rückgängig machbar, im Study-Editor wieder änderbar). Das geht auch bei Karten mit festem Intervall: `#review/…` und `#reviewed/…` bleiben stehen, die Notiz kommt aber in keinem Review mehr vor (zurückholen: Zeile `review-state: skip` in der Frontmatter löschen).
 - **✎ neben der Frage** benennt sie um, ohne die Sitzung zu verlassen: Die Datei bekommt den neuen Namen, Inhalt, Lernstand und Status bleiben, `[[Links]]` (auch mit `|Alias` oder `#Abschnitt`) und Markdown-Links in anderen Notizen werden angepasst (vorher Rückfrage mit den betroffenen Notizen). Die Karte bleibt an ihrer Stelle, eine aufgedeckte Antwort bleibt aufgedeckt. Fragen aus einem Stapel müssen dabei gültige Frage-Zeilen bleiben (wie im Study-Editor).
 - **✦ KI zu dieser Karte** (oben rechts in der Kopfzeile): **Erklären & korrigieren** (erklärt den Inhalt verständlich und weist in einem zweiten Abschnitt darauf hin, was auf der Karte nicht ganz stimmt, fehlt oder anders gewichtet werden sollte), **Merkhilfe**, **Beispiel** oder ein eigener Prompt (Abkürzungen aus `Prompts.md` gehen auch). Mitgeschickt werden Frage, Rückseite, deine notierten Antworten sowie Stapel und VL (Datum, Titel). Es nimmt die Stufe „Gut“ (Claude: Opus mit Thinking). Die Antwort erscheint nach und nach in einem Panel von unten; Zurück-Geste, × oder daneben tippen schließt es, die Karte bleibt, wie sie war.
   - **Frage besser formulieren:** drei Vorschläge; antippen, bei Bedarf anpassen, **Umbenennen** – wie mit ✎ (Lernstand, Antworten bleiben, Links ziehen mit).
@@ -383,7 +402,7 @@ In nicht unterstützten Browsern zeigt die App einen entsprechenden Hinweis.
 
 - `core.js` – Datenschicht: Vault-Zugriff, Zwischenspeicher (IndexedDB), Abgleich, CRUD (`read`, `create`, `update`, `remove`), Auslesen von Tags/Datum, Events (`change`, `status`).
 - `app.js` – Rahmen: Startseite, Tab-Leiste, gemeinsamer Editor.
-- `features/srs.js` – Review-Logik ohne DOM (Algorithmus, feste Intervalle, `Review.md`); `features/markdown.js` – Markdown-Renderer für die Rückseite.
+- `features/srs.js` – Review-Logik ohne DOM (Planung, Klausur, feste Intervalle, `Review.md`); `features/fsrs.js` – FSRS-6-Gedächtnismodell (aus ts-fsrs, MIT); `features/markdown.js` – Markdown-Renderer für die Rückseite.
 - `features/mermaid.js` – Mermaid-Diagramme mit Pele (`vendor/pele.js`) rendern, für Editor und Markdown-Renderer; `features/aidiagram.js` – KI: Frage als Diagramm (drei Vorschläge, Auswahl-Dialog).
 - `features/similar.js` – ähnliche Fragen: Embeddings über Ollama, `.picker/embeddings.json`, Paare finden, verwandte Fragen (Oberfläche in Settings, `features/conflicts.js`, `features/related.js`).
 - `features/conflicts.js` – Fragen, die es schon gibt: Erkennen, Optionen, Link einfügen; `features/peek.js` – Nebenfenster zum Bearbeiten einer vorhandenen Notiz (Frage, Tags, Inhalt).

@@ -1,16 +1,12 @@
-// Review-Logik ohne DOM: Spaced Repetition wie im Obsidian-Plugin „Spaced Repetition“ (SM-2-OSR,
-// Notiz-Review), feste Intervalle (#review/weekly, #review/3m, … + #reviewed/JJJJ/MM/TT) und Stapel aus Review.md.
+// Review-Logik ohne DOM: Spaced Repetition mit FSRS (features/fsrs.js, Stand in der Frontmatter), Klausurmodus,
+// feste Intervalle (#review/weekly, #review/3m, … + #reviewed/JJJJ/MM/TT) und Stapel aus Review.md.
 import { parseTags, parseFrontmatter, setFrontmatterFields, splitFrontmatter, addTagsToText } from '../core.js';
+import { GRADE, step, interval as fsrsInterval, retrievability } from './fsrs.js';
 
 export const CONFIG_PATH = 'Review.md';
 
-// Standardwerte des Plugins
-export const SETTINGS = {
-  baseEase: 250,
-  easyBonus: 1.3,
-  lapsesIntervalChange: 0.5,
-  maximumInterval: 36525,
-};
+// Karten fürs Leben: laufen nach der Klausur weiter (alle anderen des Stapels pausieren dann)
+export const KEEP_TAG = 'keep';
 
 const REVIEW_PREFIX = 'review/';
 const REVIEWED_RE = /#reviewed\/\d{4}\/\d{2}\/\d{2}/;
@@ -32,94 +28,138 @@ export function isoToDay(s) {
 export const dayToTagDate = (day) => dayToIso(day).replace(/-/g, '/');
 export const dayToGerman = (day) => dayToIso(day).split('-').reverse().join('.');
 
-/* ---------- Algorithmus (SM-2-OSR) ---------- */
+/* ---------- Algorithmus (FSRS) ---------- */
 
-export const RESPONSES = ['hard', 'good', 'easy'];
+// Nochmal, Schwer, Gut, Leicht
+export const RESPONSES = ['again', 'hard', 'good', 'easy'];
 
 /**
- * Wie `schedule()` im Plugin. `delay` = Tage seit Fälligkeit, `dueDates` = { Tage ab heute: Anzahl Notizen }
- * für den Lastausgleich (wird verändert). Gibt { interval, ease } zurück; interval in ganzen Tagen.
+ * Lastausgleich statt Zufall (wie im Obsidian-Plugin): im Fuzz-Bereich um `interval` den Tag mit den wenigsten
+ * fälligen Karten nehmen. `dueDates` = { Tage ab heute: Anzahl } (wird verändert). Nie über `max` hinaus.
  */
-export function schedule(response, interval, ease, delay, dueDates, s = SETTINGS) {
-  delay = Math.max(0, Math.floor(delay));
-  if (response === 'easy') {
-    ease += 20;
-    interval = ((interval + delay) * ease) / 100;
-    interval *= s.easyBonus;
-  } else if (response === 'good') {
-    interval = ((interval + delay / 2) * ease) / 100;
-  } else if (response === 'hard') {
-    ease = Math.max(130, ease - 20);
-    interval = Math.max(1, (interval + delay / 4) * s.lapsesIntervalChange);
-  }
-
-  // Lastausgleich statt Zufall: im Fuzz-Bereich den Tag mit den wenigsten Notizen nehmen
-  if (dueDates) {
-    interval = Math.round(interval);
-    if (!Object.hasOwn(dueDates, interval)) {
-      dueDates[interval] = 0;
-    } else if (interval > 4) {
-      let fuzz;
-      if (interval < 7) fuzz = 1;
-      else if (interval < 30) fuzz = Math.max(2, Math.floor(interval * 0.15));
-      else fuzz = Math.max(4, Math.floor(interval * 0.05));
-      const original = interval;
-      outer: for (let i = 1; i <= fuzz; i++) {
-        for (const ivl of [original - i, original + i]) {
-          if (!Object.hasOwn(dueDates, ivl)) { dueDates[ivl] = 0; interval = ivl; break outer; }
-          if (dueDates[ivl] < dueDates[interval]) interval = ivl;
-        }
-      }
+function balance(interval, dueDates, max = Infinity) {
+  if (!dueDates || interval <= 4) return Math.min(interval, max);
+  const fuzz = interval < 7 ? 1 : interval < 30 ? Math.max(2, Math.floor(interval * 0.15)) : Math.max(4, Math.floor(interval * 0.05));
+  let best = Math.min(interval, max);
+  for (let i = 1; i <= fuzz; i++) {
+    for (const ivl of [interval - i, interval + i]) {
+      if (ivl < 1 || ivl > max) continue;
+      if ((dueDates[ivl] || 0) < (dueDates[best] || 0)) best = ivl;
     }
-    dueDates[interval]++;
   }
-
-  interval = Math.min(interval, s.maximumInterval);
-  interval = Math.round(interval * 10) / 10;
-  return { interval, ease };
+  dueDates[best] = (dueDates[best] || 0) + 1;
+  return best;
 }
 
 // Tag, an dem eine Karte zum ersten Mal bewertet wurde (zählt fürs Tageslimit neuer Karten, auf allen Geräten gleich)
 export const START_FIELD = 'sr-start';
 
-/** SR-Felder aus der Frontmatter: { due (Tag), interval, ease } oder null für eine neue Karte. */
+const FSRS = { due: 'fsrs-due', stability: 'fsrs-stability', difficulty: 'fsrs-difficulty', last: 'fsrs-last', reps: 'fsrs-reps', lapses: 'fsrs-lapses' };
+const SM2 = ['sr-due', 'sr-interval', 'sr-ease']; // alter Stand (Obsidian-Plugin): wird beim nächsten Bewerten übernommen
+
+/**
+ * Lernstand aus der Frontmatter: { due, last (Tage), stability, difficulty, reps, lapses } oder null für eine neue Karte.
+ * Karten mit altem SM-2-Stand (sr-due/-interval/-ease) werden umgerechnet: Abstand → Stabilität (beide meinen
+ * etwa „90 % nach so vielen Tagen“), Ease → Schwierigkeit (250 → 5, 130 → 9, 350 → 1,7).
+ */
 export function srState(text) {
   const fm = parseFrontmatter(text);
-  const due = isoToDay(fm['sr-due']);
-  const interval = parseFloat(fm['sr-interval']);
+  const stability = parseFloat(fm[FSRS.stability]);
+  const due = isoToDay(fm[FSRS.due]);
+  if (stability > 0 && due != null) {
+    const difficulty = parseFloat(fm[FSRS.difficulty]);
+    return {
+      due, stability, difficulty: difficulty >= 1 && difficulty <= 10 ? difficulty : 5,
+      last: isoToDay(fm[FSRS.last]) ?? due - fsrsInterval(stability, 0.9),
+      reps: parseInt(fm[FSRS.reps], 10) || 0, lapses: parseInt(fm[FSRS.lapses], 10) || 0,
+    };
+  }
+  const smDue = isoToDay(fm['sr-due']);
+  const ivl = parseFloat(fm['sr-interval']);
   const ease = parseFloat(fm['sr-ease']);
-  if (due == null || !(interval > 0) || !(ease > 0)) return null;
-  return { due, interval, ease };
+  if (smDue == null || !(ivl > 0) || !(ease > 0)) return null;
+  return { due: smDue, stability: ivl, difficulty: Math.min(10, Math.max(1, 9 - (ease - 130) / 30)),
+    last: smDue - Math.round(ivl), reps: 0, lapses: 0, migrated: true };
+}
+
+/** Wahrscheinlichkeit, die Karte am Tag `day` zu wissen (0–1), oder null bei einer neuen Karte. */
+export function recall(st, day) {
+  return st ? retrievability(day - st.last, st.stability) : null;
 }
 
 /**
- * „Neu lernen“: Lernstand (sr-due/-interval/-ease) entfernen – die Karte kommt im Review wieder als neue. Der
- * Review-Status bleibt „bereit“ (ohne Lernstand gälte sie sonst als offen und fiele aus dem Review).
+ * „Neu lernen“: Lernstand entfernen – die Karte kommt im Review wieder als neue. Der Review-Status bleibt „bereit“
+ * (ohne Lernstand gälte sie sonst als offen und fiele aus dem Review).
  */
 export function resetLearning(text) {
   const st = reviewState(text);
-  const out = setFrontmatterFields(text, { 'sr-due': null, 'sr-interval': null, 'sr-ease': null, [START_FIELD]: null });
-  return setReviewState(out, st === 'open' ? 'ready' : st);
+  const clear = Object.fromEntries([...Object.values(FSRS), ...SM2, START_FIELD].map((k) => [k, null]));
+  return setReviewState(setFrontmatterFields(text, clear), st === 'open' ? 'ready' : st);
 }
 
-/** Nächster Stand einer Karte nach einer Bewertung (`startEase`: Ease einer neuen Karte, Plugin-Standard 250). */
-export function nextState(state, response, day, dueDates, startEase = SETTINGS.baseEase) {
-  const interval = state ? state.interval : 1;
-  const ease = state ? state.ease : startEase;
-  const delay = state ? day - state.due : 0;
-  const r = schedule(response, interval, ease, delay, dueDates);
-  return { due: day + Math.max(1, Math.round(r.interval)), interval: r.interval, ease: r.ease };
+/**
+ * Nächster Stand nach einer Bewertung (`response`: again | hard | good | easy) am Tag `day`.
+ * opts: { retention (Ziel-Erinnerung, 0.9), exam: { day, retention } (Klausur dieses Stapels, noch nicht vorbei),
+ *   beforeExam (trotzdem kurz vor der Klausur nochmal), dueDates (Lastausgleich) }.
+ * Klausur: Liegt die nächste Wiederholung hinter der Klausur und wüsste man die Karte am Klausurtag nicht mehr
+ * mit exam.retention (oder beforeExam), kommt sie am Tag vor der Klausur noch einmal.
+ * Gibt { due, last, stability, difficulty, reps, lapses, examLast (vor der Klausur nicht mehr), examRecall } zurück.
+ */
+export function nextState(st, response, day, opts = {}) {
+  const g = GRADE[response];
+  const mem = step(st, st ? day - st.last : 0, g);
+  const retention = opts.retention || DEFAULTS.retention;
+  const exam = opts.exam && opts.exam.day > day ? opts.exam : null;
+  let ivl = fsrsInterval(mem.stability, retention);
+  if (g === GRADE.again) ivl = 1;
+  let examLast = false;
+  if (exam) {
+    const toExam = exam.day - day;
+    if (ivl >= toExam) {
+      const r = retrievability(toExam, mem.stability);
+      if (opts.beforeExam || r < exam.retention) ivl = Math.max(1, toExam - 1); // so spät wie möglich: Tag davor
+      else examLast = true;
+      if (!examLast) { if (opts.dueDates) opts.dueDates[ivl] = (opts.dueDates[ivl] || 0) + 1; } else ivl = balance(ivl, opts.dueDates);
+    } else ivl = balance(ivl, opts.dueDates, Math.max(1, toExam - 1));
+  } else ivl = balance(ivl, opts.dueDates);
+  const due = day + ivl;
+  return {
+    due, last: day, stability: mem.stability, difficulty: mem.difficulty,
+    reps: (st?.reps || 0) + 1, lapses: (st?.lapses || 0) + (st && g === GRADE.again ? 1 : 0),
+    examLast: !!exam && due >= exam.day,
+    examRecall: exam ? retrievability(exam.day - day, mem.stability) : null,
+  };
 }
 
-/** Schreibt den Stand wie das Plugin in die Frontmatter; beim ersten Bewerten dazu `sr-start` (Tageslimit neuer Karten). */
+/** Schreibt den Stand in die Frontmatter (alte sr-Felder fallen weg); beim ersten Bewerten dazu `sr-start`. */
 export function writeState(text, st, day) {
   const first = day != null && !srState(text) && !parseFrontmatter(text)[START_FIELD];
+  const r2 = (x) => String(Math.round(x * 100) / 100);
   return setFrontmatterFields(text, {
     ...(first ? { [START_FIELD]: dayToIso(day) } : {}),
-    'sr-due': dayToIso(st.due),
-    'sr-interval': String(st.interval),
-    'sr-ease': String(st.ease),
+    'sr-due': null, 'sr-interval': null, 'sr-ease': null,
+    [FSRS.due]: dayToIso(st.due),
+    [FSRS.stability]: r2(st.stability),
+    [FSRS.difficulty]: r2(st.difficulty),
+    [FSRS.last]: dayToIso(st.last),
+    [FSRS.reps]: String(st.reps),
+    [FSRS.lapses]: String(st.lapses),
   });
+}
+
+/** Hat die Notiz #keep (fürs Leben)? */
+export const isKeep = (tags) => tags.some((t) => { const l = t.toLowerCase(); return l === KEEP_TAG || l.startsWith(KEEP_TAG + '/'); });
+
+/** #keep setzen oder entfernen (in der Tag-Zeile). */
+export function setKeep(text, on) {
+  if (on) return isKeep(parseTags(text)) ? text : addTagsToText(text, [KEEP_TAG]);
+  const { bom, front, body } = splitFrontmatter(text);
+  const lines = body.split('\n');
+  for (let i = 0; i < lines.length; i++) {
+    if (!/#keep(?![\w\-/])/i.test(lines[i])) continue;
+    lines[i] = lines[i].replace(/(^|\s)#keep(?![\w\-/])/gi, '$1').replace(/[ \t]{2,}/g, ' ').replace(/[ \t]+$/, '');
+  }
+  return bom + front + lines.join('\n');
 }
 
 /** { Tage ab heute: Anzahl } über alle Notizen mit SR-Stand (außer `exceptPath`). */
@@ -258,7 +298,8 @@ export function markDone(text, iv, day) {
  * dann zählt der erste) und optional Titel einzelner VLs: `vl: JJJJ-MM-TT Titel`. Alte `ohne:`-Zeilen werden
  * ignoriert (ersetzt durch den Review-Status „skip“).
  * Optional `- new: 10`: neue Karten pro Tag in diesem Stapel (sonst `new-per-day` aus der Frontmatter, Standard 5);
- * `- ease: 230`: Start-Ease neuer Karten in diesem Stapel (sonst `start-ease`, Standard 200 = Faktor 2);
+ * `- retention: 0.9`: Ziel-Erinnerung (sonst `retention`, Standard 0.9); `- exam: JJJJ-MM-TT`: Klausur,
+ * `- exam-retention: 0.95`: so sicher soll jede Karte am Klausurtag sitzen (sonst `exam-retention`, Standard 0.95);
  * `- order: random | date-asc | date-desc`: Reihenfolge neuer Karten (ohne Angabe: date-asc, älteste VL zuerst).
  * Gibt [{ name, tag (Originalschreibweise), titles: Map Tag → VL-Titel, newPerDay?, order? }] zurück (nur Stapel mit Tag).
  */
@@ -273,8 +314,10 @@ export function parseDecks(text) {
     if (km) { cur.tag ??= parseTags(' ' + km[1])[0] || null; continue; }
     const nm = /^\s*(?:[-*+]\s+)?(?:new|neu)\s*:\s*(\d+)\s*$/i.exec(line);
     if (nm) { cur.newPerDay = +nm[1]; continue; }
-    const em = /^\s*(?:[-*+]\s+)?ease\s*:\s*([\d.,]+)\s*%?\s*$/i.exec(line);
-    if (em && parseEase(em[1]) != null) { cur.ease = parseEase(em[1]); continue; }
+    const rm = /^\s*(?:[-*+]\s+)?(exam-retention|retention)\s*:\s*([\d.,]+)\s*%?\s*$/i.exec(line);
+    if (rm && parseRetention(rm[2]) != null) { cur[rm[1].toLowerCase() === 'retention' ? 'retention' : 'examRetention'] = parseRetention(rm[2]); continue; }
+    const xm = /^\s*(?:[-*+]\s+)?exam\s*:\s*(\d{4}-\d{2}-\d{2})\s*$/i.exec(line);
+    if (xm && isoToDay(xm[1]) != null) { cur.exam = isoToDay(xm[1]); continue; }
     const om = /^\s*(?:[-*+]\s+)?order\s*:\s*(random|date-asc|date-desc)\s*$/i.exec(line);
     if (om) { cur.order = om[1].toLowerCase(); continue; }
     const vm = VL_LINE_RE.exec(line);
@@ -299,20 +342,20 @@ export function tagFromName(name) {
 }
 
 /* Einstellungen in der Frontmatter von Review.md (alle optional) */
-// Start-Ease 200 statt 250 (Plugin): „Gut“ verdoppelt den Abstand – 2 → 4 → 8 → 16 Tage
-export const DEFAULTS = { newPerDay: 5, fixedPerDay: 5, fixedName: 'Feste Intervalle', startEase: 200 };
-const SETTING_KEYS = { newPerDay: 'new-per-day', fixedPerDay: 'fixed-per-day', fixedName: 'fixed-name', startEase: 'start-ease' };
+export const DEFAULTS = { newPerDay: 5, fixedPerDay: 5, fixedName: 'Feste Intervalle', retention: 0.9, examRetention: 0.95 };
+const SETTING_KEYS = { newPerDay: 'new-per-day', fixedPerDay: 'fixed-per-day', fixedName: 'fixed-name', retention: 'retention', examRetention: 'exam-retention' };
 
-/** Ease wie im Plugin in Prozent (130–500); „2.5“ bzw. „2,5“ als Faktor geht auch. Ungültig → null. */
-export function parseEase(v) {
+/** Erinnerungsrate 0.7–0.99; „90“ bzw. „90 %“ geht auch. Ungültig → null. */
+export function parseRetention(v) {
   let n = parseFloat(String(v ?? '').replace(',', '.'));
   if (!(n > 0)) return null;
-  if (n < 10) n *= 100;
-  n = Math.round(n);
-  return n >= 130 && n <= 500 ? n : null;
+  if (n > 1) n /= 100;
+  n = Math.round(n * 1000) / 1000;
+  return n >= 0.7 && n <= 0.99 ? n : null;
 }
+
 // kurzzeitig deutsch geschrieben: wird noch gelesen und beim nächsten Speichern ersetzt
-const OLD_KEYS = { newPerDay: 'neu-pro-tag', fixedPerDay: 'intervalle-pro-tag', fixedName: 'intervalle-name', startEase: 'start-ease' };
+const OLD_KEYS = { newPerDay: 'neu-pro-tag', fixedPerDay: 'intervalle-pro-tag', fixedName: 'intervalle-name', retention: 'retention', examRetention: 'exam-retention' };
 
 /** { newPerDay, fixedPerDay, fixedName } aus der Frontmatter von Review.md, sonst die Standardwerte. */
 export function reviewSettings(text) {
@@ -323,13 +366,15 @@ export function reviewSettings(text) {
     newPerDay: num('newPerDay', DEFAULTS.newPerDay),
     fixedPerDay: num('fixedPerDay', DEFAULTS.fixedPerDay),
     fixedName: (get('fixedName') || '').trim() || DEFAULTS.fixedName,
-    startEase: parseEase(get('startEase')) ?? DEFAULTS.startEase,
+    retention: parseRetention(get('retention')) ?? DEFAULTS.retention,
+    examRetention: parseRetention(get('examRetention')) ?? DEFAULTS.examRetention,
   };
 }
 
 /** Eine Einstellung in die Frontmatter von Review.md schreiben (Standardwert → Feld weg). */
 export function setReviewSetting(text, key, value) {
-  return setFrontmatterFields(text, { [OLD_KEYS[key]]: null, [SETTING_KEYS[key]]: value === DEFAULTS[key] ? null : String(value) });
+  // start-ease galt nur für den alten Algorithmus (SM-2)
+  return setFrontmatterFields(text, { 'start-ease': null, [OLD_KEYS[key]]: null, [SETTING_KEYS[key]]: value === DEFAULTS[key] ? null : String(value) });
 }
 
 const VL_LINE_RE = /^\s*(?:[-*+]\s+)?vl\s*:\s*(\d{4}-\d{2}-\d{2})\s+(.*)$/i;
@@ -410,7 +455,8 @@ export const isConfig = (path) => path.toLowerCase() === CONFIG_PATH.toLowerCase
  * ist nie zusätzlich eine SR-Karte. Aus den Stapeln zählen nur Notizen mit Review-Status ready;
  * Notizen mit Status skip (aussortiert) kommen gar nicht vor – auch nicht mit festem Intervall.
  * Karte: { path, kind: 'sr'|'fixed', decks: [Index], isNew, due, overdue, interval, unseeded,
- *   startedToday (sr: heute zum ersten Mal bewertet), doneToday (fest: heute erledigt) }
+ *   startedToday (sr: heute zum ersten Mal bewertet), doneToday (fest: heute erledigt), keep (#keep),
+ *   paused (Klausur vorbei, nicht #keep), recall (sr: Erinnerung heute 0–1, null bei neuen) }
  */
 export function buildCards(notes, decks, day) {
   const cards = [];
@@ -430,8 +476,11 @@ export function buildCards(notes, decks, day) {
     decks.forEach((d, i) => { if (inDeck(n, d)) idx.push(i); });
     if (!idx.length) continue;
     const st = srState(n.text);
+    const keep = isKeep(n.tags);
+    // Klausur aller Stapel der Karte vorbei und nicht fürs Leben: pausiert
+    const paused = !keep && idx.every((i) => decks[i].exam != null && decks[i].exam < day);
     cards.push({ path: n.path, kind: 'sr', decks: idx, isNew: !st, due: st ? st.due : null,
-      overdue: st ? day - st.due : 0, unseeded: false,
+      overdue: st ? day - st.due : 0, unseeded: false, keep, paused, recall: recall(st, day),
       startedToday: !!st && isoToDay(parseFrontmatter(n.text)[START_FIELD]) === day });
   }
   return cards;
