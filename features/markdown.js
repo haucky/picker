@@ -165,11 +165,11 @@ const INLINE_RE = new RegExp([
   /\[\[(?<wiki>[^\]]+)\]\]/.source,
   /\[(?<linkText>[^\]]+)\]\((?<linkHref>[^)\s]+)(?:\s+"[^"]*")?\)/.source,
   /(?<url>https?:\/\/[^\s<>()]+[^\s<>().,;:!?'"])/.source,
-  /\*\*(?<bold>[^*]+?)\*\*/.source,
+  /\*\*(?<bold>(?:\*(?!\s)[^*]+?(?<!\s)\*|(?<=\s)\*(?=\s)|[^*])+?)\*\*/.source, // darf *kursiv* enthalten
   /(?<![\p{L}\p{N}])__(?<bold2>[^_]+?)__(?![\p{L}\p{N}])/.source,
   /~~(?<strike>.+?)~~/.source,
   /==(?<mark>.+?)==/.source,
-  /\*(?<em>[^*\s](?:[^*]*[^*\s])?)\*/.source,
+  /\*(?!\s)(?<em>(?:\*\*[^*]+?\*\*|[^*])+?)(?<!\s)\*(?!\*)/.source, // darf **fett** enthalten
   /(?<![\p{L}\p{N}])_(?<em2>[^_\s](?:[^_]*[^_\s])?)_(?![\p{L}\p{N}])/.source,
   /(?<=^|[\s(])(?<tag>#[\p{L}\p{N}_\-/]*[\p{L}_\-][\p{L}\p{N}_\-/]*)/.source,
 ].join('|'), 'gu');
