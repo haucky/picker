@@ -40,8 +40,9 @@ export function buildDataset(logs) {
   for (const log of logs) {
     let cur = [];
     let prev = null;
-    for (const { day, grade } of [...log].sort((a, b) => a.day - b.day)) {
+    for (const { day, grade, known } of [...log].sort((a, b) => a.day - b.day)) {
       if (grade === 0) { if (cur.length > 1) seqs.push(cur); cur = []; prev = null; continue; }
+      if (!cur.length && known) cur.known = known; // „kannte ich schon“ (nur als erste Bewertung)
       cur.push({ dt: prev == null ? 0 : day - prev, g: grade, day });
       prev = day;
     }
@@ -50,8 +51,37 @@ export function buildDataset(logs) {
   return seqs;
 }
 
+/*
+ * „Kannte ich schon“ (seq.known = selbst gewählter erster Abstand): Die erste Bewertung sagt nichts darüber, wie
+ * stabil eine *neu gelernte* Karte nach „Leicht“ ist. Daher: kein Beitrag zu den Start-Stabilitäten (w0–w3), der
+ * Verlauf beginnt mit der Stabilität, die die App gesetzt hat (fest, nicht trainiert), und die erste Wiederholung
+ * danach prüft nur diese Annahme – sie zählt nicht. Alle späteren Wiederholungen zählen normal (echte Daten über
+ * Wachstum und Vergessen).
+ */
+const DEFAULT_MODEL = makeModel(WEIGHTS);
+function knownStability(days, retention = 0.95) {
+  let lo = 0.01, hi = 36500;
+  for (let i = 0; i < 60; i++) { const mid = Math.sqrt(lo * hi); if (DEFAULT_MODEL.retrievability(days, mid) < retention) lo = mid; else hi = mid; }
+  return hi;
+}
+/** Zustand nach der ersten Bewertung einer Sequenz. */
+function firstMemory(m, seq) {
+  const mem = m.step(null, 0, seq[0].g);
+  return seq.known ? { ...mem, stability: knownStability(seq.known) } : mem;
+}
+/** Index der ersten Wiederholung mit Abstand ≥ 1 Tag (oder -1). */
+const firstLongIndex = (seq) => seq.findIndex((r, k) => k > 0 && r.dt >= 1);
+/** Zählt die Bewertung seq[i] fürs Training? */
+const scored = (seq, i) => i > 0 && seq[i].dt > 0 && !(seq.known && i === firstLongIndex(seq));
+/** Zustand vor seq[i]. */
+function memoryBefore(m, seq, i) {
+  let mem = firstMemory(m, seq);
+  for (let k = 1; k < i; k++) mem = m.step(mem, seq[k].dt, seq[k].g);
+  return mem;
+}
+
 /** Bewertungen, die fürs Training zählen (Abstand ≥ 1 Tag nach einer früheren Bewertung). */
-export const countReviews = (seqs) => seqs.reduce((n, s) => n + s.filter((r, i) => i > 0 && r.dt > 0).length, 0);
+export const countReviews = (seqs) => seqs.reduce((n, s) => n + s.filter((r, i) => scored(s, i)).length, 0);
 
 const clampR = (R) => Math.min(0.9999, Math.max(0.0001, R));
 
@@ -60,9 +90,10 @@ export function evaluate(w, seqs) {
   const m = makeModel(w);
   let sum = 0, n = 0, p = 0, y = 0;
   for (const seq of seqs) {
-    let mem = null;
-    for (const r of seq) {
-      if (mem && r.dt > 0) {
+    let mem = firstMemory(m, seq);
+    for (let i = 1; i < seq.length; i++) {
+      const r = seq[i];
+      if (scored(seq, i)) {
         const R = clampR(m.retrievability(r.dt, mem.stability));
         const ok = r.g > 1 ? 1 : 0;
         sum -= ok ? Math.log(R) : Math.log(1 - R);
@@ -78,7 +109,8 @@ export function evaluate(w, seqs) {
 
 /** Erste Wiederholung mit Abstand ≥ 1 Tag: { rating (erste Bewertung), dt, ok } oder null. */
 function firstLongTerm(seq) {
-  const i = seq.findIndex((r, k) => k > 0 && r.dt >= 1);
+  if (seq.known) return null; // „kannte ich schon“: nichts für die Start-Stabilitäten
+  const i = firstLongIndex(seq);
   return i < 0 ? null : { rating: seq[0].g, dt: seq[i].dt, ok: seq[i].g > 1 };
 }
 
@@ -242,8 +274,7 @@ function batchLoss(w, batch) {
   const m = makeModel(w);
   let loss = 0;
   for (const { seq, i, weight } of batch) {
-    let mem = null;
-    for (let k = 0; k < i; k++) mem = m.step(mem, seq[k].dt, seq[k].g);
+    const mem = memoryBefore(m, seq, i);
     const R = clampR(m.retrievability(seq[i].dt, mem.stability));
     loss -= (seq[i].g > 1 ? Math.log(R) : Math.log(1 - R)) * weight;
   }
@@ -262,7 +293,7 @@ export async function train(seqs, { current = WEIGHTS, onProgress, signal } = {}
 
   // Trainingsbeispiele: jede Wiederholung mit Abstand ≥ 1 Tag, nach Datum geordnet (für die Gewichtung)
   let items = [];
-  for (const seq of keep) for (let i = 1; i < seq.length; i++) if (seq[i].dt > 0) items.push({ seq, i, day: seq[i].day ?? 0 });
+  for (const seq of keep) for (let i = 1; i < seq.length; i++) if (scored(seq, i)) items.push({ seq, i, day: seq[i].day ?? 0 });
   items.sort((a, b) => a.day - b.day);
   const total = items.length;
   const span = Math.max(1, total - 1);

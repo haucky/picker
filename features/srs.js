@@ -56,17 +56,23 @@ export const START_FIELD = 'sr-start';
 
 const FSRS = { due: 'fsrs-due', stability: 'fsrs-stability', difficulty: 'fsrs-difficulty', last: 'fsrs-last', reps: 'fsrs-reps', lapses: 'fsrs-lapses' };
 // Verlauf aller Bewertungen (zum späteren Trainieren des Modells auf die eigenen Daten):
-// „JJJJ-MM-TT Note, …“ mit Note 1–4 (Nochmal … Leicht); 0 = Lernstand zurückgesetzt (⟲ Neu lernen)
+// „JJJJ-MM-TT Note, …“ mit Note 1–4 (Nochmal … Leicht); 0 = Lernstand zurückgesetzt (⟲ Neu lernen);
+// „4k14“ = Leicht, kannte ich schon (neue Karte, ersten Abstand 14 Tage selbst gewählt) – zählt beim Training
+// nicht für den Startwert von „Leicht“
 export const LOG_FIELD = 'fsrs-log';
-const logAppend = (text, day, grade) => {
+const logAppend = (text, day, grade, known) => {
   const cur = String(parseFrontmatter(text)[LOG_FIELD] || '').trim();
-  return (cur ? cur + ', ' : '') + `${dayToIso(day)} ${grade}`;
+  return (cur ? cur + ', ' : '') + `${dayToIso(day)} ${grade}${known ? 'k' + known : ''}`;
 };
 
-/** Verlauf einer Notiz: [{ day, grade }] (für den Export bzw. das Training). */
+/** Verlauf einer Notiz: [{ day, grade, known? }] (für den Export bzw. das Training). */
 export function reviewLog(text) {
   return String(parseFrontmatter(text)[LOG_FIELD] || '').split(',').map((x) => x.trim().split(/\s+/))
-    .map(([d, g]) => ({ day: isoToDay(d), grade: +g })).filter((x) => x.day != null && x.grade >= 0 && x.grade <= 4);
+    .map(([d, g]) => {
+      const m = /^([0-4])(?:k(\d+))?$/.exec(g || '');
+      return m ? { day: isoToDay(d), grade: +m[1], ...(m[2] ? { known: +m[2] } : {}) } : null;
+    })
+    .filter((x) => x && x.day != null);
 }
 const SM2 = ['sr-due', 'sr-interval', 'sr-ease']; // alter Stand (Obsidian-Plugin): wird beim nächsten Bewerten übernommen
 
@@ -156,7 +162,7 @@ export function nextState(st, response, day, opts = {}) {
   else ivl = balance(ivl, opts.dueDates);
   const due = day + ivl;
   return {
-    due, last: day, grade: g, stability: mem.stability, difficulty: mem.difficulty,
+    due, last: day, grade: g, stability: mem.stability, difficulty: mem.difficulty, ...(chosen ? { known: chosen } : {}),
     reps: (st?.reps || 0) + 1, lapses: (st?.lapses || 0) + (st && g === GRADE.again ? 1 : 0),
     examLast: !!exam && due >= exam.day,
     examRecall: exam ? retrievability(exam.day - day, mem.stability) : null,
@@ -176,7 +182,7 @@ export function writeState(text, st, day) {
     [FSRS.last]: dayToIso(st.last),
     [FSRS.reps]: String(st.reps),
     [FSRS.lapses]: String(st.lapses),
-    ...(st.grade ? { [LOG_FIELD]: logAppend(text, day ?? st.last, st.grade) } : {}),
+    ...(st.grade ? { [LOG_FIELD]: logAppend(text, day ?? st.last, st.grade, st.known) } : {}),
   });
 }
 
