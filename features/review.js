@@ -287,6 +287,12 @@ function limitFields(cfg, st, fixedCount) {
 
 let training = null; // { running, progress, result, error, reviews } – bleibt über Neuzeichnen der Übersicht erhalten
 
+/** Alle gespeicherten Bewertungen (auch erste und am selben Tag), nur für die Anzeige. */
+function loggedReviews() {
+  return core.list().filter((n) => !isConfig(n.path) && n.text.includes('fsrs-log:'))
+    .reduce((k, n) => k + reviewLog(n.text).filter((x) => x.grade > 0).length, 0);
+}
+
 function trainingData() {
   const logs = core.list().filter((n) => !isConfig(n.path) && n.text.includes('fsrs-log:')).map((n) => reviewLog(n.text));
   return buildDataset(logs);
@@ -296,6 +302,7 @@ function trainingData() {
 function modelBox(cfg, st) {
   const seqs = trainingData();
   const n = countReviews(seqs);
+  const all = loggedReviews();
   const own = !!st.weights;
   const head = h('div', { class: 'model-head' }, h('strong', {}, '🧠 Modell'),
     h('span', { class: 'muted' }, own ? `eigene Gewichte${st.trained ? ` (${st.trained})` : ''}` : 'FSRS-6 Standard'));
@@ -308,7 +315,7 @@ function modelBox(cfg, st) {
   } else {
     if (training?.error) parts.push(h('div', { class: 'model-err' }, training.error));
     parts.push(h('p', { class: 'muted small' }, n < MIN_REVIEWS
-      ? `${n} Bewertungen im Verlauf (fsrs-log) – Training ab ${MIN_REVIEWS}, verlässlich ab etwa ${GOOD_REVIEWS}.`
+      ? `${n} Wiederholungen im Verlauf (fsrs-log)${all > n ? ` – dazu ${all - n} erste Bewertungen bzw. am selben Tag, die zählen erst, wenn die Karte an einem späteren Tag wiederkommt` : ''}. Training ab ${MIN_REVIEWS}, verlässlich ab etwa ${GOOD_REVIEWS}.`
       : `${n} Bewertungen im Verlauf.` + (n < GOOD_REVIEWS ? ` Verlässlich ab etwa ${GOOD_REVIEWS} – bis dahin bleibt das Ergebnis nah am Standard.` : '')
         + ' Das Training rechnet nur hier im Browser und ändert erst etwas, wenn du es übernimmst.'),
     h('div', { class: 'btn-row' },
