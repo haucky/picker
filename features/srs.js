@@ -120,12 +120,28 @@ export function resetLearning(text, day = today()) {
  * mit exam.retention (oder beforeExam), kommt sie am Tag vor der Klausur noch einmal.
  * Gibt { due, last, stability, difficulty, reps, lapses, examLast (vor der Klausur nicht mehr), examRecall } zurück.
  */
+/** Erste Abstände zur Auswahl bei „Leicht“ auf einer neuen Karte (lang drücken / Rechtsklick). */
+export const FIRST_EASY_DAYS = [4, 8, 14, 20, 30, 60];
+
+/** Stabilität, bei der die Erinnerung nach `days` Tagen genau auf `retention` gefallen ist (aktuelles Modell). */
+export function stabilityFor(days, retention) {
+  let lo = 0.01, hi = 36500;
+  for (let i = 0; i < 60; i++) {
+    const mid = Math.sqrt(lo * hi);
+    if (retrievability(days, mid) < retention) lo = mid; else hi = mid;
+  }
+  return hi;
+}
+
 export function nextState(st, response, day, opts = {}) {
   const g = GRADE[response];
   const mem = step(st, st ? day - st.last : 0, g);
   const retention = opts.retention || DEFAULTS.retention;
   const exam = opts.exam && opts.exam.day > day ? opts.exam : null;
-  let ivl = fsrsInterval(mem.stability, retention);
+  // neue Karte, „Leicht“ mit selbst gewähltem ersten Abstand („kenne ich schon“): Stabilität passend dazu
+  const chosen = !st && g === GRADE.easy && opts.firstDays > 0 ? Math.round(opts.firstDays) : 0;
+  if (chosen) mem.stability = Math.max(mem.stability, stabilityFor(chosen, retention));
+  let ivl = chosen || fsrsInterval(mem.stability, retention);
   if (g === GRADE.again) ivl = 1;
   let examLast = false;
   if (exam) {
@@ -136,7 +152,8 @@ export function nextState(st, response, day, opts = {}) {
       else examLast = true;
       if (!examLast) { if (opts.dueDates) opts.dueDates[ivl] = (opts.dueDates[ivl] || 0) + 1; } else ivl = balance(ivl, opts.dueDates);
     } else ivl = balance(ivl, opts.dueDates, Math.max(1, toExam - 1));
-  } else ivl = balance(ivl, opts.dueDates);
+  } else if (chosen) { if (opts.dueDates) opts.dueDates[ivl] = (opts.dueDates[ivl] || 0) + 1; } // gewählt: genau so
+  else ivl = balance(ivl, opts.dueDates);
   const due = day + ivl;
   return {
     due, last: day, grade: g, stability: mem.stability, difficulty: mem.difficulty,

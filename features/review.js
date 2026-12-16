@@ -8,7 +8,7 @@ import {
   formatInterval, setReviewed, seedDay, splitAnswers, appendAnswer, cardBody, today, isConfig,
   setReviewState, expectedItems, fixedInterval, reviewedDay, setFixedInterval, markDone, addInterval,
   formatFixed, formatIntervalShort, sameInterval, intervalTag, dayToGerman, setCardBack, resetLearning,
-  reviewSettings, setReviewSetting, recall, setKeep, parseRetention, reviewLog, dayToIso,
+  reviewSettings, setReviewSetting, recall, setKeep, parseRetention, reviewLog, dayToIso, FIRST_EASY_DAYS,
 } from './srs.js';
 import { studyOrder, dayOfNote } from './studydoc.js';
 import { openReviewAI, sheetOpen } from './reviewai.js';
@@ -893,12 +893,19 @@ function ratingRow(card, note) {
     if (n.examLast) return `🎓 ${pct(n.examRecall)}`;
     return formatInterval(n.due - day) + (exam ? ` · ${pct(n.examRecall)}` : '');
   };
-  const buttons = h('div', { class: 'ratings' }, ...RESPONSES.map((r) => h('button', {
-    type: 'button', class: 'rate ' + r + (next[r].examLast ? ' exam-last' : ''), onclick: () => (r === 'again' ? again() : rate(r)),
-    title: r === 'again' ? 'Nicht gewusst: wird gespeichert und kommt am Ende dieser Sitzung noch einmal (Taste N)'
-      : next[r].examLast ? `Danach erst nach der Klausur wieder – am Klausurtag geschätzt ${pct(next[r].examRecall)}`
-      : exam ? `Am Klausurtag geschätzt ${pct(next[r].examRecall)}` : '',
-  }, RESPONSE_LABEL[r], h('small', {}, label(r)))));
+  const pick = !st; // neue Karte: bei „Leicht“ den ersten Abstand selbst wählen (lang drücken / Rechtsklick)
+  const pickHint = 'Lang drücken / Rechtsklick: ersten Abstand wählen (kenne ich schon)';
+  const buttons = h('div', { class: 'ratings' }, ...RESPONSES.map((r) => {
+    const b = h('button', {
+      type: 'button', class: 'rate ' + r + (next[r].examLast ? ' exam-last' : '') + (pick && r === 'easy' ? ' can-pick' : ''),
+      onclick: () => (r === 'again' ? again() : rate(r)),
+      title: [r === 'again' ? 'Nicht gewusst: wird gespeichert und kommt am Ende dieser Sitzung noch einmal (Taste N)'
+        : next[r].examLast ? `Danach erst nach der Klausur wieder – am Klausurtag geschätzt ${pct(next[r].examRecall)}`
+        : exam ? `Am Klausurtag geschätzt ${pct(next[r].examRecall)}` : '', pick && r === 'easy' ? pickHint : ''].filter(Boolean).join('\n'),
+    }, RESPONSE_LABEL[r], h('small', {}, label(r)));
+    if (pick && r === 'easy') bindLongPress(b, (rect) => firstEasyMenu(rect, st, day, opts, dd));
+    return b;
+  }));
   // Letztes Mal vor der Klausur? Dann kurz innehalten: trotzdem nochmal kurz vorher, fürs Leben behalten?
   const last = RESPONSES.filter((r) => r !== 'again' && next[r].examLast);
   if (!exam || !last.length) return buttons;
@@ -915,6 +922,45 @@ function ratingRow(card, note) {
       chip(session.keepToggle, '♾ fürs Leben', 'Tag #keep: läuft nach der Klausur weiter (die übrigen Karten des Stapels pausieren)',
         () => { session.keepToggle = !session.keepToggle; renderCard(); })),
     buttons);
+}
+
+/** Langes Drücken (Touch/Maus) oder Rechtsklick ruft `fn(rect)` auf; der Klick danach wird geschluckt. */
+function bindLongPress(el, fn) {
+  let timer = 0, fired = false;
+  const open = () => { fired = true; fn(el.getBoundingClientRect()); };
+  const cancel = () => { clearTimeout(timer); timer = 0; };
+  el.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0) return;
+    fired = false; cancel();
+    timer = setTimeout(() => { timer = 0; open(); }, 450);
+  });
+  for (const ev of ['pointerup', 'pointerleave', 'pointercancel']) el.addEventListener(ev, cancel);
+  el.addEventListener('contextmenu', (e) => {
+    e.preventDefault();
+    cancel();
+    if (!fired) open(); // Android meldet langes Drücken zusätzlich als contextmenu
+  });
+  el.addEventListener('click', (e) => {
+    if (!fired) return;
+    fired = false;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+  }, true);
+}
+
+/** Auswahl des ersten Abstands bei „Leicht“ (neue Karte). */
+function firstEasyMenu(rect, st, day, opts, dd) {
+  popMenu(rect, (box) => box.replaceChildren(
+    h('div', { class: 'qmenu-note' }, 'Leicht – kenne ich schon. Wieder in:'),
+    ...FIRST_EASY_DAYS.map((d) => {
+      const n = nextState(st, 'easy', day, { ...opts, firstDays: d, dueDates: { ...dd } });
+      const shift = n.due - day !== d ? ` → ${formatInterval(n.due - day)}` : '';
+      return h('button', {
+        type: 'button', class: 'qmenu-item first-easy', role: 'menuitem',
+        title: opts.exam ? `Am Klausurtag geschätzt ${pct(n.examRecall)}` : '',
+        onclick: () => { closeMenu(); rate('easy', null, d); },
+      }, `${d} Tage`, h('small', {}, `${dayToGerman(n.due).slice(0, 6)}${shift}${opts.exam ? ' · 🎓 ' + pct(n.examRecall) : ''}`));
+    })));
 }
 
 /** Kurze Zahl nach dem Bewerten (die nächste Karte ist schon da): wie sich die geschätzte Erinnerung verändert hat. */
@@ -971,7 +1017,7 @@ function skip() {
 
 let busy = false;
 /** Bewertung speichern; bei festem Intervall `response` = 'done' und `iv` = gewähltes Intervall (ohne = bisheriges). */
-function write(response, iv) {
+function write(response, iv, firstDays) {
   const card = current();
   if (!card || busy) return null;
   const day = today();
@@ -981,7 +1027,7 @@ function write(response, iv) {
     // Intervall aus der aktuellen Datei (kann inzwischen im Editor geändert worden sein)
     fn = (text) => markDone(text, iv || fixedInterval(parseTags(text)) || card.interval, day);
   } else {
-    const opts = { ...cardOpts(card, day), beforeExam: !!session.beforeExam };
+    const opts = { ...cardOpts(card, day), beforeExam: !!session.beforeExam, firstDays };
     const keep = session.keepToggle;
     const before = srState(core.get(card.path)?.text || '');
     const preview = nextState(before, response, day, opts);
@@ -1004,8 +1050,8 @@ function write(response, iv) {
   return entry;
 }
 
-function rate(response, iv) {
-  if (write(response, iv)) advance();
+function rate(response, iv, firstDays) {
+  if (write(response, iv, firstDays)) advance();
 }
 
 /** Nicht gewusst: als „Nochmal“ speichern (beim ersten Mal) und die Karte ans Ende der Sitzung hängen. */

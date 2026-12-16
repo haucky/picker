@@ -1354,3 +1354,9 @@ body.tb-auto .toast { z-index: 27; }
 .vl-past .vl-past-date { flex: 0 0 auto; width: auto; }
 .vl-past .btn.small { flex: 0 0 auto; }
 .vl-past-msg { display: block; font-size: .8rem; margin-top: 4px; }
+
+/* „Leicht“ auf neuer Karte: lang drücken / Rechtsklick → ersten Abstand wählen */
+.rate.can-pick { -webkit-touch-callout: none; user-select: none; -webkit-user-select: none; }
+.rate.can-pick small::after { content: ' ⋯'; opacity: .7; }
+.qmenu-item.first-easy { display: flex; justify-content: space-between; gap: 14px; align-items: baseline; }
+.qmenu-item.first-easy small { color: var(--muted); font-size: .8em; }
