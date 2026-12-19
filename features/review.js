@@ -590,6 +590,214 @@ function mdContext(path) {
   };
 }
 
+/* ---------- Ringe, Aufdecken Schritt für Schritt, Bilanz ---------- */
+
+const wasNew = (c) => !!(c.isNew || c.wasNew);
+/** Wiederholung (keine neue Karte, kein festes Intervall): Antwort als Gerüst, Punkt für Punkt aufdecken. */
+const stepMode = (c) => c.kind === 'sr' && !wasNew(c);
+
+/** Erledigt/gesamt je Ring: außen Wiederholungen (inkl. feste Intervalle), innen neue Karten. */
+function ringStats() {
+  const s = { rev: [0, 0], new: [0, 0] };
+  session.queue.forEach((c, i) => { const k = wasNew(c) ? 'new' : 'rev'; s[k][1]++; if (i < session.index) s[k][0]++; });
+  return s;
+}
+
+function ringSvg(list, full) {
+  return '<svg viewBox="0 0 40 40" aria-hidden="true">' + list.map(([k, , r]) => {
+    const c = (2 * Math.PI * r).toFixed(2);
+    return `<circle class="ring-track" cx="20" cy="20" r="${r}"/><circle class="ring-arc ${k}" cx="20" cy="20" r="${r}" stroke-dasharray="${c}" style="stroke-dashoffset:${full ? 0 : c}"/>`;
+  }).join('') + '</svg>';
+}
+
+function ringList(s) {
+  const both = s.rev[1] && s.new[1];
+  return [['rev', s.rev, 17], ['new', s.new, both ? 11 : 17]].filter(([, [, t]]) => t);
+}
+
+/** Fortschritt oben rechts: zwei Ringe, in der Mitte die Anzahl übrig. Bewegt sich vom vorigen Stand aus. */
+function ringsEl() {
+  const s = ringStats();
+  const list = ringList(s);
+  const left = session.queue.length - session.index;
+  const el = h('span', { class: 'rings', title: `${session.index + 1} / ${session.queue.length}` +
+    (s.rev[1] ? ` · Wiederholungen ${s.rev[0]}/${s.rev[1]}` : '') + (s.new[1] ? ` · neu ${s.new[0]}/${s.new[1]}` : '') });
+  el.innerHTML = ringSvg(list) + `<span class="rings-n">${left}</span>`;
+  const prev = session.ringOff || {};
+  const next = {};
+  el.querySelectorAll('.ring-arc').forEach((a, i) => {
+    const [k, [d, t], r] = list[i];
+    const c = 2 * Math.PI * r;
+    next[k] = c * (1 - d / t);
+    a.style.strokeDashoffset = prev[k] ?? c;
+  });
+  session.ringOff = next;
+  requestAnimationFrame(() => requestAnimationFrame(() => el.querySelectorAll('.ring-arc').forEach((a, i) => { a.style.strokeDashoffset = next[list[i][0]]; })));
+  if (left <= 3 && session.queue.length > 3) el.classList.add('final');
+  return el;
+}
+
+/** Endspurt: bei den letzten 3 Karten. */
+function endspurt() {
+  const left = session.queue.length - session.index;
+  if (left > 3 || session.queue.length <= 3) return null;
+  return h('div', { class: 'endspurt' }, `🏁 Noch ${left} – fast geschafft`,
+    h('span', { class: 'pips' }, ...[0, 1, 2].map((k) => h('i', { class: k < 3 - left ? 'on' : '' }))));
+}
+
+/** Rückseite in Blöcke teilen (Stichpunkt samt Unterpunkten, Absatz, Bild, Tabelle …), jeder mit Gerüst-Balken. */
+function makeSteps(backEl) {
+  const md = backEl.querySelector('.md');
+  if (!md) return [];
+  const blocks = [];
+  for (const ch of [...md.children]) {
+    if (/^(UL|OL)$/.test(ch.tagName)) {
+      for (const li of [...ch.children].filter((x) => x.tagName === 'LI')) {
+        const cont = h('div', { class: 'step-cont' }, ...li.childNodes);
+        li.classList.add('step-blk');
+        li.append(stepBars(cont), cont);
+        blocks.push(li);
+      }
+    } else {
+      const blk = h('div', { class: 'step-blk' });
+      ch.replaceWith(blk);
+      ch.classList.add('step-cont');
+      blk.append(stepBars(ch), ch);
+      blocks.push(blk);
+    }
+  }
+  return blocks;
+}
+
+/** Geschwärzte Form eines Blocks: ein Balken je Wort (Länge ≈ Wortlänge), Fettes dunkler, Bilder als 🖼. */
+function stepBars(node) {
+  const out = [];
+  let words = 0;
+  const walk = (n, bold) => {
+    if (words > 40) return;
+    if (n.nodeType === 3) {
+      for (const w of n.textContent.split(/\s+/)) if (w && words++ <= 40) out.push(h('i', { class: bold ? 'b' : '', style: `width:${Math.min(84, 4 + w.length * 6)}px` }));
+      return;
+    }
+    if (n.nodeType !== 1) return;
+    if (n.tagName === 'IMG' || n.classList.contains('md-img-wrap')) { out.push(h('span', { class: 'step-pic' }, '🖼')); return; }
+    if (n.tagName === 'UL' || n.tagName === 'OL') { out.push(h('br')); }
+    const b = bold || /^(STRONG|B|MARK)$/.test(n.tagName);
+    for (const c of n.childNodes) walk(c, b);
+  };
+  walk(node, false);
+  if (!out.length) out.push(h('i', { style: 'width:60px' }));
+  return h('span', { class: 'step-bars', 'aria-hidden': 'true' }, ...out);
+}
+
+/** Nächsten Block (bzw. alle) aufdecken; sind alle offen, erscheinen die Bewertungs-Knöpfe. */
+function stepNext(all) {
+  const st = session?.steps;
+  if (!st || session.revealed) return;
+  const hidden = st.blocks.filter((b) => b.classList.contains('step-hidden'));
+  for (const b of all ? hidden : hidden.slice(0, 1)) { b.classList.remove('step-hidden'); b.classList.add('step-in'); }
+  session.step = st.blocks.length - hidden.length + (all ? hidden.length : Math.min(1, hidden.length));
+  if (session.step >= st.blocks.length) {
+    session.revealed = true;
+    session.allShownAt = performance.now();
+    st.rest.hidden = false;
+    st.allBtn.remove();
+    st.hint.remove();
+  }
+}
+
+/** Neue Karte: vor dem Aufdecken einschätzen (nur für diese Sitzung, für „Überraschung!“ und die Bilanz). */
+function confRow() {
+  const pick = (c) => { session.conf = c; reveal(); };
+  return h('div', { class: 'conf-row' },
+    h('div', { class: 'conf-btns' },
+      h('button', { type: 'button', class: 'btn conf-sure', onclick: () => pick('sure') }, '🎯 Weiß ich sicher'),
+      h('button', { type: 'button', class: 'btn conf-guess', onclick: () => pick('guess') }, '🤔 Eher geraten')),
+    h('button', { type: 'button', class: 'link conf-skip', onclick: reveal }, 'einfach zeigen'));
+}
+
+const fmtGain = (d, short) => (d >= 365 ? `${(d / 365).toFixed(1).replace('.', ',')} J${short ? '' : 'ahre'}` : `${Math.round(d)} ${short ? 'T' : 'Tage'}`);
+const sessionGain = () => (session?.history || []).reduce((s, e) => s + (e.stat?.gain || 0), 0);
+
+/** Bilanz am Ende: Ring groß in der Mitte, Zahlen, was du nicht konntest. */
+function summaryEl(waiting) {
+  const rated = session.history.filter((e) => e.rated && e.stat);
+  const firsts = rated.filter((e) => e.stat.sr);
+  const ok = firsts.filter((e) => e.stat.ok).length;
+  const fresh = rated.filter((e) => e.stat.isNew).length;
+  const gain = rated.reduce((s, e) => s + (e.stat.gain || 0), 0);
+  const seen = new Set();
+  const missed = rated.filter((e) => e.stat.again && !seen.has(e.path) && seen.add(e.path));
+  const s = ringStats();
+  const ring = h('div', { class: 'hero-ring' });
+  ring.innerHTML = ringSvg(ringList(s), true) + '<span class="hero-check">✓</span>';
+  const tile = (n, label, fmt) => { const b = h('b', {}, '0'); return { el: h('div', {}, b, h('span', {}, label)), b, n, fmt }; };
+  const tiles = [tile(session.rated, 'Karten'), tile(fresh, 'neu'), tile(firsts.length ? Math.round((ok / firsts.length) * 100) : 0, 'gewusst', (x) => x + ' %'),
+    tile(gain, 'gesichert', (x) => fmtGain(x, true))];
+  const conf = { sure: [0, 0], guess: [0, 0] };
+  for (const e of firsts) if (e.stat.conf) { conf[e.stat.conf][1]++; if (e.stat.ok) conf[e.stat.conf][0]++; }
+  const body = h('div', { class: 'sum-body' },
+    h('h2', { class: 'sum-title' }, waiting ? 'Für heute geschafft' : 'Alles geschafft'),
+    h('div', { class: 'sum-tiles' }, ...tiles.map((t) => t.el)),
+    conf.sure[1] || conf.guess[1] ? h('p', { class: 'sum-conf' },
+      conf.sure[1] ? `🎯 sicher: ${conf.sure[0]} von ${conf.sure[1]} gewusst` : null, conf.sure[1] && conf.guess[1] ? ' · ' : null,
+      conf.guess[1] ? `🤔 geraten: ${conf.guess[0]} von ${conf.guess[1]}` : null) : null,
+    session.examDone ? h('p', { class: 'hint exam-done' }, `🎓 ${session.examDone} Karte${session.examDone === 1 ? '' : 'n'} bis zur Klausur abgeschlossen`) : null,
+    missed.length ? h('div', { class: 'sum-missed' }, h('h3', {}, 'Das konntest du heute nicht'),
+      h('ul', {}, ...missed.map((e) => h('li', {}, h('button', { type: 'button', class: 'link', onclick: () => ui.openNote(e.path) }, e.stat.title + '?'))))) : null,
+    waiting ? h('p', { class: 'hint' }, `${waiting} neue warten noch.`) : null,
+    waiting ? h('button', { type: 'button', class: 'btn', onclick: more }, `+${MORE} weitere lernen`) : null,
+    h('button', { type: 'button', class: waiting ? 'link' : 'btn', onclick: leave }, 'Zurück zur Übersicht'));
+  return { el: h('div', { class: 'review-summary' }, ring, body), ring, counters: tiles };
+}
+
+const reducedMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+/** Ring fliegt von oben rechts in die Mitte, dann Zahlen hochzählen und Konfetti. */
+function celebrate(from, ring, el, counters) {
+  const count = () => counters.forEach((t) => {
+    const fmt = t.fmt || String;
+    if (reducedMotion()) { t.b.textContent = fmt(t.n); return; }
+    const t0 = performance.now();
+    const f = (now) => { const k = Math.min(1, (now - t0) / 900); t.b.textContent = fmt(Math.round(t.n * (1 - (1 - k) ** 3))); if (k < 1) requestAnimationFrame(f); };
+    requestAnimationFrame(f);
+  });
+  if (reducedMotion()) { count(); return; }
+  if (from && from.width) {
+    const to = ring.getBoundingClientRect();
+    ring.style.transition = 'none';
+    ring.style.transform = `translate(${from.left + from.width / 2 - (to.left + to.width / 2)}px, ${from.top + from.height / 2 - (to.top + to.height / 2)}px) scale(${from.width / to.width})`;
+    ring.getBoundingClientRect();
+    ring.style.transition = '';
+    ring.classList.add('flying');
+    ring.style.transform = '';
+  }
+  el.classList.add('hero');
+  setTimeout(count, 650);
+  setTimeout(confetti, 900);
+}
+
+function confetti() {
+  const box = h('div', { class: 'confetti', 'aria-hidden': 'true' });
+  const cols = ['--yellow', '--orange', '--magenta', '--violet', '--accent', '--cyan', '--green'];
+  for (let k = 0; k < 48; k++) {
+    box.append(h('i', { style: `left:${Math.random() * 100}%;background:var(${cols[k % cols.length]});--dx:${(Math.random() - 0.5) * 120}px;--r:${Math.random() * 600}deg;` +
+      `animation-duration:${1.7 + Math.random() * 1.3}s;animation-delay:${Math.random() * 0.35}s;${k % 3 ? '' : 'border-radius:50%;'}` }));
+  }
+  document.body.append(box);
+  setTimeout(() => box.remove(), 3800);
+}
+
+/** Kurze Einblendung oben (Überraschung, Meilenstein). */
+function popNote(text, cls = '', ms = 2600) {
+  document.querySelectorAll('.pop-note').forEach((x) => x.remove()); // nie zwei übereinander
+  const el = h('div', { class: 'pop-note ' + cls, role: 'status' }, ...[].concat(text));
+  document.body.append(el);
+  setTimeout(() => el.remove(), ms);
+}
+
+const MILESTONES = [[730, '⭐', '2 Jahre'], [365, '🏔', '1 Jahr'], [90, '🌳', '3 Monate']];
+
 function renderCard() {
   clearUrls();
   if (!session) return;
@@ -598,22 +806,18 @@ function renderCard() {
     h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Zurück', onclick: leave }, '←'),
     h('h1', { class: 'ellipsis' }, session.title),
     h('span', { class: 'review-save-state' }),
-    h('span', { class: 'count' }, card ? `${session.index + 1} / ${session.queue.length}` : ''),
+    card && sessionGain() >= 1 ? h('span', { class: 'gain-chip', title: 'Heute gesichert: so viel länger hältst du deine Karten zusammen (FSRS-Stabilität)' }, `🧠 +${fmtGain(sessionGain(), true)}`) : null,
+    card ? ringsEl() : null,
     card && ui.prompts ? h('button', { type: 'button', class: 'icon-btn review-ai', 'aria-label': 'KI zu dieser Karte', title: 'KI zu dieser Karte',
       onclick: (e) => openAI(e.currentTarget.getBoundingClientRect()) }, '✦') : null);
 
   if (!card) {
+    const from = sessionEl.querySelector('.bar .rings')?.getBoundingClientRect();
     const waiting = plan(session.key, buildCards(core.list(), decks(), today())).waiting;
-    sessionEl.replaceChildren(header,
-      h('div', { class: 'card-done' },
-        h('p', { class: 'card-front' }, '🎉 Geschafft'),
-        h('p', { class: 'hint' }, `${session.rated} Notiz${session.rated === 1 ? '' : 'en'} wiederholt.` +
-          (waiting ? ` ${waiting} warten noch.` : '')),
-        session.examDone ? h('p', { class: 'hint exam-done' }, `🎓 ${session.examDone} Karte${session.examDone === 1 ? '' : 'n'} bis zur Klausur abgeschlossen`) : null,
-        waiting ? h('button', { type: 'button', class: 'btn', onclick: more }, `+${MORE} weitere lernen`) : null,
-        h('button', { type: 'button', class: waiting ? 'link' : 'btn', onclick: leave }, 'Zurück zur Übersicht')),
-      actions(null));
+    const { el, ring, counters } = summaryEl(waiting);
+    sessionEl.replaceChildren(header, el, actions(null));
     saveState();
+    celebrate(from, ring, el, counters);
     return;
   }
 
@@ -628,6 +832,7 @@ function renderCard() {
   const { back, answers, count } = splitAnswers(cardBody(note.text));
   const parts = [
     header,
+    endspurt(),
     deckLabel(card),
     badge(card),
     session.renaming ? renameBox(card, note) : h('div', { class: 'card-front-row' },
@@ -644,21 +849,42 @@ function renderCard() {
   if (session.answering) parts.push(answerBox(note, expected));
   else parts.push(h('button', { type: 'button', class: 'link accent', onclick: () => { session.answering = true; renderCard(); } }, '✍️ Antwort notieren'));
 
-  if (!session.revealed) {
-    parts.push(h('button', { type: 'button', class: 'btn reveal', onclick: reveal }, 'Antwort zeigen'));
+  const stepped = stepMode(card);
+  session.steps = null;
+  if (!session.revealed && !stepped) {
+    parts.push(card.isNew && card.kind === 'sr' ? confRow() : h('button', { type: 'button', class: 'btn reveal', onclick: reveal }, 'Antwort zeigen'));
   } else {
-    parts.push(h('div', { class: 'card-back', title: 'Doppelklick: bearbeiten',
-      ondblclick: (e) => { if (e.target.closest('a, button, input, textarea, summary')) return; getSelection()?.removeAllRanges(); ui.openNote(card.path); } }, back.trim() ? renderMarkdown(back, ctx) : h('p', { class: 'hint left' }, '(leer)')));
+    const backEl = h('div', { class: 'card-back' + (stepped ? ' stepped' : ''), title: 'Doppelklick: bearbeiten',
+      ondblclick: (e) => {
+        if (e.target.closest('a, button, input, textarea, summary')) return;
+        if (!session.revealed || performance.now() - (session.allShownAt || 0) < 700) return; // Doppeltippen zum Aufdecken
+        getSelection()?.removeAllRanges(); ui.openNote(card.path);
+      } }, back.trim() ? renderMarkdown(back, ctx) : h('p', { class: 'hint left' }, '(leer)'));
+    if (session.conf && card.isNew) parts.push(h('div', { class: 'conf-chosen' }, session.conf === 'sure' ? '🎯 sicher getippt' : '🤔 geraten getippt'));
+    parts.push(backEl);
+    const after = [];
     if (count) {
-      parts.push(h('details', { class: 'answers' },
+      after.push(h('details', { class: 'answers' },
         h('summary', {}, `Deine Antworten (${count})`),
         renderMarkdown(answers.replace(/^::(\d{2}\.\d{2}\.\d{4})::\s*$/gm, '#### $1'), ctx)));
     }
-    parts.push(relatedBox(note));
-    parts.push(ratingRow(card, note));
+    after.push(relatedBox(note));
+    after.push(ratingRow(card, note));
+    if (stepped && !session.revealed) {
+      const blocks = makeSteps(backEl);
+      blocks.forEach((b, i) => { if (i >= (session.step || 0)) b.classList.add('step-hidden'); });
+      const rest = h('div', { class: 'step-after', hidden: true }, ...after);
+      const allBtn = h('button', { type: 'button', class: 'btn reveal step-all', onclick: () => stepNext(true) }, 'Alles zeigen');
+      const hint = h('div', { class: 'step-hint' }, 'Tippen: nächster Punkt · doppelt tippen: alle');
+      parts.push(hint, rest, allBtn);
+      session.steps = { blocks, rest, allBtn, hint };
+      if ((session.step || 0) >= blocks.length) { // leer oder nur Text ohne Blöcke
+        session.revealed = true; rest.hidden = false; allBtn.remove(); hint.remove();
+      }
+    } else parts.push(...after);
   }
   parts.push(actions(card));
-  sessionEl.replaceChildren(...parts);
+  sessionEl.replaceChildren(...parts.filter(Boolean));
   saveState();
   // Bilder der aktuellen und der nächsten Karte schon suchen, bevor die Rückseite aufgedeckt wird
   prefetchImages(card.path);
@@ -964,11 +1190,13 @@ function firstEasyMenu(rect, st, day, opts, dd) {
 }
 
 /** Kurze Zahl nach dem Bewerten (die nächste Karte ist schon da): wie sich die geschätzte Erinnerung verändert hat. */
-function flashChange(before, after, where) {
+function flashChange(before, after, where, gain = 0) {
   if (after == null) return;
+  document.querySelectorAll('.recall-flash').forEach((x) => x.remove());
   const d = Math.round((after - (before ?? 0)) * 100);
   const text = before == null ? `${where} ${pct(after)}` : `${where} ${pct(before)} → ${pct(after)} (${d >= 0 ? '+' : ''}${d})`;
-  const el = h('div', { class: 'recall-flash ' + (before == null || d >= 0 ? 'up' : 'down') }, text);
+  const el = h('div', { class: 'recall-flash ' + (before == null || d >= 0 ? 'up' : 'down') },
+    gain >= 1 ? h('div', { class: 'flash-gain' }, `+${fmtGain(gain)} gesichert`) : null, h('div', { class: 'flash-sub' }, text));
   document.body.append(el);
   setTimeout(() => el.remove(), 2200);
 }
@@ -1007,6 +1235,9 @@ function advance() {
   session.renaming = false;
   session.beforeExam = false;
   session.keepToggle = null;
+  session.step = 0;
+  session.conf = null;
+  session.allShownAt = 0;
   window.scrollTo(0, 0);
   renderCard();
 }
@@ -1023,6 +1254,7 @@ function write(response, iv, firstDays) {
   const day = today();
   let fn;
   let examLast = false;
+  let stat = { sr: false, ok: true, gain: 0 };
   if (card.kind === 'fixed') {
     // Intervall aus der aktuellen Datei (kann inzwischen im Editor geändert worden sein)
     fn = (text) => markDone(text, iv || fixedInterval(parseTags(text)) || card.interval, day);
@@ -1033,7 +1265,14 @@ function write(response, iv, firstDays) {
     const preview = nextState(before, response, day, opts);
     // Anzeige: Erinnerung am Klausurtag bzw. in 30 Tagen, vorher → nachher
     const ref = opts.exam ? opts.exam.day : day + 30;
-    flashChange(before ? recall(before, ref) : null, recall(preview, ref), opts.exam ? '🎓' : 'in 30 T:');
+    const gain = Math.max(0, preview.stability - (before?.stability ?? 0));
+    flashChange(before ? recall(before, ref) : null, recall(preview, ref), opts.exam ? '🎓' : 'in 30 T:', response === 'again' ? 0 : gain);
+    const ok = response !== 'again';
+    stat = { sr: !card.practice, isNew: !!card.isNew, ok, again: !ok, gain: ok ? Math.round(gain) : 0, conf: card.isNew ? session.conf || null : null };
+    const ms = ok && MILESTONES.find(([t]) => (before?.stability ?? 0) < t && preview.stability >= t);
+    if (ms) popNote([h('span', { class: 'pop-icon' }, ms[1]), h('span', {}, h('b', {}, 'Meilenstein: '), `diese Karte sitzt jetzt über ${ms[2]}`)], 'milestone', 2800);
+    if (stat.conf === 'sure' && !ok) popNote('⚡ Überraschung! Du warst dir sicher – genau solche Fehler merkst du dir am besten. Gleich nochmal bewusst lesen.', 'surprise', 3600);
+    else if (stat.conf === 'guess' && ok) popNote('😮 Mehr gewusst als gedacht!', 'pleasant');
     examLast = preview.examLast;
     if (examLast) session.examDone++;
     const keepChange = keep != null && keep !== card.keep;
@@ -1043,7 +1282,8 @@ function write(response, iv, firstDays) {
     };
     if (keepChange) card.keep = keep;
   }
-  const entry = { path: card.path, index: session.index, rated: true, examLast };
+  stat.title = core.get(card.path)?.title ?? card.path;
+  const entry = { path: card.path, index: session.index, rated: true, examLast, stat };
   session.history.push(entry);
   session.rated++;
   queueWrite(entry, fn, core.get(card.path)?.title ?? card.path); // im Hintergrund – nicht darauf warten
@@ -1058,7 +1298,7 @@ function rate(response, iv, firstDays) {
 function again() {
   const card = current();
   if (!card || busy || card.kind !== 'sr') return;
-  const copy = { ...card, practice: true, isNew: false };
+  const copy = { ...card, practice: true, isNew: false, wasNew: wasNew(card) };
   const entry = card.practice ? { path: card.path, index: session.index, local: true } : write('again');
   if (!entry) return;
   if (card.practice) session.history.push(entry);
@@ -1213,6 +1453,19 @@ export default {
       if (session && !(history.state && (history.state.review || history.state.note))) endSession();
     });
 
+    // Tippen irgendwo auf die Karte: nächster Punkt (Wiederholung) bzw. aufdecken (neue Karte); doppelt: alle
+    let lastTap = 0;
+    sessionEl.addEventListener('click', (e) => {
+      if (!session || session.revealed || !current() || busy) return;
+      if (e.target.closest('a, button, input, textarea, select, summary, details, label, img, header, .card-front-row, .card-rename-box, .interval-picker, .md-img-wrap')) return;
+      if (String(getSelection() || '')) return;
+      const now = performance.now();
+      const dbl = now - lastTap < 350;
+      lastTap = now;
+      if (session.steps) stepNext(dbl);
+      else if (!dbl && current().kind === 'sr') reveal();
+    });
+
     let queued = false;
     core.on('change', (ev) => {
       if (root.hidden) return;
@@ -1240,6 +1493,7 @@ export default {
       if (!document.getElementById('view-editor').hidden) return;
       const card = current();
       if (!card) return;
+      if (!session.revealed && session.steps && (e.key === ' ' || e.key === 'Enter')) { e.preventDefault(); stepNext(e.key === 'Enter'); return; }
       if (!session.revealed && (e.key === ' ' || e.key === 'Enter')) { e.preventDefault(); reveal(); return; }
       if (e.key === 'u') { undo(); return; }
       if (!session.revealed) return;

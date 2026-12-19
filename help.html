@@ -335,7 +335,8 @@
   <h3 id="review-ablauf">Ablauf einer Karte</h3>
   <div class="tbl"><table>
     <tr><th>Knopf</th><th>Taste</th><th>Wirkung</th></tr>
-    <tr><td>Antwort zeigen</td><td><kbd>Leertaste</kbd></td><td class="wrap-ok">Rückseite aufdecken</td></tr>
+    <tr><td>Wiederholung: Gerüst</td><td><kbd>Leertaste</kbd> / <kbd>Enter</kbd></td><td class="wrap-ok">Die Antwort steht als graue Balken da (ein Balken pro Wort, fett = dunkler) – du siehst, wie viele Punkte es sind. <b>Irgendwo tippen</b> deckt den nächsten Punkt auf, <b>doppelt tippen</b> (oder „Alles zeigen“, Enter) alle. Danach kommen die Bewertungsknöpfe.</td></tr>
+    <tr><td>Neue Karte: 🎯 / 🤔</td><td></td><td class="wrap-ok">„Weiß ich sicher“ oder „Eher geraten“ – dann die ganze Antwort auf einmal. Lagst du sicher daneben oder geraten richtig, gibt’s einen kurzen Hinweis. „einfach zeigen“ überspringt die Frage.</td></tr>
     <tr><td>Nochmal</td><td><kbd>N</kbd></td><td class="wrap-ok">Nicht gewusst – morgen wieder, und am Ende dieser Sitzung nochmal („Gewusst ✓“)</td></tr>
     <tr><td>Schwer / Gut / Leicht</td><td><kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd></td><td class="wrap-ok">Unter jedem Knopf steht der nächste Abstand</td></tr>
     <tr><td>Leicht ⋯ (neue Karte)</td><td>lang drücken / Rechtsklick</td><td class="wrap-ok">„Kenne ich schon“: ersten Abstand wählen – 4, 8, 14, 20, 30 oder 60 Tage. Verfälscht beim Training nicht den Startwert von „Leicht“.</td></tr>
@@ -346,6 +347,8 @@
   </table></div>
   <ul>
     <li>Über jeder Karte steht der <b>Stapel</b>, aus dem sie kommt; darunter 🧠 wie sicher du sie jetzt weißt.</li>
+    <li><b>Zwei Ringe oben rechts:</b> außen (blau) die Wiederholungen, innen (grün) die neuen Karten. <b>🧠 +X</b> daneben = Tage Gedächtnis, die du in dieser Sitzung dazugewonnen hast; nach jeder Bewertung blinkt kurz „+X Tage gesichert“, beim Überschreiten von 3 Monaten, 1 Jahr, 2 Jahren ein Meilenstein. Bei den letzten 3 Karten: 🏁 Endspurt.</li>
+    <li><b>Geschafft:</b> sind beide Ringe voll, fliegt der Ring in die Mitte, Konfetti, dann die Bilanz: Karten, neu, % gewusst, Tage gesichert, 🎯/🤔-Trefferquote der neuen Karten und <b>„Das konntest du heute nicht“</b> (antippen öffnet die Karte). Wer vorher aufhört, bekommt keine Bilanz. Die Trefferquote wird nirgends gespeichert.</li>
     <li><b>✍️ Antwort notieren</b> hängt eine datierte eigene Antwort an. <b>✎</b> neben der Frage benennt um (Lernstand und Links bleiben).</li>
     <li>Links auf der Rückseite öffnen sich im Nebenfenster; <b>Verwandte Fragen</b> stehen eingeklappt unter der Antwort.</li>
     <li><b>Frage antippen</b> oder (Computer) <b>Doppelklick auf die Rückseite</b> öffnet die Karte zum Bearbeiten.</li>
@@ -505,7 +508,7 @@ exam-retention: 0.95      <span class="dim"># am Klausurtag</span>
     <tr><td>Study-Liste</td><td>Tippen, <kbd>↑</kbd><kbd>↓</kbd>, <kbd>Enter</kbd>, <kbd>←</kbd><kbd>→</kbd></td><td class="wrap-ok">Filtern, wählen, öffnen, Ebene wechseln</td></tr>
     <tr><td>VL-Editor</td><td><kbd>Tab</kbd> (ohne Fokus)</td><td class="wrap-ok">Zur nächsten Frage; danach ◐ Review-Modus</td></tr>
     <tr><td>VL-Editor</td><td><kbd>Esc</kbd></td><td class="wrap-ok">Speichern und zur Fächer-Übersicht</td></tr>
-    <tr><td>Review</td><td><kbd>Leertaste</kbd></td><td class="wrap-ok">Antwort zeigen</td></tr>
+    <tr><td>Review</td><td><kbd>Leertaste</kbd> / <kbd>Enter</kbd></td><td class="wrap-ok">Antwort zeigen bzw. nächster Punkt / alle Punkte</td></tr>
     <tr><td>Review</td><td><kbd>N</kbd> · <kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd></td><td class="wrap-ok">Nochmal · Schwer, Gut, Leicht</td></tr>
     <tr><td>Review</td><td><kbd>Enter</kbd> · <kbd>1</kbd>–<kbd>7</kbd></td><td class="wrap-ok">Feste Intervalle: erledigt (wie bisher / mit Auswahl)</td></tr>
     <tr><td>Review</td><td><kbd>U</kbd></td><td class="wrap-ok">Rückgängig</td></tr>
