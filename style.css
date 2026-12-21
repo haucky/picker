@@ -1438,3 +1438,41 @@ div.step-blk { margin: .5em 0; }
 .confetti i { position: absolute; top: -12px; width: 8px; height: 8px; border-radius: 2px; animation: confetti-fall linear forwards; }
 @keyframes confetti-fall { to { transform: translate(var(--dx), 105vh) rotate(var(--r)); } }
 @media (prefers-reduced-motion: reduce) { .confetti { display: none; } .ring-arc, .hero-ring { transition: none; } }
+
+/* ---------- Ruhe-Modus (👁 im Review): keine Farben, echtes Schwarz (OLED-Pixel aus), Unterschiede über Form ---------- */
+.calm-btn { opacity: .55; filter: grayscale(1); }
+.calm-btn.on { opacity: 1; }
+html:root[data-calm] {
+  --bg: #000; --surface: #000; --line: #1c1c1c;
+  --text: #b0b0b0; --text-2: #8a8a8a; --muted: #707070;
+  --accent: #c8c8c8; --on-accent: #000;
+  --mark: transparent; --todo-bg: transparent; --err-bg: transparent;
+  --yellow: #9a9a9a; --orange: #9a9a9a; --red: #9a9a9a; --magenta: #b0b0b0; --violet: #8a8a8a;
+  --cyan: #9a9a9a; --green: #9a9a9a; --warn: #9a9a9a; --ready: #9a9a9a;
+  color-scheme: dark;
+  /* Sicherheitsnetz: Emojis, Bilder, Konfetti, Diagramme – alles grau. Am <html> bricht filter kein position: fixed. */
+  filter: grayscale(1);
+  background: #000;
+}
+html[data-calm] body { background: #000; }
+/* Keine hellen Flächen: Karten nur mit feiner Linie, Schatten weg */
+html[data-calm] .review-session * { box-shadow: none !important; text-shadow: none !important; }
+html[data-calm] mark { background: none; text-decoration: underline; text-decoration-color: #707070; text-underline-offset: 3px; text-decoration-thickness: 1px; }
+html[data-calm] .md strong, html[data-calm] .md b { color: #d0d0d0; }
+/* Bewertung: Form statt Farbe */
+html[data-calm] .rate { border-color: #333; color: #b0b0b0; background: #000; }
+html[data-calm] .rate.again { border-style: dashed; border-color: #3a3a3a; color: #808080; }
+html[data-calm] .rate.good { border-color: #8a8a8a; color: #d0d0d0; }
+html[data-calm] .rate.exam-last { background: #000; border-width: 2px; }
+html[data-calm] .ratings { background: #000; }
+html[data-calm] .btn:not(:disabled) { border-color: #3a3a3a; color: #b0b0b0; background: #000; }
+/* Ringe: außen dick + hell (Wiederholungen), innen dünn + dunkler (neu) */
+html[data-calm] .ring-track { stroke: #1c1c1c; }
+html[data-calm] .ring-arc.rev { stroke: #c8c8c8; stroke-width: 4.5; }
+html[data-calm] .ring-arc.new { stroke: #6a6a6a; stroke-width: 2.5; }
+html[data-calm] .gain-chip { background: none; border: 1px solid #333; color: #b0b0b0; }
+html[data-calm] .pop-note, html[data-calm] .recall-flash { background: #000; border-color: #444; color: #c0c0c0; }
+html[data-calm] .pop-note.surprise { border-style: dashed; }
+html[data-calm] .pop-note.milestone { border-width: 2px; }
+html[data-calm] .tabs { background: #000; border-color: #1c1c1c; }
+html[data-calm] .card-deck { background: none; border: 1px solid #262626; color: #8a8a8a; }

@@ -22,6 +22,7 @@ import { relatedRows } from './related.js';
 import { openPeek, closePeek } from './peek.js';
 import { checkTitle, affectedNotes, renameNote } from './rename.js';
 import { createSteps, withTimeout } from './backup.js';
+import { applyTheme } from './theme.js';
 
 const RESPONSE_LABEL = { again: 'Nochmal', hard: 'Schwer', good: 'Gut', easy: 'Leicht' };
 const MORE = 5; // „+5 weitere“
@@ -479,6 +480,7 @@ async function startSession(key, title) {
   session = { key, title, queue, index: 0, revealed: false, answering: false, editingInterval: false, renaming: false, history: [], rated: 0, examDone: 0 };
   overviewEl.hidden = true;
   sessionEl.hidden = false;
+  syncCalm();
   history.pushState({ review: true }, '');
   window.scrollTo(0, 0);
   renderCard();
@@ -502,6 +504,7 @@ function endSession() {
   sessionEl.hidden = true;
   sessionEl.replaceChildren();
   overviewEl.hidden = false;
+  syncCalm();
   renderOverview();
 }
 
@@ -796,6 +799,26 @@ function popNote(text, cls = '', ms = 2600) {
   setTimeout(() => el.remove(), ms);
 }
 
+/* ---------- Ruhe-Modus (👁): farblos, echtes Schwarz – nur während einer Review-Sitzung ---------- */
+const CALM_KEY = 'review-calm';
+function calmOn() { try { return localStorage.getItem(CALM_KEY) === '1'; } catch { return false; } }
+/** data-calm am <html> setzen, solange eine Sitzung im sichtbaren Review-Tab läuft (der Editor darüber bleibt ruhig). */
+function syncCalm() {
+  const on = calmOn() && !!session && !!root && !root.hidden && !sessionEl.hidden;
+  const was = document.documentElement.hasAttribute('data-calm');
+  if (on === was) return;
+  document.documentElement.toggleAttribute('data-calm', on);
+  if (on) document.querySelector('meta[name="theme-color"]')?.setAttribute('content', '#000000');
+  else applyTheme();
+}
+function toggleCalm() {
+  const on = !calmOn();
+  try { if (on) localStorage.setItem(CALM_KEY, '1'); else localStorage.removeItem(CALM_KEY); } catch { /* egal */ }
+  syncCalm();
+  const b = sessionEl.querySelector('.calm-btn');
+  if (b) { b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); }
+}
+
 const MILESTONES = [[730, '⭐', '2 Jahre'], [365, '🏔', '1 Jahr'], [90, '🌳', '3 Monate']];
 
 function renderCard() {
@@ -808,6 +831,8 @@ function renderCard() {
     h('span', { class: 'review-save-state' }),
     card && sessionGain() >= 1 ? h('span', { class: 'gain-chip', title: 'Heute gesichert: so viel länger hältst du deine Karten zusammen (FSRS-Stabilität)' }, `🧠 +${fmtGain(sessionGain(), true)}`) : null,
     card ? ringsEl() : null,
+    h('button', { type: 'button', class: 'icon-btn calm-btn' + (calmOn() ? ' on' : ''), 'aria-pressed': String(calmOn()),
+      'aria-label': 'Ruhe-Modus (farblos)', title: 'Ruhe-Modus: farblos, schwarz', onclick: toggleCalm }, '👁'),
     card && ui.prompts ? h('button', { type: 'button', class: 'icon-btn review-ai', 'aria-label': 'KI zu dieser Karte', title: 'KI zu dieser Karte',
       onclick: (e) => openAI(e.currentTarget.getBoundingClientRect()) }, '✦') : null);
 
@@ -1509,6 +1534,11 @@ export default {
   },
 
   show() {
+    syncCalm();
     if (session) renderCard(); else renderOverview();
+  },
+  hide() {
+    document.documentElement.removeAttribute('data-calm');
+    applyTheme();
   },
 };
