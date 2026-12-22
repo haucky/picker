@@ -1550,3 +1550,5 @@ body.slides-open .toast { z-index: 27; } /* Meldungen über den Folien */
 .files-bar { position: sticky; top: 0; z-index: 2; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 4px; background: var(--bg); border-bottom: 1px solid var(--accent); }
 .files-menu { max-height: min(420px, calc(100dvh - 16px)); overflow-y: auto; }
 .files-date input { flex: 1; min-width: 0; font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 4px 6px; }
+.files-dir { flex-wrap: wrap; }
+.files-dir > span { flex: 1 1 160px; }

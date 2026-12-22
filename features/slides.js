@@ -5,7 +5,7 @@
 // Von einem Pfad zählt deshalb der Teil hinter „/ILIAS/“ – so gilt er auch auf dem Handy.
 import { h, SLIDES_ROOT, SLIDE_EVENT } from './dom.js';
 import {
-  partsBelowRoot, extOf, stem, KIND, rootHandle, resolve, loadFiles, daysOf, isAssigned, allFiles, isSlides, linkedFiles,
+  partsBelowRoot, extOf, stem, KIND, rootHandle, resolve, loadFiles, daysOf, assignedBy, allFiles, isSlides, linkedFiles,
   dragFile, changeFiles, dayText, installSlideFiles,
 } from './slidefiles.js';
 
@@ -162,14 +162,17 @@ async function showList() {
 
   /** Zeile einer Datei: öffnen, in den Mitschrieb ziehen (= zuordnen) oder per Knopf zuordnen bzw. Zuordnung lösen. */
   const row = (f, where = false) => {
-    const manual = day != null && isAssigned(deck, f, day);
-    const change = (what, text) => changeFiles(deck, [f.path], what).then((ok) => { if (ok) { ui.toast(text); render(search.value); } });
+    const by = day != null ? assignedBy(deck, f, day) : null;
+    const change = (what, text, path = f.path) => changeFiles(deck, [path], what).then((ok) => { if (ok) { ui.toast(text); render(search.value); } });
     return dragFile(h('div', { class: 'slides-row' },
       h('button', { type: 'button', class: 'slides-file', disabled: !f.kind,
         title: f.kind ? f.name : 'Dieses Format kann der Browser nicht anzeigen', onclick: () => openFile(f.parts) },
       h('span', { class: 'slides-ext' }, extOf(f.name)), h('span', {}, stem(f.name),
         where && f.parts.length > 2 ? h('small', {}, f.parts.slice(1, -1).join(' / ')) : null)),
-      manual ? iconBtn('×', 'Zuordnung zu dieser VL lösen', () => change({ unassign: day }, 'Zuordnung gelöst'))
+      by ? iconBtn('×', by === f.path ? 'Zuordnung zu dieser VL lösen' : `Über den Ordner „${by.slice(0, -1)}“ zugeordnet – Zuordnung lösen`, () => {
+        if (by !== f.path && !confirm(`Der ganze Ordner „${by.slice(0, -1)}“ ist dieser VL zugeordnet.\n\nZuordnung des Ordners lösen?`)) return;
+        change({ unassign: day }, 'Zuordnung gelöst', by);
+      })
         : day != null && !daysOf(deck, f).includes(day)
           ? iconBtn('⊕', `Dieser VL (${dayText(day)}) zuordnen – oder in den Mitschrieb ziehen`, () => change({ assign: day }, `Der VL vom ${dayText(day)} zugeordnet`)) : null), f);
   };

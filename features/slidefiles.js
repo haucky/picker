@@ -1,5 +1,5 @@
 // Dateien aus dem Folien-Ordner eines Stapels und ihre VLs. Eine Datei gehört zu einer VL, wenn ihr Name (oder ein Ordner
-// darüber) das Datum enthält oder sie in Review.md zugeordnet ist (`- datei: JJJJ-MM-TT Pfad`). Zuordnen: in den Mitschrieb
+// darüber) das Datum enthält oder sie in Review.md zugeordnet ist (`- datei: JJJJ-MM-TT Pfad`, Ordner mit „/“ am Ende: alles darin). Zuordnen: in den Mitschrieb
 // ziehen (aus der Folien-Liste oder dem Finder), ⊕ in der Liste oder „VL zuordnen …“ in der Fach-Übersicht. Dort stehen
 // auch alle Dateien ohne VL, damit keine vergessen wird; `- ohne-vl: Pfad` nimmt Dateien und Ordner davon aus.
 import { h, popMenu, closeMenu, SLIDES_ROOT } from './dom.js';
@@ -118,10 +118,17 @@ export async function loadFiles(deck, ask = true) {
 /* ---------- Zuordnung ---------- */
 
 export const dayText = (day) => dayToGerman(day);
-export const isAssigned = (deck, f, day) => deck.files.some((x) => x.day === day && x.path === f.path);
+/** Meint der Pfad aus Review.md (Datei oder Ordner mit „/“ am Ende) diese Datei? */
+const covers = (path, f) => (path.endsWith('/') ? f.path.startsWith(path) : f.path === path);
+
+/** Pfad, über den die Datei der VL `day` von Hand zugeordnet ist (sie selbst oder ein Ordner), sonst null. */
+export const assignedBy = (deck, f, day) => {
+  const hits = deck.files.filter((x) => x.day === day && covers(x.path, f)).map((x) => x.path);
+  return hits.find((p) => p === f.path) ?? hits[0] ?? null;
+};
 
 /** Tage (VLs), zu denen die Datei gehört: aus dem Namen und aus Review.md. */
-export const daysOf = (deck, f) => [...new Set([...(f.day != null ? [f.day] : []), ...deck.files.filter((x) => x.path === f.path).map((x) => x.day)])];
+export const daysOf = (deck, f) => [...new Set([...(f.day != null ? [f.day] : []), ...deck.files.filter((x) => covers(x.path, f)).map((x) => x.day)])];
 
 /** Zugeordnete Dateien aus anderen Kursen („ILIAS/…“ statt eines Pfads ab Folien-Ordner). */
 export function linkedFiles(deck) {
@@ -129,7 +136,7 @@ export function linkedFiles(deck) {
   return paths.map((p) => ({ ...fileEntry(p.split('/').slice(1), 0, null), path: p }));
 }
 
-const isNoVL = (deck, f) => deck.noVL.some((p) => (p.endsWith('/') ? f.path.startsWith(p) : f.path === p));
+const isNoVL = (deck, f) => deck.noVL.some((p) => covers(p, f));
 
 /** Pfad (Teile unterhalb von ILIAS), wie er in Review.md steht: ab Folien-Ordner, für andere Kurse ab „ILIAS/“. */
 function deckPath(deck, parts) {
@@ -297,11 +304,11 @@ export function createFilesPanel(host, open) {
   };
 
   /** Menü mit den VLs des Fachs (neueste zuerst) und freiem Datum. */
-  const chooseVL = (e, paths) => {
+  const chooseVL = (e, paths, what = plural(paths.length, 'Datei', 'Dateien')) => {
     const date = h('input', { type: 'date', 'aria-label': 'Anderer Tag' });
-    const assign = (day) => apply(paths, { assign: day }, `${plural(paths.length, 'Datei', 'Dateien')} der VL vom ${dayText(day)} zugeordnet`);
+    const assign = (day) => apply(paths, { assign: day }, `${what} der VL vom ${dayText(day)} zugeordnet`);
     popMenu(e.currentTarget.getBoundingClientRect(), (box) => box.replaceChildren(
-      h('div', { class: 'qmenu-label' }, `${plural(paths.length, 'Datei', 'Dateien')} zuordnen: welche VL?`),
+      h('div', { class: 'qmenu-label' }, `${what} zuordnen: welche VL?`),
       ...days.filter((d) => d != null).sort((a, b) => b - a).map((d) => h('button', { type: 'button', class: 'qmenu-item', role: 'menuitem', onclick: () => assign(d) },
         dayText(d) + (deck.titles.get(d) ? ' · ' + deck.titles.get(d) : ''))),
       h('div', { class: 'qmenu-sep' }),
@@ -334,6 +341,7 @@ export function createFilesPanel(host, open) {
     }
     return [...by].sort(([a], [b]) => (b === '') - (a === '') || a.localeCompare(b, 'de', { numeric: true })).flatMap(([dir, list]) => [
       dir ? h('div', { class: 'files-dir' }, h('span', {}, '📁 ' + dir.slice(0, -1)),
+        !ignored ? small('Ordner einer VL zuordnen …', 'Alle Dateien darin (auch spätere) gehören zu einer VL', (e) => chooseVL(e, [dir], `Ordner „${dir.slice(0, -1)}“`)) : null,
         !ignored ? small('Ordner braucht keine VL', 'Alle Dateien darin (auch spätere) hier ausblenden', () => apply([dir], { noVL: true }, `„${dir.slice(0, -1)}“ braucht keine VL`))
           : deck.noVL.includes(dir) ? small('Doch anzeigen', 'Ordner wieder unter „Ohne VL“ zeigen', () => apply([dir], { noVL: false }, 'Steht wieder unter „Ohne VL“')) : null) : null,
       ...list.map((f) => fileRow(f, ignored))]).filter(Boolean);
@@ -363,7 +371,7 @@ export function createFilesPanel(host, open) {
     const open_ = [...none, ...noNotes].map((f) => f.path);
     for (const p of picked) if (!open_.includes(p)) picked.delete(p);
     // zugeordnet, aber nicht mehr da (z. B. in ILIAS umbenannt); Dateien anderer Kurse werden hier nicht geprüft
-    const gone = loaded.errors.length ? [] : deck.files.filter((x) => !known.has(x.path) && !x.path.startsWith(SLIDES_ROOT + '/'));
+    const gone = loaded.errors.length ? [] : deck.files.filter((x) => !(x.path.endsWith('/') ? files.some((f) => covers(x.path, f)) : known.has(x.path)) && !x.path.startsWith(SLIDES_ROOT + '/'));
     const sel = [...picked];
     host.replaceChildren(...[
       h('h2', { class: 'section' }, 'Dateien'),
