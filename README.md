@@ -406,9 +406,9 @@ Das Plugin in `obsidian-plugin/picker-changelog/` schreibt jede Änderung an Not
 
 **Verhalten:**
 
-- Änderungen werden gesammelt und spätestens alle 5 Sekunden geschrieben (sowie sofort, wenn Obsidian in den Hintergrund geht). Einträge älter als 30 Tage werden entfernt.
+- Änderungen werden nach einer halben Sekunde gesammelt geschrieben (sowie sofort, wenn Obsidian in den Hintergrund geht). Einträge älter als 30 Tage werden entfernt.
 - Änderungen von anderen Geräten (Obsidian Sync) landen im Log, sobald Obsidian auf dem Handy sie empfängt.
-- Ein vollständiger Abgleich findet weiterhin statt: beim ersten Mal, wenn das Log fehlt oder nicht weit genug zurückreicht, spätestens alle 3 Tage und per Button. Damit werden auch Änderungen gefunden, die am Plugin vorbei passiert sind.
+- Ein vollständiger Abgleich findet weiterhin statt: beim ersten Mal, wenn das Log fehlt oder nicht weit genug zurückreicht, und per Button. Sonst prüft die App nach jedem Abgleich nebenher 300 Notizen reihum und listet einmal pro Woche die Ordner auf – so werden auch Änderungen gefunden, die am Plugin vorbei passiert sind, ohne jedes Mal alle Dateien zu prüfen (auf Android langsam). Stand: Settings → „Reihum geprüft“.
 - Eigene Änderungen der PWA (z. B. Tags) kennt die PWA ohnehin; erkennt Obsidian sie später, steht ein `modify` im Log, das die PWA nur kurz prüft.
 
 ## Unterstützte Browser

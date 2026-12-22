@@ -46,6 +46,7 @@ function renderInfo() {
     row('Letzter Abgleich', m.lastSync ? `${fmt(m.lastSync)} (${ago(m.lastSync)})` : '–'),
     row('Art', m.lastSync ? `${mode} · ${m.changed ?? 0} Datei(en) aktualisiert · ${((m.duration || 0) / 1000).toFixed(1)} s` : '–'),
     row('Letzter vollständiger', m.lastFull ? `${fmt(m.lastFull)} (${ago(m.lastFull)})` : '–'),
+    m.mode === 'log' ? row('Reihum geprüft', `${Math.min(m.checkedTo ?? 0, core.notes.size)} von ${core.notes.size}` + (m.checkedFixed ? ` · ${m.checkedFixed} am Log vorbei geändert` : '')) : '',
   );
   btnSync.disabled = btnFull.disabled = core.syncing;
 }
@@ -450,7 +451,7 @@ export default {
       h('p', { class: 'hint left' },
         'Normalerweise werden nur Dateien geprüft, die das Obsidian-Plugin als geändert gemeldet hat. ' +
         'Vollständig wird abgeglichen beim ersten Mal, ohne Plugin-Log, wenn das Log nicht weit genug zurückreicht ' +
-        'und spätestens alle 3 Tage.'),
+        'oder per Knopf; sonst wird bei jedem Start ein kleiner Teil der Notizen reihum geprüft.'),
       h('h2', { class: 'section' }, 'Plugin-Log'),
       logEl,
     );

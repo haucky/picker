@@ -7,7 +7,10 @@ const READ_CONCURRENCY = 16;
 const CHANGE_LOG_DIR = '.picker';
 const CHANGE_LOG_FILE = 'changes.log';
 const LOG_OVERLAP = 60 * 1000;                     // Plugin schreibt gebündelt; Einträge können etwas später ankommen
-const FULL_SYNC_EVERY = 3 * 24 * 60 * 60 * 1000;   // spätestens alle 3 Tage vollständig abgleichen
+// Sicherheitsnetz für Änderungen, die nicht im Log stehen (siehe safetyCheck): ein getFile() je Notiz ist auf Android teuer
+const SLICE = 300;                                 // so viele Notizen je Abgleich reihum prüfen
+const SLICE_CONCURRENCY = 4;                       // sanft, es läuft neben der Bedienung
+const LIST_EVERY = 7 * 24 * 60 * 60 * 1000;        // Ordner auflisten (neue/gelöschte Dateien), ohne die Dateien zu prüfen
 const SYNC_META_KEY = 'syncMeta';
 const ATTACH_KEY = 'attachIndex';               // Dateiname (klein) -> Pfade aller Nicht-Notizen, siehe resolveAttachment
 const IMAGE_DIR = 'images';                      // dorthin legt die App eingefügte Bilder (app.js)
@@ -341,8 +344,8 @@ export const core = {
 
   /**
    * Abgleich im Hintergrund. Normalerweise über das Änderungsprotokoll des Obsidian-Plugins
-   * (nur dort genannte Dateien werden geprüft); vollständig, wenn das Log fehlt, nicht weit genug
-   * zurückreicht, der letzte vollständige Abgleich zu alt ist oder `full` gesetzt ist.
+   * (nur dort genannte Dateien werden geprüft, danach läuft safetyCheck nebenher); vollständig beim ersten Mal,
+   * wenn das Log fehlt oder nicht weit genug zurückreicht oder `full` gesetzt ist.
    */
   async sync({ full = false } = {}) {
     if (!this.vault || this.syncing) return;
@@ -362,7 +365,7 @@ export const core = {
     try {
       let mode = 'full';
       let changed = 0;
-      if (!full && this.notes.size && meta.lastSync && meta.lastFull && started - meta.lastFull < FULL_SYNC_EVERY) {
+      if (!full && this.notes.size && meta.lastSync && meta.lastFull) {
         const log = await this.readChangeLog().catch(() => null);
         // Das Log muss vor dem letzten Abgleich beginnen, sonst könnten Änderungen fehlen.
         if (log && log.length && log[0].t <= meta.lastSync) {
@@ -374,11 +377,12 @@ export const core = {
       if (run !== syncRun) return;
 
       Object.assign(meta, { lastSync: started, mode, changed, duration: Date.now() - started });
-      if (mode === 'full') meta.lastFull = started;
+      if (mode === 'full') Object.assign(meta, { lastFull: started, cursor: '', checkedTo: 0, checkedFixed: 0 });
       this.syncMeta = meta;
       await this.kv.set(SYNC_META_KEY, meta).catch(() => {});
       this.syncing = false;
       this.setStatus(this.countLabel());
+      if (mode === 'log') this.safetyCheck(run).catch((err) => console.warn('Prüfung im Hintergrund:', err)); // nächstes Mal wieder
     } catch (err) {
       if (run !== syncRun) return;
       this.syncing = false;
@@ -452,24 +456,67 @@ export const core = {
       if (e.t < since) continue;
       for (const p of [e.path, e.oldPath]) if (p && isNotePath(p)) touched.add(p);
     }
+    return this.checkPaths([...touched], run);
+  },
+
+  /** Prüft einzelne Notizen (Größe/Änderungsdatum), liest geänderte neu ein und vergisst gelöschte. Gibt die Zahl der Änderungen zurück. */
+  async checkPaths(paths, run, concurrency = 1) {
     let changed = 0;
-    for (const path of touched) {
-      if (run !== syncRun) break;
-      const had = this.notes.has(path);
-      try {
-        const file = await (await this.handle(path)).getFile();
-        const old = this.notes.get(path);
-        if (!old || old.size !== file.size || old.mtime !== file.lastModified) {
-          this.remember(path, file, await file.text());
+    let next = 0;
+    const worker = async () => {
+      while (next < paths.length && run === syncRun) {
+        const path = paths[next++];
+        const had = this.notes.has(path);
+        try {
+          const file = await (await this.handle(path)).getFile();
+          const old = this.notes.get(path);
+          if (old && old.size === file.size && old.mtime === file.lastModified) continue;
+          const text = await file.text();
+          if (run !== syncRun || this.notes.get(path) !== old) continue; // inzwischen in der App gespeichert: das ist neuer
+          this.remember(path, file, text);
           changed++;
+        } catch (err) {
+          if (err.name !== 'NotFoundError' && err.name !== 'TypeMismatchError') throw err;
+          this.forget(path);
+          if (had) changed++;
         }
-      } catch (err) {
-        if (err.name !== 'NotFoundError' && err.name !== 'TypeMismatchError') throw err;
-        this.forget(path);
-        if (had) changed++;
       }
-    }
+    };
+    await Promise.all(Array.from({ length: concurrency }, worker));
     return changed;
+  },
+
+  /**
+   * Sicherheitsnetz nach einem Abgleich übers Log, ohne Anzeige: die nächsten SLICE Notizen reihum prüfen (nach einigen
+   * Starts war jede einmal dran) und alle LIST_EVERY die Ordner auflisten, um neue und gelöschte Dateien zu finden.
+   */
+  async safetyCheck(run) {
+    const save = async (fields) => {
+      if (run !== syncRun) return;
+      this.syncMeta = { ...this.syncMeta, ...fields };
+      await this.kv.set(SYNC_META_KEY, this.syncMeta).catch(() => {});
+    };
+    const paths = [...this.notes.keys()].sort();
+    const cursor = this.syncMeta?.cursor ?? '';
+    let from = paths.findIndex((p) => p > cursor);
+    if (from < 0) from = 0; // einmal durch: von vorn
+    const slice = paths.slice(from, from + SLICE);
+    const fixed = await this.checkPaths(slice, run, SLICE_CONCURRENCY);
+    if (run !== syncRun) return;
+    await save({ cursor: slice.at(-1) ?? '', checkedTo: from + slice.length, checkedFixed: (this.syncMeta?.checkedFixed || 0) + fixed });
+
+    const { lastList = 0, lastFull = 0 } = this.syncMeta;
+    const now = Date.now();
+    if (now - Math.max(lastList, lastFull) < LIST_EVERY) return;
+    const all = await listFiles(this.vault, '', [], true);
+    if (run !== syncRun) return;
+    const isNote = (f) => f.name.toLowerCase().endsWith('.md');
+    setAttachments(all.filter((f) => !isNote(f)));
+    const found = new Set(all.filter(isNote).map((f) => f.path));
+    // neue einlesen; bei fehlenden nachsehen, ob es sie wirklich nicht gibt (evtl. gerade erst angelegt)
+    const diff = [...[...found].filter((p) => !this.notes.has(p)), ...[...this.notes.keys()].filter((p) => !found.has(p))];
+    const missed = await this.checkPaths(diff, run, SLICE_CONCURRENCY);
+    await save({ lastList: now, checkedFixed: (this.syncMeta?.checkedFixed || 0) + missed });
   },
 
   /** Einträge aus .picker/changes.log (vom Obsidian-Plugin), aufsteigend nach Zeit. null, wenn es kein Log gibt. */
