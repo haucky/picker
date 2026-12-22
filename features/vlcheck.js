@@ -8,14 +8,14 @@ import { h, openSlideLink } from './dom.js';
 import { questionLines } from './qeditor.js';
 import { parseQuestion, parseDayLine, groupByDay } from './studydoc.js';
 import { dayToIso } from './srs.js';
-import { slideLink } from './slides.js';
+import { slideLink, fileLabel } from './slides.js';
 import { loadFiles, allFiles, linkedFiles, daysOf, isSlides } from './slidefiles.js';
 
 const DIR = ['.picker', 'ki'];
 const POLL = 2000;
 const WATCH_FRESH = 15000;           // so alt darf das Lebenszeichen des wartenden Skripts sein
 const STUCK = 20 * 60 * 1000;        // so lange „arbeitet“ → vermutlich hängt es
-const LINK_KEY = 'vlcheck-link';     // localStorage: Folien-Link beim Annehmen mit übernehmen (Standard: ja)
+const START = 'cd ~/CODE/picker && claude "/vl-watch"'; // startet die Claude-Seite im Terminal
 const LABEL = { korrektur: 'Korrektur', ergaenzung: 'Ergänzung', frage: 'Neue Frage' };
 const ICON = { korrektur: '✎', ergaenzung: '＋', frage: '？' };
 
@@ -172,6 +172,12 @@ export function createVLCheck(ui, opts) {
 
   const link = (label, onclick, title = '') => h('button', { type: 'button', class: 'link', onclick, title }, label);
 
+  /** Befehl für den Checker zum Kopieren. */
+  const startHint = () => h('div', { class: 'vlc-start' }, h('code', {}, START),
+    h('button', { type: 'button', class: 'btn small', onclick: async () => {
+      try { await navigator.clipboard.writeText(START); ui.toast('Kopiert – im Terminal einfügen'); } catch { ui.toast('Kopieren ging nicht – bitte markieren und kopieren', 3500); }
+    } }, 'Kopieren'), h('small', { class: 'muted' }, 'In einer offenen Claude-Sitzung im Ordner „picker“ reicht /vl-watch. Danach geht es hier von selbst weiter.'));
+
   function paintBar() {
     const p = phase();
     const list = open();
@@ -180,10 +186,10 @@ export function createVLCheck(ui, opts) {
     if (p === 'angefragt') {
       const waiting = watch && ((watch.status === 'wartet' && Date.now() - watch.at < WATCH_FRESH) || (watch.status === 'arbeitet' && Date.now() - watch.at < STUCK));
       parts = [waiting ? h('span', {}, 'Wartet auf Claude …')
-        : h('span', {}, 'Angefragt, aber niemand hört zu. In Claude Code (Ordner „picker“) ', h('code', {}, '/vl-watch'), ' starten.'), link('Abbrechen', cancel)];
+        : h('span', {}, 'Angefragt, aber der Checker läuft noch nicht. Im Terminal starten:'), link('Abbrechen', cancel), waiting ? null : startHint()];
     } else if (p === 'arbeitet') {
       const min = Math.floor((Date.now() - res.at) / 60000);
-      parts = [h('span', {}, `Claude prüft den Mitschrieb${min ? ` seit ${min} min` : ''} … Du kannst weiterschreiben.` + (Date.now() - res.at > STUCK ? ' Das dauert ungewöhnlich lange – läuft die Claude-Sitzung noch?' : '')), link('Abbrechen', cancel)];
+      parts = [h('span', {}, `Claude prüft den Mitschrieb${min ? ` seit ${min} min` : ''} … Du kannst weiterschreiben.` + (Date.now() - res.at > STUCK ? ' Das dauert ungewöhnlich lange – läuft die Claude-Sitzung noch? Sonst neu starten:' : '')), link('Abbrechen', cancel), Date.now() - res.at > STUCK ? startHint() : null];
     } else if (p === 'fehler') {
       parts = [h('span', { class: 'vlc-err' }, 'Claude konnte nicht prüfen: ' + (res.text || 'unbekannter Fehler')), link('Nochmal', start), hide];
     } else if (p === 'fertig') {
@@ -195,7 +201,11 @@ export function createVLCheck(ui, opts) {
       ] : [h('span', {}, res.vorschlaege.length ? 'Alle Vorschläge durchgesehen ✓' : 'Claude hat nichts zu ändern gefunden ✓'), hide];
     }
     bar.hidden = !parts;
-    bar.replaceChildren(...(parts || []));
+    // Solange nur gewartet wird, nicht bei jedem Nachsehen neu zeichnen (sonst ginge eine Markierung im Befehl verloren)
+    const sig = parts && parts.map((x) => x?.textContent ?? '').join('|');
+    if (sig && sig === paintBar.sig) return;
+    paintBar.sig = sig;
+    bar.replaceChildren(...(parts || []).filter(Boolean));
   }
 
   /* ----- Anfrage ----- */
@@ -288,18 +298,18 @@ export function createVLCheck(ui, opts) {
 
   function card(s, stale) {
     const list = ordered();
-    const wantLink = localStorage.getItem(LINK_KEY) !== '0';
     const draft = edits.get(s.id) || {};
     const title = s.art === 'frage' ? h('input', { type: 'text', class: 'vlc-title', value: draft.title ?? s.frage + '?', 'aria-label': 'Frage' }) : null;
     const input = h('textarea', { class: 'vlc-new', rows: '1', 'aria-label': 'Vorschlag (anpassbar)' });
     input.value = draft.value ?? s.neu;
+    // Link in den Mitschrieb nur bei neuem Inhalt; bei Korrekturen reicht er hier in der Karte
+    const linkBox = h('input', { type: 'checkbox', onchange: () => keep() });
+    linkBox.checked = draft.link ?? s.art !== 'korrektur';
     const fit = () => { input.style.height = 'auto'; input.style.height = input.scrollHeight + 2 + 'px'; };
-    const keep = () => { edits.set(s.id, { value: input.value, title: title?.value }); fit(); };
+    const keep = () => { edits.set(s.id, { value: input.value, title: title?.value, link: linkBox.checked }); fit(); };
     input.addEventListener('input', keep);
     title?.addEventListener('input', keep);
     requestAnimationFrame(fit);
-    const linkBox = h('input', { type: 'checkbox', onchange: () => { try { localStorage.setItem(LINK_KEY, linkBox.checked ? '1' : '0'); } catch { /* egal */ } } });
-    linkBox.checked = wantLink;
     const yes = () => accept(s, input.value, title?.value.trim().replace(/\?+$/, '').trim(), s.quellen.length > 0 && linkBox.checked);
     const no = () => decide(s, 'verworfen');
     const el = h('div', { class: 'vlc-card vlc-' + s.art, role: 'group', 'aria-label': LABEL[s.art], onkeydown: (e) => {
@@ -313,8 +323,8 @@ export function createVLCheck(ui, opts) {
     s.alt ? h('div', { class: 'vlc-old' }, s.alt) : null, title, input,
     h('p', { class: 'vlc-why' }, s.grund),
     h('div', { class: 'vlc-src' }, ...s.quellen.map((q) => {
-      const [, label, href] = /^\[(.*)\]\((.*)\)$/.exec(slideLink(q.parts, q.seite, q.wort));
-      return h('button', { type: 'button', class: 'link accent', title: 'Folie daneben öffnen', onclick: () => openSlideLink(href) }, '▥ ' + label);
+      const [, page, href] = /^\[(.*?)\]\((.*)\)$/.exec(slideLink(q.parts, q.seite, q.wort));
+      return h('button', { type: 'button', class: 'link accent', title: 'Folie daneben öffnen', onclick: () => openSlideLink(href) }, `▥ ${page} · ${fileLabel(q.parts.at(-1))}`);
     }), s.wissen ? h('span', { class: 'vlc-know' }, 'Allgemeinwissen – steht nicht in deinen Dateien') : null),
     h('div', { class: 'vlc-row' },
       h('button', { type: 'button', class: 'btn small vlc-yes', disabled: stale, title: 'Alt+Enter', onclick: yes }, '✓ Annehmen'),

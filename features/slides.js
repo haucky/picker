@@ -24,13 +24,17 @@ let run = 0;       // verwirft Ergebnisse überholter Ladevorgänge
 
 /* ---------- Links ---------- */
 
-/** Markdown-Link auf Seite `page` der Datei (Teile unterhalb des ILIAS-Ordners). */
+/** Lesbarer Dateiname für Linktexte. */
+export function fileLabel(name) {
+  const label = stem(name).replace(/[[\]?#*`|<>]/g, '').replace(/[_\s]+/g, ' ').trim();
+  return label.length > LABEL_MAX ? label.slice(0, LABEL_MAX).replace(/\s+\S*$/, '') + ' …' : label;
+}
+
+/** Markdown-Link auf Seite `page` der Datei (Teile unterhalb des ILIAS-Ordners): kurz „Folie 9“, ohne Seite der Dateiname. */
 export function slideLink(parts, page, word = 'Folie') {
-  let label = stem(parts.at(-1)).replace(/[[\]?#*`|<>]/g, '').replace(/[_\s]+/g, ' ').trim();
-  if (label.length > LABEL_MAX) label = label.slice(0, LABEL_MAX).replace(/\s+\S*$/, '') + ' …';
   const href = [SLIDES_ROOT, ...parts].join('/').normalize('NFC');
   const enc = encodeURI(href).replace(/[()#?]/g, (c) => '%' + c.charCodeAt(0).toString(16).toUpperCase());
-  return `[${label}${page ? ` · ${word} ${page}` : ''}](${enc}${page ? '#page=' + page : ''})`;
+  return `[${page ? `${word} ${page}` : fileLabel(parts.at(-1))}](${enc}${page ? '#page=' + page : ''})`;
 }
 
 /** Ziel eines Folien-Links → { parts, page }. */

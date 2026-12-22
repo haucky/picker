@@ -1579,3 +1579,7 @@ body.slides-open .toast { z-index: 27; } /* Meldungen über den Folien */
 .vlc-row .btn.small { min-height: 34px; }
 .vlc-row .vlc-no { border-color: var(--line); color: var(--text-2); }
 .vlc-link { display: flex; align-items: center; gap: 6px; font-size: .82rem; color: var(--muted); }
+.vlc-start { flex: 1 1 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.vlc-start code { padding: 4px 8px; border-radius: 6px; background: var(--surface); user-select: all; overflow-wrap: anywhere; }
+.vlc-start .btn.small { margin-left: 0; }
+.vlc-start small { flex: 1 1 100%; }
