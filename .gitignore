@@ -4,3 +4,5 @@ vendor/tinfoil/node_modules/
 vendor/tinfoil/package-lock.json
 vendor/pele/node_modules/
 vendor/pele/package-lock.json
+vendor/pdfjs/node_modules/
+vendor/pdfjs/package-lock.json

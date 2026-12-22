@@ -1,6 +1,6 @@
 // Einfaches Markdown (Obsidian-Dialekt) → DOM, ohne innerHTML. Überschriften, Listen (verschachtelt, Checkboxen),
 // Zitate/Callouts, Code, ```mermaid-Diagramme (mermaid.js), Tabellen, Trennlinien, fett/kursiv/durchgestrichen/==markiert==, Links, [[Wikilinks]], Bilder.
-import { h } from './dom.js';
+import { h, isSlideLink, openSlideLink } from './dom.js';
 import { splitHighlight } from './highlight.js';
 import { parseSize, splitAlt, sizeImage } from './image.js';
 import { isMermaidFence, mermaidElement } from './mermaid.js';
@@ -237,6 +237,7 @@ function wikilink(raw, ctx) {
 function link(href, label, ctx) {
   if (/^(https?:|mailto:)/i.test(href)) return external(href, inline(label, ctx));
   if (/^[a-z][\w+.-]*:/i.test(href)) return document.createTextNode(label);
+  if (isSlideLink(href)) return h('a', { href: '#', class: 'wikilink', onclick: (e) => { e.preventDefault(); openSlideLink(href); } }, inline(label, ctx));
   return wikilink(decode(href).replace(/\.md$/i, '') + '|' + label, ctx);
 }
 

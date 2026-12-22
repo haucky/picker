@@ -1333,7 +1333,7 @@ body.tb-auto .toast { z-index: 27; }
 .deckmenu { display: flex; flex-direction: column; gap: 10px; padding: 4px 10px 8px; }
 .deckmenu-field { display: flex; flex-direction: column; gap: 4px; font-size: .85rem; color: var(--muted); }
 .deckmenu-field small { font-size: .75rem; }
-.deckmenu-field input, .deckmenu-field select { font: inherit; font-size: 1rem; color: var(--text); background: var(--bg); border: 1px solid var(--line);
+.deckmenu-field input, .deckmenu-field select, .deckmenu-field textarea { font: inherit; font-size: 1rem; color: var(--text); background: var(--bg); border: 1px solid var(--line);
   border-radius: 8px; padding: 6px 8px; min-height: 36px; }
 .deckmenu-field input:focus, .deckmenu-field select:focus { outline: none; border-color: var(--accent); }
 .deckmenu-date { display: flex; gap: 10px; align-items: center; }
@@ -1476,3 +1476,77 @@ html[data-calm] .pop-note.surprise { border-style: dashed; }
 html[data-calm] .pop-note.milestone { border-width: 2px; }
 html[data-calm] .tabs { background: #000; border-color: #1c1c1c; }
 html[data-calm] .card-deck { background: none; border: 1px solid #262626; color: #8a8a8a; }
+
+/* ---------- Folien neben dem Mitschrieb (slides.js): am Computer rechts, am Handy unten ---------- */
+.slides {
+  position: fixed; z-index: 11; left: 0; right: 0; bottom: 0; height: 55dvh; display: flex; flex-direction: column;
+  background: var(--bg); border-top: 1px solid var(--line); padding-bottom: env(safe-area-inset-bottom);
+}
+.slides-grip { display: none; }
+body.slides-open { padding-bottom: 55dvh; }
+@media (min-width: 900px) {
+  .slides { left: auto; top: 0; height: auto; width: var(--slides-w, 50vw); border-top: 0; border-left: 1px solid var(--line); }
+  .slides-grip { display: block; position: absolute; left: -5px; top: 0; bottom: 0; width: 10px; cursor: col-resize; touch-action: none; z-index: 1; }
+  .slides-grip:hover, .slides-grip:active { background: linear-gradient(to right, transparent 4px, var(--accent) 4px, var(--accent) 6px, transparent 6px); }
+  body.slides-open { padding-bottom: 0; padding-right: var(--slides-w, 50vw); }
+  body.slides-open .tabs, body.slides-open .collection-view { right: var(--slides-w, 50vw); }
+  body.slides-open.peek-open .panel { margin-right: auto; } /* das Nebenfenster liegt dann über den Folien */
+  /* Transkript: der freie Rand rechts ist belegt, also neben den Editor */
+  body.slides-open .tx-panel { position: sticky; left: auto; bottom: auto; flex: 0 0 220px; width: auto; height: calc(100dvh - 80px); }
+}
+body.has-taskbar:not(.tb-auto) .slides { bottom: calc(44px + env(safe-area-inset-bottom)); padding-bottom: 0; }
+.slides-bar { display: flex; align-items: center; gap: 4px; padding: 6px 8px 6px 12px; border-bottom: 1px solid var(--line); }
+.slides-bar .icon-btn { min-width: 32px; min-height: 36px; padding: 0 4px; }
+.slides-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .9rem; }
+.slides-nav, .slides-zoom { display: flex; align-items: center; white-space: nowrap; font-size: .85rem; }
+.slides-num { width: 3em; padding: 4px; margin-right: 4px; text-align: right; font: inherit; color: var(--text); background: var(--surface); border: 1px solid var(--line); border-radius: 6px; }
+.slides-insert.btn.small { min-height: 34px; padding: 0 10px; font-size: .82rem; white-space: nowrap; }
+.slides-body { position: relative; flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 8px 12px; outline: none; }
+.slides-msg { padding: 16px 4px; color: var(--muted); }
+.slides-err { color: var(--red); overflow-wrap: anywhere; }
+.slides-tree { margin: 16px 0 4px; font-size: .85rem; color: var(--muted); }
+.slides-list summary { padding: 8px 4px; cursor: pointer; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.slides-list details > :not(summary) { margin-left: 16px; width: calc(100% - 16px); }
+.slides-file { display: flex; align-items: baseline; gap: 10px; width: 100%; padding: 9px 4px; border: 0; border-bottom: 1px solid var(--line); background: transparent; text-align: left; overflow-wrap: anywhere; }
+.slides-file:not(:disabled):hover { background: var(--surface); }
+.slides-file:disabled { opacity: .45; cursor: default; }
+.slides-file > span:last-child { min-width: 0; }
+.slides-file small { display: block; color: var(--muted); font-size: .75rem; }
+.slides-ext { flex: 0 0 2.6em; color: var(--muted); font-size: .7rem; text-transform: uppercase; }
+.slides-media { display: block; width: 100%; }
+.slides-page { position: relative; width: 100%; margin-bottom: 10px; background: #fff; overflow: hidden; box-shadow: 0 1px 4px rgba(0, 0, 0, .3); }
+.slides-page canvas { display: block; width: 100%; height: 100%; }
+.slides-page.flash { animation: slides-flash 1.2s ease-out; }
+@keyframes slides-flash { from { outline: 4px solid var(--accent); } to { outline: 4px solid transparent; } }
+@media (max-width: 899px) { .slides-zoom { display: none; } }
+/* Textebene von pdf.js (gekürzt aus pdf_viewer.css): unsichtbar über der Folie, nur zum Markieren */
+.slides .textLayer {
+  position: absolute; inset: 0; overflow: clip; line-height: 1; text-align: initial; transform-origin: 0 0; text-size-adjust: none;
+  --min-font-size: 1; --text-scale-factor: calc(var(--total-scale-factor) * var(--min-font-size)); --min-font-size-inv: calc(1 / var(--min-font-size));
+}
+.slides .textLayer :is(span, br) { color: transparent; position: absolute; white-space: pre; cursor: text; transform-origin: 0% 0%; }
+.slides .textLayer > :not(.markedContent), .slides .textLayer .markedContent span:not(.markedContent) {
+  --font-height: 0; --scale-x: 1; --rotate: 0deg;
+  font-size: calc(var(--text-scale-factor) * var(--font-height));
+  transform: rotate(var(--rotate)) scaleX(var(--scale-x)) scale(var(--min-font-size-inv));
+}
+.slides .textLayer .markedContent { display: contents; }
+.slides .textLayer ::selection { background: rgba(38, 139, 210, .35); color: transparent; }
+@media print { .slides { display: none; } body.slides-open { padding: 0; } }
+body.slides-open .toast { z-index: 27; } /* Meldungen über den Folien */
+@media (max-width: 899px) { .slides-bar:has(.slides-nav) .slides-title { visibility: hidden; } } /* kein Platz neben den Knöpfen */
+/* Dateien einer VL zuordnen (slidefiles.js): ziehen, Fach-Übersicht */
+.slides-row, .files-row { display: flex; align-items: center; border-bottom: 1px solid var(--line); }
+.slides-row .slides-file, .files-row .slides-file { flex: 1; min-width: 0; border-bottom: 0; }
+.slides-row > .icon-btn { flex: none; color: var(--muted); min-width: 36px; }
+.study-edit.drop-file { outline: 2px dashed var(--accent); outline-offset: 4px; border-radius: 8px; }
+.study-files { padding-bottom: 16px; }
+.files-sec > summary { padding: 10px 4px; cursor: pointer; border-bottom: 1px solid var(--line); }
+.files-sec > summary small { margin-left: 8px; color: var(--muted); }
+.files-dir { display: flex; align-items: center; gap: 10px; padding-top: 10px; font-size: .85rem; color: var(--muted); }
+.files-dir > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.files-act { flex: none; font-size: .8rem; }
+.files-row input[type=checkbox] { flex: none; width: 18px; height: 18px; margin: 0 6px 0 4px; accent-color: var(--accent); }
+.files-bar { position: sticky; top: 0; z-index: 2; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 4px; background: var(--bg); border-bottom: 1px solid var(--accent); }
+.files-menu { max-height: min(420px, calc(100dvh - 16px)); overflow-y: auto; }
+.files-date input { flex: 1; min-width: 0; font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 4px 6px; }

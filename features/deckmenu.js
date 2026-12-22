@@ -1,8 +1,8 @@
 // Rechtsklick (bzw. lang drücken) auf einen Stapel in Review oder Study: Parameter des Stapels in Review.md ändern –
-// neue Karten pro Tag, Reihenfolge, Ziel-Erinnerung, Klausurdatum und „Am Klausurtag %“. Leer = Standard aus der
+// neue Karten pro Tag, Reihenfolge, Ziel-Erinnerung, Klausurdatum, „Am Klausurtag %“ und Folien-Ordner. Leer = Standard aus der
 // Review-Übersicht. Name und Tag bleiben in Review.md (Link „Review.md bearbeiten“).
 import { h, popMenu, closeMenu } from './dom.js';
-import { CONFIG_PATH, setDeckOptions, reviewSettings, parseRetention, dayToIso, today } from './srs.js';
+import { CONFIG_PATH, setDeckOptions, setDeckSlides, reviewSettings, parseRetention, dayToIso, today } from './srs.js';
 
 const pctText = (x) => (x == null ? '' : String(Math.round(x * 1000) / 10));
 
@@ -21,6 +21,8 @@ export function openDeckMenu(ui, deck, rect) {
   const ret = h('input', { type: 'number', min: '70', max: '99', step: '1', inputmode: 'decimal', value: pctText(deck.retention), placeholder: pctText(st.retention) });
   const exam = h('input', { type: 'date', value: deck.exam != null ? dayToIso(deck.exam) : '' });
   const examRet = h('input', { type: 'number', min: '70', max: '99', step: '1', inputmode: 'decimal', value: pctText(deck.examRetention), placeholder: pctText(st.examRetention) });
+  const slides = h('textarea', { rows: '2', spellcheck: 'false', placeholder: '/Users/…/ILIAS/…' });
+  slides.value = deck.slides.join('\n');
   const clearExam = h('button', { type: 'button', class: 'link', onclick: () => { exam.value = ''; } }, 'keine Klausur');
   const msg = h('div', { class: 'card-rename-msg', hidden: true });
 
@@ -42,7 +44,7 @@ export function openDeckMenu(ui, deck, rect) {
       'exam-retention': er ? String(parseRetention(er)) : null,
     };
     try {
-      await core.update(CONFIG_PATH, (text) => setDeckOptions(text, deck.name, opts));
+      await core.update(CONFIG_PATH, (text) => setDeckSlides(setDeckOptions(text, deck.name, opts), deck.name, slides.value.split('\n')));
     } catch (e) {
       return err('Speichern fehlgeschlagen: ' + e.message);
     }
@@ -62,6 +64,7 @@ export function openDeckMenu(ui, deck, rect) {
         field('Ziel-Erinnerung %', ret, 'leer = Standard'),
         field('Klausur', h('div', { class: 'deckmenu-date' }, exam, clearExam)),
         field('Am Klausurtag %', examRet, 'so sicher soll jede Karte am Klausurtag sitzen'),
+        field('Folien-Ordner', slides, 'ganzer Pfad, einer pro Zeile'),
         msg),
       h('div', { class: 'qmenu-row' },
         h('button', { type: 'button', class: 'qmenu-item', onclick: () => { closeMenu(); ui.openNote(CONFIG_PATH); } }, 'Review.md bearbeiten'),

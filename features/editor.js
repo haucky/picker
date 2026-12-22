@@ -14,7 +14,7 @@ import { sentenceAround } from './aicorrect.js';
 import { HIGHLIGHT_COLORS, HIGHLIGHT_EMOJI_RE, splitHighlight } from './highlight.js';
 import { isMermaidFence, mermaidElement } from './mermaid.js';
 import { smartTypography } from './typography.js';
-import { h, popMenu, closeMenu, FINDER_KEY } from './dom.js';
+import { h, popMenu, closeMenu, FINDER_KEY, openSlideLink } from './dom.js';
 
 const IMAGE_EXT = /\.(png|jpe?g|gif|webp|svg|bmp|avif)$/i;
 const WIKI_RE = /(!?)\[\[([^\]\n]+?)\]\]/g;
@@ -230,7 +230,7 @@ class HrWidget extends WidgetType {
 function openHref(href, openLink) {
   if (/^[a-z][a-z0-9+.-]*:/i.test(href) || /^www\./i.test(href)) {
     window.open(/^www\./i.test(href) ? 'https://' + href : href, '_blank', 'noopener');
-  } else if (href) {
+  } else if (href && !openSlideLink(href)) {
     try { openLink?.(decodeURI(href)); } catch { openLink?.(href); }
   }
 }

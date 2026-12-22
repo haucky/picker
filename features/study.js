@@ -9,12 +9,14 @@ import { printVL, exportName, withoutTodos } from './export.js';
 import { openDiagramDialog, openTimelineDialog, isTimelineTitle } from './aidiagram.js';
 import { keepBackup, getBackup, dropBackup, backupTime, createSteps } from './backup.js';
 import { bindDeckMenu } from './deckmenu.js';
+import { setSlidesContext, toggleSlides, refreshSlideList, openSlideFile } from './slides.js';
+import { acceptFiles, createFilesPanel } from './slidefiles.js';
 import {
   CONFIG_PATH, parseDecks, inDeck, isConfig, today, dayToGerman, reviewState, nextReviewState, countStates, setVLTitle,
   srState, resetLearning, addDeck, tagFromName, isKeep, dayToIso, isoToDay,
 } from './srs.js';
 import {
-  todos, todoItems, todoText, groupByDay, dayOfNote, PRIO_LABEL, buildDoc, parseDoc, planSave, roundtripIssues, baseTags, parseQuestion,
+  todos, todoItems, todoText, groupByDay, dayOfNote, PRIO_LABEL, buildDoc, parseDoc, planSave, roundtripIssues, baseTags, parseQuestion, parseDayLine,
   applyMerge,
 } from './studydoc.js';
 
@@ -30,6 +32,7 @@ const SAVE_TIMEOUT = 30000; // ms je Dateizugriff beim Speichern
 
 let ui, core, root;
 let listEl, editEl, listView;
+let filesPanel;          // Dateien ohne VL unter der VL-Liste eines Fachs
 let deckIndex = null;   // geöffneter Stapel (Index in decks())
 let ed = null;          // offener VL-Editor, siehe openVL()
 let busy = false;
@@ -144,6 +147,7 @@ function renderList() {
   const notes = core.list();
   if (deckIndex != null && !ds[deckIndex]) deckIndex = null;
   if (deckIndex != null) { renderDeck(ds[deckIndex], notes); return; }
+  filesPanel.hide();
 
   const children = [h('header', { class: 'bar' }, h('h1', {}, 'Study'))];
   if (!core.notes.size) {
@@ -289,6 +293,7 @@ function renderDeck(deck, notes) {
         h('div', { class: 'deck-sub' }, plural(g.notes.length, 'Frage', 'Fragen'))),
       h('div', { class: 'deck-counts' }, todoBadge(countTodos(g.notes)), stateBar(deck, g.notes)))))));
   listView.show(children);
+  if (filter) filesPanel.hide(); else filesPanel.update(deck, groups.map((g) => g.day));
 }
 
 /**
@@ -432,6 +437,7 @@ async function openVL(deck, day, focus, btn) {
   history.pushState({ study: 'edit' }, '');
   document.body.classList.add('study-editing');
   listEl.hidden = true;
+  filesPanel.hide();
   editEl.hidden = false;
   renderEditor(restore ? draft.text : base);
   if (restore) {
@@ -496,6 +502,8 @@ function renderEditor(text) {
     title: 'Review-Modus: VL grob wiederholen – alles verschwommen, Tab deckt Frage, dann Antwort auf (Shift+Tab zurück, Esc beendet)' }, '◐ Review');
   const vlAi = h('button', { type: 'button', class: 'icon-btn vl-ai', 'aria-label': 'KI für die ganze VL', title: 'KI für die ganze VL',
     onclick: (e) => openVLMenu(e.currentTarget.getBoundingClientRect()) }, '✦');
+  const slides = h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Folien', title: 'Folien neben dem Mitschrieb (auf/zu)', onclick: toggleSlides }, '▥');
+  setSlidesContext({ deck: ed.deck, day: ed.day, insert: insertSlideLink });
   ed.issuesBox = createIssues(jumpToLine);
   const host = h('div', { class: 'md-editor', 'aria-label': 'Fragen und Inhalte' });
   const tx = attachLecture(ui, { deck: ed.deck.name, day: ed.day }); // Live-Transkript (nur Computer mit WebGPU)
@@ -504,7 +512,7 @@ function renderEditor(text) {
   const parts = [
     h('header', { class: 'bar' },
       h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Zurück', onclick: leave }, '←'),
-      title, ed.rvBtn, vlAi, pdf, ed.save, ...tx.controls),
+      title, ed.rvBtn, slides, vlAi, pdf, ed.save, ...tx.controls),
     h('p', { class: 'path' }, ...info),
   ];
   if (ed.issues.length) {
@@ -532,8 +540,27 @@ function renderEditor(text) {
     menuExtra: transcriptMenu, // Rechtsklick auf eine Frage: Stelle im Transkript
   });
   // in den Text klicken = schreiben wollen: Review-Modus aus
-  host.addEventListener('focusin', () => { if (ed?.review) setReview(false); });
+  host.addEventListener('focusin', () => { if (ed) ed.cursorSet = true; if (ed?.review) setReview(false); });
   update();
+}
+
+/**
+ * Link zu einer Folie an der Cursor-Position einfügen; steht der Cursor auf einer Frage- oder Datumszeile, als neuer
+ * Punkt darunter. false, wenn der Cursor noch nie im Text war (dann kopiert slides.js den Link nur).
+ */
+function insertSlideLink(link) {
+  if (!ed?.cm || !ed.cursorSet) return false;
+  const { view } = ed.cm;
+  const pos = view.state.selection.main.head;
+  const line = view.state.doc.lineAt(pos);
+  const own = parseQuestion(line.text) || parseDayLine(line.text);
+  const at = own ? line.to : pos;
+  const before = line.text.slice(0, pos - line.from);
+  // Leerzeichen am Ende: Cursor steht dann hinter dem Link, sonst zeigt der Editor die ganze URL
+  const insert = (own ? '\n- ' : before && !/\s$/.test(before) ? ' ' : '') + link + ' ';
+  view.dispatch({ changes: { from: at, insert }, selection: { anchor: at + insert.length }, scrollIntoView: true, userEvent: 'input' });
+  if (ui.desktop) view.focus(); // am Handy nicht: die Tastatur würde die Folie verdecken
+  return true;
 }
 
 /** Hinweis auf einen verworfenen Entwurf dieser VL (siehe closeEditor) mit „Wiederherstellen“; null, wenn keiner da. */
@@ -747,6 +774,7 @@ function closeEditor({ discard = false } = {}) {
   ed.conflicts.destroy();
   ed.cm?.destroy();
   detachLecture();
+  setSlidesContext(null);
   ed = null;
   document.body.classList.remove('study-editing');
   editEl.hidden = true;
@@ -1159,7 +1187,10 @@ export default {
     editEl = h('div', { class: 'study-edit', hidden: true });
     // nicht neu zeichnen, während eine VL geöffnet wird oder im Titel-Feld getippt wird
     listView = stableView(listEl, { hold: () => busy || (document.activeElement?.tagName === 'INPUT' && listEl.contains(document.activeElement)) });
-    root.append(listEl, editEl);
+    const filesEl = h('div', { class: 'study-files', hidden: true });
+    filesPanel = createFilesPanel(filesEl, openSlideFile);
+    root.append(listEl, filesEl, editEl);
+    acceptFiles(editEl, () => ed && { deck: ed.deck, day: ed.day }, refreshSlideList); // Datei hineinziehen = der VL zuordnen
 
     // Zurück-Geste: Editor → Stapel → Übersicht
     window.addEventListener('popstate', () => {

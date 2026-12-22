@@ -11,6 +11,7 @@ import { createSpell } from './features/spell.js';
 import { aiCorrect } from './features/aicorrect.js';
 import { createPrompts } from './features/prompts.js';
 import { createTagIndex } from './features/tags.js';
+import { installSlides } from './features/slides.js';
 import { installFinder } from './features/finder.js';
 
 // Neue Feature-Module hier eintragen: { id, title, mount(root, ui), show?(), hide?() }
@@ -280,6 +281,7 @@ async function init() {
     a?.blur?.();
   });
 
+  installSlides(ui); // Folien neben dem Mitschrieb
   installFinder(ui); // Suchen (⌥ Space) mit Fenstern und Taskleiste
   const known = await core.init();
   buildTabs();

@@ -65,6 +65,18 @@ export function stableView(el, { hold = () => false } = {}) {
   };
 }
 
+/** Ordner mit den Folien (siehe slides.js); Links auf Folien beginnen mit „ILIAS/“. */
+export const SLIDES_ROOT = 'ILIAS';
+export const SLIDE_EVENT = 'open-slide';
+
+/** Ist `href` ein Link auf eine Folie? Dann dort öffnen (slides.js hört auf das Ereignis) und true zurückgeben. */
+export function openSlideLink(href) {
+  if (!isSlideLink(href)) return false;
+  document.dispatchEvent(new CustomEvent(SLIDE_EVENT, { detail: href }));
+  return true;
+}
+export const isSlideLink = (href) => href.startsWith(SLIDES_ROOT + '/');
+
 /** Kurzbefehl für „Suchen …“ (finder.js), wie er auf diesem Gerät heißt. */
 export const FINDER_KEY = /Mac|iPhone|iPad/.test(navigator.userAgentData?.platform || navigator.platform || navigator.userAgent)
   ? '⌥ Space' : 'Alt+Space';

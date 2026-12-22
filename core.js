@@ -2,6 +2,7 @@
 // Feature-Module greifen nur über dieses Modul auf Dateien zu.
 
 const HIDDEN_DIRS = new Set(['.obsidian', '.trash', '.git', '.picker']);
+const SLIDES_DIR = 'ILIAS'; // Folien (oberste Ebene, siehe slidefiles.js): keine Notizen, beim Abgleich überspringen
 const READ_CONCURRENCY = 16;
 const CHANGE_LOG_DIR = '.picker';
 const CHANGE_LOG_FILE = 'changes.log';
@@ -19,7 +20,7 @@ const DATE_TAG_RE = /^date\/(\d{4})[/-](\d{1,2})(?:[/-](\d{1,2}))?$/;
 
 /** .md-Datei außerhalb ausgeblendeter Ordner? */
 export function isNotePath(path) {
-  return path.toLowerCase().endsWith('.md') && !path.split('/').slice(0, -1).some((d) => HIDDEN_DIRS.has(d));
+  return path.toLowerCase().endsWith('.md') && !path.startsWith(SLIDES_DIR + '/') && !path.split('/').slice(0, -1).some((d) => HIDDEN_DIRS.has(d));
 }
 
 /** Alle Tags einer Notiz ohne führendes '#', in Originalschreibweise, ohne Duplikate. */
@@ -745,7 +746,7 @@ async function listFiles(dir, prefix, out, all = false) {
   for await (const [name, handle] of dir.entries()) {
     const path = prefix ? `${prefix}/${name}` : name;
     if (handle.kind === 'directory') {
-      if (!HIDDEN_DIRS.has(name)) subdirs.push(listFiles(handle, path, out, all));
+      if (!HIDDEN_DIRS.has(name) && path !== SLIDES_DIR) subdirs.push(listFiles(handle, path, out, all));
     } else if (all || name.toLowerCase().endsWith('.md')) {
       out.push({ path, name, handle });
     }

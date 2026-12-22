@@ -1,0 +1,7 @@
+{
+  "private": true,
+  "description": "Nur zum Holen von pdf.js (./build.sh). Die App selbst braucht kein npm.",
+  "dependencies": {
+    "pdfjs-dist": "6.5.438"
+  }
+}

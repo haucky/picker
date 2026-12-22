@@ -339,15 +339,18 @@ export function markDone(text, iv, day) {
  * Optional `- new: 10`: neue Karten pro Tag in diesem Stapel (sonst `new-per-day` aus der Frontmatter, Standard 5);
  * `- retention: 0.9`: Ziel-Erinnerung (sonst `retention`, Standard 0.95); `- exam: JJJJ-MM-TT`: Klausur,
  * `- exam-retention: 0.95`: so sicher soll jede Karte am Klausurtag sitzen (sonst `exam-retention`, Standard 0.95);
+ * `- folien: /absoluter/Pfad/ILIAS/…`: Ordner mit den Folien (mehrere Zeilen möglich, siehe slides.js);
+ * `- datei: JJJJ-MM-TT Pfad`: Datei daraus, die zu dieser VL gehört; `- ohne-vl: Pfad`: Datei bzw. Ordner („…/“), die keine
+ * VL braucht (siehe slidefiles.js);
  * `- order: random | date-asc | date-desc`: Reihenfolge neuer Karten (ohne Angabe: date-asc, älteste VL zuerst).
- * Gibt [{ name, tag (Originalschreibweise), titles: Map Tag → VL-Titel, newPerDay?, order? }] zurück (nur Stapel mit Tag).
+ * Gibt [{ name, tag (Originalschreibweise), titles: Map Tag → VL-Titel, slides: [Pfad], files: [{ day, path }], noVL: [Pfad], newPerDay?, order? }] zurück (nur Stapel mit Tag).
  */
 export function parseDecks(text) {
   const decks = [];
   let cur = null;
   for (const line of splitFrontmatter(text).body.split(/\r?\n/)) {
     const hm = /^#{1,6}\s+(.+?)\s*#*\s*$/.exec(line);
-    if (hm) { cur = { name: hm[1], tag: null, titles: new Map() }; decks.push(cur); continue; }
+    if (hm) { cur = { name: hm[1], tag: null, titles: new Map(), slides: [], files: [], noVL: [] }; decks.push(cur); continue; }
     if (!cur) continue;
     const km = /^\s*(?:[-*+]\s+)?tags?\s*:\s*(.*)$/i.exec(line);
     if (km) { cur.tag ??= parseTags(' ' + km[1])[0] || null; continue; }
@@ -357,6 +360,12 @@ export function parseDecks(text) {
     if (rm && parseRetention(rm[2]) != null) { cur[rm[1].toLowerCase() === 'retention' ? 'retention' : 'examRetention'] = parseRetention(rm[2]); continue; }
     const xm = /^\s*(?:[-*+]\s+)?exam\s*:\s*(\d{4}-\d{2}-\d{2})\s*$/i.exec(line);
     if (xm && isoToDay(xm[1]) != null) { cur.exam = isoToDay(xm[1]); continue; }
+    const fm = SLIDES_LINE_RE.exec(line);
+    if (fm) { cur.slides.push(fm[1]); continue; }
+    const dm = FILE_LINE_RE.exec(line);
+    if (dm) { if (isoToDay(dm[1]) != null) cur.files.push({ day: isoToDay(dm[1]), path: dm[2].normalize('NFC') }); continue; }
+    const wm = NO_VL_LINE_RE.exec(line);
+    if (wm) { cur.noVL.push(wm[1].normalize('NFC')); continue; }
     const om = /^\s*(?:[-*+]\s+)?order\s*:\s*(random|date-asc|date-desc)\s*$/i.exec(line);
     if (om) { cur.order = om[1].toLowerCase(); continue; }
     const vm = VL_LINE_RE.exec(line);
@@ -409,6 +418,56 @@ export function setDeckOptions(text, deckName, opts) {
     lines.splice(at, 0, line);
   }
   return lines.join(nl);
+}
+
+/** Zeilen des Abschnitts `deckName` in Review.md mit `fn(zeilen)` ersetzen. */
+function editSection(text, deckName, fn) {
+  const nl = text.includes('\r\n') ? '\r\n' : '\n';
+  const lines = text.split(/\r?\n/);
+  const start = lines.findIndex((l) => { const m = /^#{1,6}\s+(.+?)\s*#*\s*$/.exec(l); return m && m[1] === deckName; });
+  if (start < 0) throw new Error(`Stapel „${deckName}“ nicht in ${CONFIG_PATH}`);
+  let end = lines.findIndex((l, i) => i > start && /^#{1,6}\s/.test(l));
+  if (end < 0) end = lines.length;
+  lines.splice(start + 1, end - start - 1, ...fn(lines.slice(start + 1, end)));
+  return lines.join(nl);
+}
+
+const isDeckOption = (l) => /^\s*(?:[-*+]\s+)?tags?\s*:/i.test(l) || SLIDES_LINE_RE.test(l) || Object.values(DECK_OPTION_RE).some((r) => r.test(l));
+
+/** Folien-Ordner des Stapels `deckName` in Review.md setzen (ein Pfad je Zeile, leer = keiner): ersetzt alle `- folien:`-Zeilen. */
+export function setDeckSlides(text, deckName, paths) {
+  return editSection(text, deckName, (lines) => {
+    const section = lines.filter((l) => !SLIDES_LINE_RE.test(l));
+    // hinter die letzte tag:/Options-Zeile, vor die vl:-Zeilen
+    section.splice(section.findLastIndex(isDeckOption) + 1, 0, ...paths.map((p) => p.trim()).filter(Boolean).map((p) => `- folien: ${p}`));
+    return section;
+  });
+}
+
+const samePath = (a, b) => a.normalize('NFC') === b.normalize('NFC');
+
+/**
+ * Dateien (Pfade ab Folien-Ordner) in Review.md zuordnen: `change` = { assign: Tag } → `- datei: JJJJ-MM-TT Pfad`,
+ * { unassign: Tag } → Zeile weg, { noVL: true | false } → `- ohne-vl: Pfad` setzen bzw. entfernen (Ordner enden mit „/“).
+ */
+export function setDeckFiles(text, deckName, paths, change) {
+  return editSection(text, deckName, (lines) => {
+    let out = lines;
+    for (const path of paths.map((p) => p.normalize('NFC'))) {
+      const isFile = (l, day) => { const m = FILE_LINE_RE.exec(l); return !!m && isoToDay(m[1]) === day && samePath(m[2], path); };
+      const isNoVL = (l) => { const m = NO_VL_LINE_RE.exec(l); return !!m && samePath(m[1], path); };
+      if (change.unassign != null) { out = out.filter((l) => !isFile(l, change.unassign)); continue; }
+      out = out.filter((l) => !isNoVL(l)); // „braucht keine VL“ und eine Zuordnung schließen sich aus
+      let line = null;
+      if (change.assign != null) { if (!out.some((l) => isFile(l, change.assign))) line = `- datei: ${dayToIso(change.assign)} ${path}`; }
+      else if (change.noVL) line = `- ohne-vl: ${path}`;
+      if (!line) continue;
+      const vl = change.assign == null ? -1 : out.findLastIndex((l) => (VL_LINE_RE.exec(l) || FILE_LINE_RE.exec(l))?.[1] === dayToIso(change.assign));
+      const last = out.findLastIndex((l) => isDeckOption(l) || VL_LINE_RE.test(l) || FILE_LINE_RE.test(l) || NO_VL_LINE_RE.test(l));
+      out.splice((vl >= 0 ? vl : last) + 1, 0, line); // direkt unter die VL, sonst ans Ende der Angaben
+    }
+    return out;
+  });
 }
 
 /** Neues Fach (Stapel) ans Ende von Review.md: `## Name` und `- tag: #tag`. */
@@ -467,6 +526,9 @@ export function setReviewSetting(text, key, value) {
   return setFrontmatterFields(text, { 'start-ease': null, [OLD_KEYS[key]]: null, [SETTING_KEYS[key]]: v });
 }
 
+const SLIDES_LINE_RE = /^\s*(?:[-*+]\s+)?folien\s*:\s*(\S.*?)\s*$/i;
+const FILE_LINE_RE = /^\s*(?:[-*+]\s+)?datei\s*:\s*(\d{4}-\d{2}-\d{2})\s+(\S.*?)\s*$/i;
+const NO_VL_LINE_RE = /^\s*(?:[-*+]\s+)?ohne-vl\s*:\s*(\S.*?)\s*$/i;
 const VL_LINE_RE = /^\s*(?:[-*+]\s+)?vl\s*:\s*(\d{4}-\d{2}-\d{2})\s+(.*)$/i;
 
 /**
