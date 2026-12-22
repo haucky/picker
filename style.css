@@ -1552,3 +1552,30 @@ body.slides-open .toast { z-index: 27; } /* Meldungen über den Folien */
 .files-date input { flex: 1; min-width: 0; font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 4px 6px; }
 .files-dir { flex-wrap: wrap; }
 .files-dir > span { flex: 1 1 160px; }
+
+/* ---------- Mitschrieb prüfen (vlcheck.js): Leiste, Markierung im Text, Karten ---------- */
+.vlc-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; padding: 6px 12px; border: 1px solid var(--violet); border-radius: 10px; font-size: .88rem; }
+.vlc-bar .btn.small { min-height: 32px; margin-left: auto; }
+.vlc-bar .link { min-height: 32px; }
+.vlc-err { color: var(--red); }
+.md-editor .vlc-mark { text-decoration: underline dotted var(--violet) 2px; text-underline-offset: 3px; }
+.md-editor .vlc-mark.on { background: var(--mark); }
+.vlc-chip { margin-left: 8px; padding: 0 7px; border: 1px solid var(--violet); border-radius: 9px; background: transparent; color: var(--violet); font: 600 .72rem/1.5 system-ui, -apple-system, sans-serif; cursor: pointer; }
+.vlc-line { padding: 6px 0 0; }
+.vlc-line .vlc-chip { margin-left: 0; padding: 4px 10px; font-size: .85rem; text-align: left; }
+.vlc-card { margin: 6px 0; padding: 8px 12px 10px; border: 1px solid var(--violet); border-left-width: 4px; border-radius: 10px; background: var(--surface); font: .92rem/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: var(--text); white-space: normal; }
+.vlc-card.vlc-korrektur { border-color: var(--orange); }
+.vlc-head { display: flex; align-items: center; gap: 10px; font-size: .82rem; }
+.vlc-head .icon-btn { margin-left: auto; min-width: 28px; min-height: 28px; }
+.vlc-old { margin: 2px 0 6px; color: var(--muted); text-decoration: line-through; white-space: pre-wrap; overflow-wrap: anywhere; }
+.vlc-title, .vlc-new { display: block; width: 100%; font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; margin: 4px 0; resize: none; overflow: hidden; }
+.vlc-title { font-weight: 600; color: var(--accent); }
+.vlc-title:focus, .vlc-new:focus { outline: none; border-color: var(--accent); }
+.vlc-why { margin: 6px 0; color: var(--text-2); }
+.vlc-src { display: flex; flex-wrap: wrap; gap: 0 14px; }
+.vlc-src .link { min-height: 28px; text-align: left; font-size: .85rem; }
+.vlc-know { font-size: .82rem; color: var(--orange); }
+.vlc-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-top: 6px; }
+.vlc-row .btn.small { min-height: 34px; }
+.vlc-row .vlc-no { border-color: var(--line); color: var(--text-2); }
+.vlc-link { display: flex; align-items: center; gap: 6px; font-size: .82rem; color: var(--muted); }

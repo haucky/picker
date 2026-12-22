@@ -1,0 +1,204 @@
+#!/usr/bin/env node
+// Claude-Seite der VL-Prüfung (Befehl /vl-watch, PWA-Seite: features/vlcheck.js). Beide sprechen nur über Dateien in
+// <Vault>/.picker/ki/: anfrage-<key>.json schreibt die PWA, antwort-<key>.json und watch.json dieses Skript.
+//   warten [vault]            wartet auf eine Anfrage, legt sie in .vl-ki/<key>/ ab (auftrag.md, quellen/) und endet
+//   bild <key> <nr> <seite>   eine Seite der Quelle <nr> als PNG (für Folien, die vor allem aus Bildern bestehen)
+//   fertig <key>              prüft .vl-ki/<key>/vorschlaege.json und schickt sie an die PWA
+//   fehler <key> <text>       meldet der PWA, dass es nicht geklappt hat
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const WORK = path.join(HERE, '..', '.vl-ki');
+const MAX = { ergaenzung: 5, frage: 8 };
+const ARTEN = ['korrektur', 'ergaenzung', 'frage'];
+const [cmd, ...args] = process.argv.slice(2);
+
+const die = (msg) => { console.error(msg); process.exit(1); };
+const readJSON = (f) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return null; } };
+function writeJSON(f, data) { // über einen Zwischennamen: die PWA liest nie eine halbe Datei
+  fs.mkdirSync(path.dirname(f), { recursive: true });
+  fs.writeFileSync(f + '.tmp', JSON.stringify(data, null, 1));
+  fs.renameSync(f + '.tmp', f);
+}
+
+/** Vault: Argument, sonst der (offene) Obsidian-Vault mit einer Review.md. */
+function findVault(arg) {
+  if (arg) return path.resolve(arg.replace(/^~/, os.homedir()));
+  const cfg = readJSON(path.join(os.homedir(), 'Library/Application Support/obsidian/obsidian.json'));
+  const all = Object.values(cfg?.vaults || {}).sort((a, b) => !!b.open - !!a.open).map((v) => v.path);
+  return all.find((p) => fs.existsSync(path.join(p, 'Review.md'))) || die('Kein Vault mit Review.md gefunden – Pfad angeben: warten <vault>');
+}
+
+const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+
+function job(key) {
+  if (!key || !/^[\p{L}\p{N}_-]+$/u.test(key)) die('Schlüssel der VL fehlt oder ist ungültig');
+  const dir = path.join(WORK, key);
+  const meta = readJSON(path.join(dir, 'meta.json')) || die(`Kein Auftrag „${key}“`);
+  return { dir, meta, ki: path.join(meta.vault, '.picker/ki') };
+}
+
+const pdf = (...a) => execFileSync('osascript', ['-l', 'JavaScript', path.join(HERE, 'pdf-lesen.js'), ...a.map(String)], { encoding: 'utf8', maxBuffer: 1 << 28 });
+
+/* ---------- warten ---------- */
+
+function openRequest(ki) {
+  const names = fs.existsSync(ki) ? fs.readdirSync(ki).filter((n) => /^anfrage-[\p{L}\p{N}_-]+\.json$/u.test(n.normalize('NFC'))) : [];
+  return names.map((n) => ({ key: n.normalize('NFC').slice(8, -5), req: readJSON(path.join(ki, n)) }))
+    .filter(({ key, req }) => {
+      if (!req?.id) return false;
+      const res = readJSON(path.join(ki, `antwort-${key}.json`));
+      return res?.id !== req.id || res.status === 'arbeitet'; // „arbeitet“ von einer beendeten Sitzung: noch einmal
+    })
+    .sort((a, b) => a.req.at - b.req.at)[0];
+}
+
+function prepare(vault, ki, { key, req }) {
+  const dir = path.join(WORK, key);
+  fs.rmSync(dir, { recursive: true, force: true });
+  fs.mkdirSync(path.join(dir, 'quellen'), { recursive: true });
+  // Folien erkennt die PWA nur am Namen; „5. Termin.pdf“ verrät erst das Querformat
+  const root = fs.realpathSync(path.join(vault, 'ILIAS'));
+  const quellen = [];
+  const probleme = [];
+  for (const d of req.dateien || []) {
+    try {
+      const file = fs.realpathSync(path.join(root, ...d.parts));
+      if (!file.startsWith(root + path.sep)) throw new Error('liegt nicht im ILIAS-Ordner');
+      const text = pdf('text', file);
+      const nr = quellen.length + 1;
+      const ziel = path.join(dir, 'quellen', `${String(nr).padStart(2, '0')}.txt`);
+      fs.writeFileSync(ziel, text);
+      const worte = [...text.matchAll(/^=== Seite \d+ \((Folie|S\.)\)$/gm)].map((m) => m[1]);
+      quellen.push({ nr, parts: d.parts, folien: !!d.folien || worte[0] === 'Folie', file, worte, zeichen: text.length });
+    } catch (err) {
+      probleme.push(`${d.parts.at(-1)}: ${String(err.message).split('\n').at(-1)}`);
+    }
+  }
+  writeJSON(path.join(dir, 'meta.json'), { vault, key, req, quellen });
+  const rel = path.relative(process.cwd(), dir) || '.';
+  fs.writeFileSync(path.join(dir, 'auftrag.md'), [
+    `# VL-Prüfung: ${req.deck}, ${req.tag}${req.titel ? ' – ' + req.titel : ''}`, '',
+    '## Quellen', ...(quellen.length ? quellen.map((q) => `- Quelle ${q.nr} (${q.folien ? 'FOLIEN' : 'Literatur'}, ${q.worte.length} Seiten, ${q.zeichen} Zeichen${q.zeichen < q.worte.length * 60 ? ', KAUM TEXT → Seiten als Bild ansehen' : ''}): ${q.parts.at(-1)} → ${rel}/quellen/${String(q.nr).padStart(2, '0')}.txt`) : ['- keine Dateien zugeordnet: nur Allgemeinwissen, alles mit "wissen": true']),
+    ...probleme.map((p) => `- NICHT LESBAR: ${p}`), '',
+    '## Schon verworfen (nicht noch einmal vorschlagen, auch nicht sinngemäß)', ...((req.verworfen || []).map((v) => '- ' + JSON.stringify(v))), '',
+    '## Fragen in anderen VLs dieses Fachs (nicht doppelt stellen)', ...((req.andere || []).map((t) => `- ${t}?`)), '',
+    '## Mitschrieb (wörtlich; aus „alt“ und „nach“ exakt zitieren)', '',
+    ...(req.notizen || []).flatMap((n) => [`<<<FRAGE status=${n.status}>>> ${n.frage}?`, n.antwort, '']),
+  ].join('\n'));
+  writeJSON(path.join(ki, `antwort-${key}.json`), { id: req.id, status: 'arbeitet', at: Date.now() });
+  console.log(`ANFRAGE ${key}\nAuftrag: ${rel}/auftrag.md\nQuellen: ${quellen.length}${probleme.length ? ` (${probleme.length} nicht lesbar)` : ''}\nErgebnis nach: ${rel}/vorschlaege.json, danach: node scripts/vl-ki.mjs fertig ${key}`);
+}
+
+function warten() {
+  const vault = findVault(args[0]);
+  const ki = path.join(vault, '.picker/ki');
+  const watch = path.join(ki, 'watch.json');
+  const other = readJSON(watch);
+  if (other?.status === 'wartet' && Date.now() - other.at < 15000 && other.pid !== process.pid && alive(other.pid)) die('Es wartet schon eine andere Sitzung (/vl-watch läuft bereits).');
+  const beat = (extra = {}) => writeJSON(watch, { pid: process.pid, status: 'wartet', at: Date.now(), ...extra });
+  const stop = () => { fs.rmSync(watch, { force: true }); process.exit(0); };
+  process.on('SIGTERM', stop);
+  process.on('SIGINT', stop);
+  let last = 0;
+  const tick = () => {
+    const hit = openRequest(ki);
+    if (hit) {
+      beat({ status: 'arbeitet', key: hit.key });
+      try { prepare(vault, ki, hit); } catch (err) {
+        writeJSON(path.join(ki, `antwort-${hit.key}.json`), { id: hit.req.id, status: 'fehler', at: Date.now(), text: 'Vorbereiten fehlgeschlagen: ' + err.message });
+        console.error(`Vorbereiten von ${hit.key} fehlgeschlagen (der PWA gemeldet): ${err.message}`);
+      }
+      process.exit(0);
+    }
+    if (Date.now() - last > 4000) { beat(); last = Date.now(); }
+    setTimeout(tick, 1000);
+  };
+  tick();
+}
+
+/* ---------- fertig ---------- */
+
+const oneLine = (s) => typeof s === 'string' && !!s.trim() && !s.includes('\n');
+const count = (text, part) => text.split(part).length - 1;
+/** Zeilen, die die PWA als neue Frage läse (endet auf „?“, kein Listenpunkt, nicht eingerückt). */
+const strayQuestion = (text) => text.split('\n').find((l) => /^(?![-*+>|\s#]|\d+[.)]\s).*\?(\s+#\S+)*\s*$/.test(l));
+
+function check(list, { req, quellen }) {
+  if (!Array.isArray(list)) return { errors: ['vorschlaege.json muss eine Liste sein'] };
+  const errors = [];
+  const notes = new Map((req.notizen || []).map((n) => [n.frage, n.antwort]));
+  const titles = new Set([...notes.keys(), ...(req.andere || [])].map((t) => t.toLowerCase()));
+  const out = list.map((s, i) => {
+    const err = (m) => errors.push(`Nr. ${i + 1} (${s.art} · ${s.frage}): ${m}`);
+    if (!ARTEN.includes(s.art)) { err(`„art“ muss eine von ${ARTEN.join(', ')} sein`); return null; }
+    if (!oneLine(s.frage)) { err('„frage“ fehlt'); return null; }
+    const frage = s.frage.trim().replace(/\?+$/, '').trim();
+    if (typeof s.neu !== 'string' || !s.neu.trim()) err('„neu“ fehlt');
+    else if (strayQuestion(s.neu)) err(`Zeile „${strayQuestion(s.neu)}“ würde als neue Frage gelesen – mit „- “ beginnen`);
+    if (!oneLine(s.grund) || s.grund.length > 300) err('„grund“: ein bis zwei kurze Sätze (max. 300 Zeichen, eine Zeile)');
+    if (s.art === 'frage') {
+      if (/[\\/:*"<>|?#[\]^]/.test(frage)) err('Frage darf keines von \\ / : * " < > | ? # [ ] ^ enthalten (Dateiname)');
+      if (frage.length > 150) err('Frage zu lang (max. 150 Zeichen)');
+      if (titles.has(frage.toLowerCase())) err('Diese Frage gibt es schon');
+      titles.add(frage.toLowerCase());
+    } else if (!notes.has(frage)) err('Diese Frage gibt es im Mitschrieb nicht (Titel exakt übernehmen)');
+    else {
+      const ref = s.art === 'korrektur' ? s.alt : s.nach;
+      if (s.art === 'korrektur' && !ref) err('„alt“ fehlt');
+      if (ref) {
+        const n = count(notes.get(frage), ref);
+        if (n !== 1) err(`Zitat „${ref.slice(0, 60)}“ kommt ${n}-mal in der Antwort vor – muss genau einmal wörtlich vorkommen`);
+        if (s.art === 'korrektur' && ref === s.neu) err('„alt“ und „neu“ sind gleich');
+      }
+    }
+    const src = (s.quellen || []).map((q) => {
+      const f = quellen.find((x) => x.nr === q.quelle);
+      if (!f) { err(`Quelle ${q.quelle} gibt es nicht`); return null; }
+      if (!Number.isInteger(q.seite) || !f.worte[q.seite - 1]) { err(`Quelle ${q.quelle} hat keine Seite ${q.seite}`); return null; }
+      return { parts: f.parts, seite: q.seite, wort: f.worte[q.seite - 1] };
+    }).filter(Boolean);
+    if (!src.length && s.wissen !== true) err('ohne Quelle muss "wissen": true stehen');
+    return { id: `${req.id}-${i + 1}`, art: s.art, frage, ...(s.alt ? { alt: s.alt } : {}), ...(s.nach ? { nach: s.nach } : {}), neu: s.neu, grund: s.grund, quellen: src, wissen: s.wissen === true };
+  });
+  for (const [art, max] of Object.entries(MAX)) {
+    const n = list.filter((s) => s.art === art).length;
+    if (n > max) errors.push(`${n}× ${art}, erlaubt sind ${max} – die wichtigsten behalten`);
+  }
+  return { errors, out };
+}
+
+function stillWanted(ki, meta) {
+  const now = readJSON(path.join(ki, `anfrage-${meta.key}.json`));
+  if (now?.id === meta.req.id) return true;
+  console.log('Die Anfrage wurde inzwischen zurückgezogen oder erneuert – Ergebnis verworfen. Weiter mit: warten');
+  return false;
+}
+
+function fertig() {
+  const { dir, meta, ki } = job(args[0]);
+  let list;
+  try { list = JSON.parse(fs.readFileSync(path.join(dir, 'vorschlaege.json'), 'utf8')); } catch (err) { die('vorschlaege.json nicht lesbar: ' + err.message); }
+  const { errors, out } = check(list, meta);
+  if (errors.length) die('Noch nicht abgeschickt, bitte korrigieren:\n- ' + errors.join('\n- '));
+  if (!stillWanted(ki, meta)) return;
+  writeJSON(path.join(ki, `antwort-${meta.key}.json`), { id: meta.req.id, status: 'fertig', at: Date.now(), vorschlaege: out });
+  console.log(`Abgeschickt, Vorschläge: ${out.length}`);
+}
+
+if (cmd === 'warten') warten();
+else if (cmd === 'fertig') fertig();
+else if (cmd === 'bild') {
+  const { dir, meta } = job(args[0]);
+  const q = meta.quellen.find((x) => x.nr === +args[1]) || die('Diese Quelle gibt es nicht');
+  try {
+    console.log(path.relative(process.cwd(), pdf('bild', q.file, +args[2], path.join(dir, `quelle${q.nr}-seite${+args[2]}.png`)).trim()));
+  } catch (err) { die(String(err.stderr || err.message).trim().split('\n').at(-1)); }
+} else if (cmd === 'fehler') {
+  const { meta, ki } = job(args[0]);
+  if (stillWanted(ki, meta)) writeJSON(path.join(ki, `antwort-${meta.key}.json`), { id: meta.req.id, status: 'fehler', at: Date.now(), text: args.slice(1).join(' ') || 'Unbekannter Fehler' });
+} else die('Aufruf: vl-ki.mjs warten [vault] | bild <key> <nr> <seite> | fertig <key> | fehler <key> <text>');

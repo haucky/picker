@@ -11,6 +11,7 @@ import { keepBackup, getBackup, dropBackup, backupTime, createSteps } from './ba
 import { bindDeckMenu } from './deckmenu.js';
 import { setSlidesContext, toggleSlides, refreshSlideList, openSlideFile } from './slides.js';
 import { acceptFiles, createFilesPanel } from './slidefiles.js';
+import { createVLCheck } from './vlcheck.js';
 import {
   CONFIG_PATH, parseDecks, inDeck, isConfig, today, dayToGerman, reviewState, nextReviewState, countStates, setVLTitle,
   srState, resetLearning, addDeck, tagFromName, isKeep, dayToIso, isoToDay,
@@ -505,6 +506,14 @@ function renderEditor(text) {
   const slides = h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Folien', title: 'Folien neben dem Mitschrieb (auf/zu)', onclick: toggleSlides }, '▥');
   setSlidesContext({ deck: ed.deck, day: ed.day, insert: insertSlideLink });
   ed.issuesBox = createIssues(jumpToLine);
+  // „Mitschrieb prüfen“ mit Claude Code (nur am Computer)
+  ed.check = ui.desktop && ed.day != null ? createVLCheck(ui, {
+    deck: ed.deck, day: ed.day,
+    items: () => parseDoc(ed.cm.value).items,
+    state: (title) => stateOf(title),
+    titleNow: (title) => [...(ed?.renames || [])].find(([, old]) => old === title)?.[0] ?? title,
+    save: async () => { if (isDirty()) await save(); return !!ed && !isDirty(); },
+  }) : null;
   const host = h('div', { class: 'md-editor', 'aria-label': 'Fragen und Inhalte' });
   const tx = attachLecture(ui, { deck: ed.deck.name, day: ed.day }); // Live-Transkript (nur Computer mit WebGPU)
 
@@ -524,7 +533,7 @@ function renderEditor(text) {
   }
   const backup = backupNotice(text);
   if (backup) parts.push(backup);
-  parts.push(ed.issuesBox.errors, ed.issuesBox.warnings, tx.panel ? h('div', { class: 'vl-body' }, host, tx.panel) : host);
+  parts.push(ed.issuesBox.errors, ed.issuesBox.warnings, ...(ed.check ? [ed.check.bar] : []), tx.panel ? h('div', { class: 'vl-body' }, host, tx.panel) : host);
   editEl.replaceChildren(...parts);
   ed.cm = createQuestionEditor(ui, {
     parent: host,
@@ -538,9 +547,11 @@ function renderEditor(text) {
     conflicts: ed.conflicts,
     decorateExtra: reviewMarks,
     menuExtra: transcriptMenu, // Rechtsklick auf eine Frage: Stelle im Transkript
+    extensions: ed.check ? [ed.check.extension] : undefined,
   });
+  ed.check?.attach(ed.cm);
   // in den Text klicken = schreiben wollen: Review-Modus aus
-  host.addEventListener('focusin', () => { if (ed) ed.cursorSet = true; if (ed?.review) setReview(false); });
+  host.addEventListener('focusin', (e) => { if (e.target.closest('.vlc-card')) return; if (ed) ed.cursorSet = true; if (ed?.review) setReview(false); });
   update();
 }
 
@@ -768,10 +779,11 @@ function confirmDiscard() {
 function closeEditor({ discard = false } = {}) {
   closeMenu();
   if (discard) {
-    if (isDirty()) keepBackup(ed.draftKey, draftData()); // nie endgültig weg, siehe backupNotice()
+    if (isDirty()) { keepBackup(ed.draftKey, draftData()); ed.check?.discarded(); } // nie endgültig weg, siehe backupNotice()
     dropDraft(ed.draftKey);
   }
   ed.conflicts.destroy();
+  ed.check?.destroy();
   ed.cm?.destroy();
   detachLecture();
   setSlidesContext(null);
@@ -928,6 +940,8 @@ function openVLMenu(rect) {
   const item = (label, onclick, title) => h('button', { type: 'button', class: 'qmenu-item', role: 'menuitem', onclick, title }, label);
   popMenu(rect, (box) => box.replaceChildren(
     h('div', { class: 'qmenu-label' }, 'KI für die ganze VL'),
+    ...(ed.check ? [item('✓ Mitschrieb prüfen (Claude Code)', () => { closeMenu(); ed.check.start(); },
+      'Mit den Folien dieser VL vergleichen: Korrekturen, Ergänzungen und fehlende Fragen als Vorschläge')] : []),
     ai ? item('◇ Zeitstrahl der VL', () => { closeMenu(); timeline(); },
       'Zeitstrahl aus allen Fragen – als eigene Frage oben in der VL (gibt es sie schon: Diagramm ersetzen)')
       : h('div', { class: 'qmenu-note' }, 'KI: unter Settings → KI einrichten (Claude, lokal oder Tinfoil)')));
@@ -1149,6 +1163,7 @@ async function save() {
       ed0.statesBase = states;
       ed0.renames = new Map();
       ed0.conflicts.clear();
+      ed0.check?.saved();
       dropDraft(ed0.draftKey);
       if (ed !== ed0) { dropBackup(ed0.draftKey); ui.toast(`Gespeichert ✓ ${summary}`); return; } // Editor inzwischen geschlossen, Sicherung unnötig
       ed0.issues = [];
