@@ -487,6 +487,7 @@ mark { background: var(--mark); color: inherit; border-radius: 3px; }
 /* Study: Fragen, Todos, Antwort-Daten, Fehler/Warnungen */
 .md-editor .cm-q { color: var(--accent); font-weight: 600; }
 .md-editor .cm-todo { color: var(--orange); background: var(--todo-bg); border-radius: 3px; }
+.md-editor .cm-claude-q { color: var(--violet); font-weight: 600; background: color-mix(in srgb, var(--violet) 12%, transparent); border-radius: 3px; } /* ?? Frage an Claude */
 .md-editor .cm-dayline { color: var(--violet); font-weight: 600; border-bottom: 1px dashed currentColor; }
 .md-editor .cm-todo-2 { color: var(--magenta); }
 .md-editor .cm-todo-3 { color: var(--red); background: var(--err-bg); font-weight: 600; }
@@ -1588,7 +1589,10 @@ body.slides-open .vlc-hier-word { display: none; }
 .vlc-note-text ul { margin: 0 0 .6em; padding-left: 1.2em; }
 .md-editor .vlc-minus { color: var(--red); text-decoration: line-through; background: rgba(220, 50, 47, .10); border-radius: 3px; }
 .vlc-plus { color: var(--green); background: rgba(133, 153, 0, .16); border-radius: 3px; white-space: pre-wrap; }
-.md-editor .vlc-minus + .vlc-plus, .vlc-plus-line .vlc-plus { padding: 0 3px; }
+.vlc-text { outline: none; cursor: text; user-select: text; -webkit-user-select: text; white-space: pre-wrap; overflow-wrap: anywhere; }
+.vlc-text:focus { box-shadow: 0 0 0 1px currentColor; border-radius: 3px; }
+.vlc-link { text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+.md-editor .vlc-minus + .vlc-plus-in .vlc-plus, .vlc-plus-line .vlc-plus { padding: 0 3px; }
 .vlc-foot { position: fixed; z-index: 28; left: 0; right: 0; bottom: calc(16px + env(safe-area-inset-bottom)); margin: 0 auto; width: min(760px, calc(100% - 32px));
   display: flex; align-items: center; gap: 14px; padding: 12px 16px; border-radius: 12px; background: #073642; color: #eee8d5; box-shadow: 0 6px 24px rgba(0, 0, 0, .25); font-size: .92rem; }
 body.slides-open .vlc-foot { flex-wrap: wrap; }

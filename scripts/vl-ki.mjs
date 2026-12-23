@@ -20,7 +20,8 @@ const MAX_WUNSCH = { ergaenzung: 60, frage: 30 }; // mit Zusatz der Person („g
 // gemeinsam mit der PWA; als data:-URL, weil Node .js-Dateien ohne package.json nicht als ES-Modul lädt
 const { mergeRects } = await import('data:text/javascript,' + encodeURIComponent(fs.readFileSync(path.join(HERE, '../features/pdfmark.js'), 'utf8')));
 const AUFGABEN = { pruefen: ['titel', 'korrektur', 'ergaenzung', 'tippfehler', 'frage'], belege: ['beleg'] };
-const aufgabenVon = (req) => { const a = (req.aufgaben || ['pruefen']).filter((x) => AUFGABEN[x]); return a.length ? a : ['pruefen']; };
+const aufgabenVon = (req) => (req.aufgaben || ['pruefen']).filter((x) => AUFGABEN[x]); // leer = nur ??-Fragen und Zusatz
+const aufgabenText = (req) => aufgabenVon(req).join(', ') || 'keine (nur ??-Fragen beantworten' + (req.wunsch ? ' und den Zusatz erfüllen)' : ')');
 const [cmd, ...args] = process.argv.slice(2);
 
 const die = (msg) => { console.error(msg); process.exit(1); };
@@ -89,7 +90,7 @@ function prepare(vault, ki, { key, req }) {
   const rel = path.relative(process.cwd(), dir) || '.';
   fs.writeFileSync(path.join(dir, 'auftrag.md'), [
     `# ${req.deck}, ${req.tag}${req.titel ? ' – ' + req.titel : ''}`, '',
-    `AUFGABEN: ${aufgabenVon(req).join(', ')}`, '',
+    `AUFGABEN: ${aufgabenText(req)}`, '',
     ...(req.wunsch ? ['## Zusatz der Person zu dieser Anfrage (beachten, Regeln in vl-watch.md)', ...req.wunsch.split('\n').map((l) => '> ' + l), ''] : []),
     ...(req.letzte ? ['## Deine letzte Rückmeldung zu dieser VL (daran anknüpfen, nicht wiederholen)', ...req.letzte.split('\n').map((l) => '> ' + l), ''] : []),
     ...(offeneFragen(req).length ? ['## Fragen der Person im Mitschrieb (jede beantworten, `antwort` in vl-watch.md)', ...offeneFragen(req).map((q) => `- ${q.frage}? → ${q.zeile.trim()}`), ''] : []),
@@ -101,7 +102,7 @@ function prepare(vault, ki, { key, req }) {
     ...(req.notizen || []).flatMap((n) => [`<<<FRAGE status=${n.status}>>> ${n.frage}?`, ...n.antwort.split('\n').map((l, i) => `${i + 1}| ${l}`), '']),
   ].join('\n'));
   writeJSON(path.join(ki, `antwort-${key}.json`), { id: req.id, status: 'arbeitet', at: Date.now() });
-  console.log(`ANFRAGE ${key}\nAufgaben: ${aufgabenVon(req).join(', ')}${req.wunsch ? '\nZusatz der Person: ' + req.wunsch.replace(/\n/g, ' / ') : ''}\nAuftrag: ${rel}/auftrag.md\nQuellen: ${quellen.length}${probleme.length ? ` (${probleme.length} nicht lesbar)` : ''}\nErgebnis nach: ${rel}/vorschlaege.json und ${rel}/nachricht.md, danach: node scripts/vl-ki.mjs fertig ${key}`);
+  console.log(`ANFRAGE ${key}\nAufgaben: ${aufgabenText(req)}${req.wunsch ? '\nZusatz der Person: ' + req.wunsch.replace(/\n/g, ' / ') : ''}\nAuftrag: ${rel}/auftrag.md\nQuellen: ${quellen.length}${probleme.length ? ` (${probleme.length} nicht lesbar)` : ''}\nErgebnis nach: ${rel}/vorschlaege.json und ${rel}/nachricht.md, danach: node scripts/vl-ki.mjs fertig ${key}`);
 }
 
 function warten() {
@@ -213,7 +214,8 @@ function check(all, { req, quellen }, fest = new Map()) {
   const errors = [];
   const notes = new Map((req.notizen || []).map((n) => [n.frage, n.antwort]));
   const titles = new Set([...notes.keys(), ...(req.andere || [])].map((t) => t.toLowerCase()));
-  const arten = aufgabenVon(req).flatMap((a) => AUFGABEN[a]);
+  const aufgaben = aufgabenVon(req);
+  const arten = (aufgaben.length || !req.wunsch ? aufgaben : Object.keys(AUFGABEN)).flatMap((a) => AUFGABEN[a]); // ohne Haken bestimmt der Zusatz
   const out = list.flatMap((s, i) => {
     if (!s) return [];
     const err = (m) => errors.push(`Nr. ${i + 1} (${s.art} · ${s.frage}): ${m}`);

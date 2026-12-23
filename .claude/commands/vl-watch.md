@@ -20,6 +20,7 @@ Steht im Auftrag ein **Zusatz der Person**, hat sie ihn selbst in der PWA für d
 
 - `pruefen` → `titel`, `korrektur`, `ergaenzung`, `tippfehler`, `frage`
 - `belege` → `beleg`
+- `keine` → nur die `??`-Fragen beantworten und, wenn es einen Zusatz gibt, genau das liefern, was er verlangt (dafür sind alle Arten erlaubt)
 
 Schreib dann `vorschlaege.json` (Liste, wichtigste zuerst) und `nachricht.md` (Rückmeldung, siehe unten, immer) und ruf `fertig <key>` auf. Meldet es Fehler, korrigiere sie und ruf es erneut auf. Eine leere Liste `[]` ist ein gutes Ergebnis, wenn nichts fehlt.
 

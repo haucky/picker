@@ -41,8 +41,8 @@ const KINDS = [
 const kindOf = (s) => (s.art === 'ergaenzung' && s.antwort ? 'antwort' : s.art === 'ergaenzung' && s.wichtig ? 'wichtig' : s.art);
 const LABEL = { titel: 'Frage umformulieren', korrektur: 'Korrektur', antwort: 'Antwort auf deine Frage', wichtig: 'Wichtige Ergänzung', ergaenzung: 'Ergänzung', tippfehler: 'Tippfehler', frage: 'Neue Frage' };
 
-const tasksOf = (ids) => (Array.isArray(ids) && ids.length ? ids : ['pruefen']); // ältere Anfragen haben keine Liste
-const taskNames = (ids) => TASKS.filter((t) => tasksOf(ids).includes(t.id)).map((t) => t.label).join(' + ');
+const tasksOf = (ids) => (Array.isArray(ids) ? ids : ['pruefen']); // ältere Anfragen haben keine Liste; leer = nur ??-Fragen und Zusatz
+const taskNames = (ids) => TASKS.filter((t) => tasksOf(ids).includes(t.id)).map((t) => t.label).join(' + ') || 'nur Fragen und Zusatz';
 const bump = StateEffect.define();
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 
@@ -165,6 +165,38 @@ export function changeFor(text, s, value, links, title = s.frage, before = null)
   if (!links) return { from: p.from, to: p.to, insert: val };
   const at = plain ? end : b.end;
   return { from: p.from, to: at, insert: val + text.slice(p.to, at) + (plain ? ' ' : '\n- ') + links };
+}
+
+/* ---------- Vorschlag direkt im Text bearbeiten ---------- */
+
+const isCode = (md) => /^\s*(`{3}|~{3}|\|)/m.test(md);
+const BULLET_RE = /^(\s*)[•◦▪] ?/gm;
+
+/** Markdown → DOM fürs Bearbeiten: Aufzählungszeichen wie im Editor, Folien-Links kurz (ein Baustein mit `data-md`), sonst Text. */
+function mdNodes(md) {
+  return md.split('\n').flatMap((line, i) => {
+    const [, indent, bullet, rest] = /^(\s*)([-*+] )?(.*)$/.exec(line);
+    const depth = Math.min(2, Math.floor(indent.replace(/\t/g, '  ').length / 2));
+    const parts = rest.split(/(\[[^\]]*\]\(ILIAS\/[^)]*\))/).filter(Boolean).map((p) => {
+      const m = /^\[([^\]]*)\]\((ILIAS\/[^)]*)\)$/.exec(p);
+      return m ? h('span', { class: 'vlc-link', contenteditable: 'false', 'data-md': p, onclick: () => openSlideLink(m[2]) }, m[1]) : p;
+    });
+    return [i ? '\n' : '', indent, ...(bullet ? [h('span', { class: `cm-bullet cm-bullet-${depth}` }, '•◦▪'[depth]), ' '] : []), ...parts].filter(Boolean);
+  });
+}
+
+/** DOM (auch ein markierter Ausschnitt) → Markdown. */
+function nodesMd(root) {
+  let out = '';
+  const walk = (n) => {
+    if (n.nodeType === 3) { out += n.data; return; }
+    if (n.dataset?.md) { out += n.dataset.md; return; }
+    if (n.tagName === 'BR') { out += '\n'; return; }
+    if (/^(DIV|P)$/.test(n.tagName) && out && !out.endsWith('\n')) out += '\n';
+    n.childNodes.forEach(walk);
+  };
+  root.childNodes.forEach(walk);
+  return out.replace(/\u00a0/g, ' ').replace(BULLET_RE, '$1- ');
 }
 
 /* ---------- Editor ---------- */
@@ -419,7 +451,7 @@ export function createVLCheck(ui, opts) {
       await write(`anfrage-${key}.json`, req);
       draft = '';
       const other = files.length - pdfs.length;
-      ui.toast(`Angefragt: ${taskNames(aufgaben)}${wunsch ? ' + Zusatz' : ''} mit ${plural(pdfs.length, 'PDF', 'PDFs')}` + (other ? ` (${plural(other, 'andere Datei', 'andere Dateien')} kann Claude hier nicht lesen)` : ''), 3500);
+      ui.toast(`Angefragt: ${taskNames(aufgaben)}${wunsch && aufgaben.length ? ' + Zusatz' : ''} mit ${plural(pdfs.length, 'PDF', 'PDFs')}` + (other ? ` (${plural(other, 'andere Datei', 'andere Dateien')} kann Claude hier nicht lesen)` : ''), 3500);
       refresh();
       poll();
     } catch (err) {
@@ -442,7 +474,7 @@ export function createVLCheck(ui, opts) {
     const chosen = () => boxes.filter((b) => b.checked).map((b) => b.value);
     const submit = () => {
       const ids = chosen();
-      if (!ids.length) return;
+      if (go.disabled) return;
       const wunsch = wish.value.trim();
       if (wunsch) keepWish(wunsch);
       try { localStorage.setItem(TASK_KEY, JSON.stringify(ids)); } catch { /* egal */ }
@@ -453,7 +485,7 @@ export function createVLCheck(ui, opts) {
     const grow = () => { wish.style.height = 'auto'; wish.style.height = wish.scrollHeight + 2 + 'px'; };
     const wish = h('textarea', { class: 'qmenu-input', rows: 2, maxlength: 2000, 'aria-label': 'Zusatz für Claude',
       placeholder: 'Zusatz für Claude, z. B. „war nicht da, gern mehr Fragen“', title: 'Enter fragt an, Umschalt+Enter macht eine neue Zeile',
-      oninput: () => { draft = wish.value; grow(); },
+      oninput: () => { draft = wish.value; grow(); sync(); },
       onkeydown: (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); submit(); } } });
     wish.value = draft;
     const old = h('div', { class: 'vlc-old', hidden: true }, h('div', { class: 'qmenu-label' }, 'Zuletzt benutzt'),
@@ -462,15 +494,21 @@ export function createVLCheck(ui, opts) {
         old.hidden = true;
         hist.setAttribute('aria-expanded', 'false');
         grow();
+        sync();
         wish.focus();
       } }, h('span', {}, w))));
     const hist = h('button', { type: 'button', class: 'vlc-hist', title: 'Letzte Zusätze', 'aria-label': 'Letzte Zusätze', 'aria-expanded': 'false', disabled: !wishes().length,
       onclick: () => { old.hidden = !old.hidden; hist.setAttribute('aria-expanded', String(!old.hidden)); } }, '↺');
     requestAnimationFrame(grow); // Höhe erst messbar, wenn das Menü steht
-    const sync = () => { go.disabled = !chosen().length; };
+    const asks = opts.items().reduce((n, it) => n + it.body.split('\n').filter((l, i, all) => claudeAsk(l) >= 0 && !/^\s*(?:[-*+]\s+)?→/.test(all[i + 1] || '')).length, 0);
+    const sync = () => {
+      go.disabled = !chosen().length && !wish.value.trim() && !asks;
+      go.title = go.disabled ? 'Aufgabe anhaken, Zusatz schreiben oder „?? Frage“ in den Mitschrieb' : '';
+    };
     sync();
     return [h('div', { class: 'qmenu-label' }, 'Claude Code – mit den Dateien dieser VL'),
       ...TASKS.map((t, i) => h('label', { class: 'qmenu-item vlc-task' }, boxes[i], h('span', {}, t.label, h('small', {}, t.hint)))),
+      asks ? h('div', { class: 'qmenu-label' }, `+ ${plural(asks, 'offene ??-Frage wird', 'offene ??-Fragen werden')} beantwortet, auch ohne Haken`) : null,
       h('div', { class: 'vlc-wish' }, wish, hist), old,
       h('div', { class: 'qmenu-row vlc-go' }, go), h('div', { class: 'qmenu-sep' })];
   }
@@ -532,6 +570,82 @@ export function createVLCheck(ui, opts) {
     show(queue().find((s) => kindOf(s) === art).id);
   }
 
+  // Von Hand geänderte Vorschläge: id → { base (wie von Claude), titel, text }
+  const edits = new Map();
+  const edited = (s, part) => { const e = edits.get(s.id); return e?.base === s.neu ? e[part] : undefined; };
+
+  /**
+   * Text eines Vorschlags, in dem man wie im Mitschrieb klicken, markieren, kopieren und schreiben kann. `accept()` = annehmen:
+   * Enter (mit `enter`: Strg/Cmd+Enter), `multi` = mehrere Zeilen (Umschalt+Enter bzw. Enter), Esc verlässt den Text.
+   */
+  function textField(s, part, start, { accept, multi = false, enter = false, tag = 'span', cls = '' }) {
+    const box = h(tag, { class: ('vlc-text ' + cls).trim(), contenteditable: 'plaintext-only', spellcheck: 'false', role: 'textbox', 'aria-label': 'Vorschlag bearbeiten' }, ...mdNodes(edited(s, part) ?? start));
+    const value = () => nodesMd(box);
+    /** Cursor an Anfang (-1) oder Ende (1) der Zeile; der Browser spränge aus dem Vorschlag in den Mitschrieb. */
+    const toEdge = (dir, extend) => {
+      const sel = getSelection();
+      const texts = [];
+      const walk = document.createTreeWalker(box, NodeFilter.SHOW_TEXT, (n) => (n.parentElement.closest('.vlc-link') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT));
+      while (walk.nextNode()) texts.push(walk.currentNode);
+      const caret = document.createRange();
+      caret.setStart(sel.focusNode, sel.focusOffset);
+      const spots = texts.flatMap((n) => [...n.data].reduce((l, _, i) => [...l, i], []).filter((i) => n.data[i] === '\n').map((i) => ({ n, i })));
+      const cmp = (n, i) => caret.comparePoint(n, i); // -1 = vor dem Cursor
+      let to;
+      if (dir < 0) { const nl = spots.filter(({ n, i }) => cmp(n, i) < 0).at(-1); to = nl ? [nl.n, nl.i + 1] : [box, 0]; } else {
+        const nl = spots.find(({ n, i }) => cmp(n, i) >= 0);
+        to = nl ? [nl.n, nl.i] : [box, box.childNodes.length];
+      }
+      if (extend) sel.extend(...to); else sel.collapse(...to);
+    };
+    const newLine = () => {
+      const sel = getSelection();
+      const r = document.createRange();
+      r.selectNodeContents(box);
+      r.setEnd(sel.getRangeAt(0).startContainer, sel.getRangeAt(0).startOffset);
+      const [, indent, bullet] = /^(\s*)(- )?/.exec(nodesMd(r.cloneContents()).split('\n').at(-1));
+      document.execCommand('insertText', false, '\n' + indent + (bullet ? '•◦▪'[Math.min(2, Math.floor(indent.length / 2))] + ' ' : ''));
+    };
+    box.addEventListener('input', () => edits.set(s.id, { ...(edits.get(s.id)?.base === s.neu ? edits.get(s.id) : {}), base: s.neu, [part]: value() }));
+    // Doppelklick = Wort, Dreifachklick = Zeile: selbst gesetzt, sonst zieht der Browser die Auswahl über den Rand in den Mitschrieb
+    box.addEventListener('mousedown', (e) => {
+      if (e.detail < 2 || e.button) return;
+      const at = document.caretRangeFromPoint?.(e.clientX, e.clientY);
+      if (at?.startContainer.nodeType !== 3 || !box.contains(at.startContainer)) return;
+      e.preventDefault();
+      const text = at.startContainer.data;
+      const stop = e.detail === 2 ? /[^\p{L}\p{N}_-]/u : /\n/;
+      let [from, to] = [at.startOffset, at.startOffset];
+      while (from > 0 && !stop.test(text[from - 1])) from--;
+      while (to < text.length && !stop.test(text[to])) to++;
+      box.focus();
+      getSelection().setBaseAndExtent(at.startContainer, from, at.startContainer, to);
+    });
+    box.addEventListener('keydown', (e) => {
+      if (e.isComposing) return;
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'a') { e.preventDefault(); getSelection().selectAllChildren(box); return; }
+      const edge = e.key === 'Home' || (e.metaKey && e.key === 'ArrowLeft') ? -1 : e.key === 'End' || (e.metaKey && e.key === 'ArrowRight') ? 1 : 0;
+      if (edge) { e.preventDefault(); toEdge(edge, e.shiftKey); return; }
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); box.blur(); getSelection().removeAllRanges(); return; }
+      if (e.key !== 'Enter') return;
+      e.preventDefault();
+      e.stopPropagation();
+      const mod = e.metaKey || e.ctrlKey;
+      if (mod || (!enter && !e.shiftKey)) { if (!e.repeat) accept(); } else if (multi) newLine();
+    });
+    for (const type of ['copy', 'cut']) {
+      box.addEventListener(type, (e) => { // ganzes Markdown, wie im Editor
+        const sel = getSelection();
+        if (sel.isCollapsed || !sel.rangeCount) return;
+        e.preventDefault();
+        e.stopPropagation();
+        e.clipboardData.setData('text/plain', nodesMd(sel.getRangeAt(0).cloneContents()));
+        if (type === 'cut') document.execCommand('delete');
+      });
+    }
+    return box;
+  }
+
   const doneToast = () => { if (!summary()) ui.toast(unsaved.size ? 'Alles durchgesehen – Speichern nicht vergessen' : 'Alles durchgesehen', 3500); };
 
   function mark(s, what) {
@@ -545,13 +659,16 @@ export function createVLCheck(ui, opts) {
   function decide(yes) {
     const s = open().find((x) => x.id === active);
     if (!s) return;
+    const multi = s.art === 'ergaenzung';
+    const neu = multi ? (edited(s, 'text') ?? s.neu).trimEnd() : (edited(s, 'text') ?? s.neu).replace(/\s*\n\s*/g, ' ');
+    if (yes && !neu.trim()) { ui.toast('Der Vorschlag ist leer – ablehnen oder etwas hineinschreiben', 3500); return; }
     const after = next(s.id); // vor der Änderung bestimmen, danach ist die Stelle nicht mehr zu finden
     if (yes && s.art === 'titel') {
-      if (!opts.rename(titleNow(s.frage), s.neu)) return;
-      memo.titel = { ...memo.titel, [s.frage]: s.neu };
+      if (!opts.rename(titleNow(s.frage), neu)) return;
+      memo.titel = { ...memo.titel, [s.frage]: neu.trim().replace(/\?+$/, '').trim() };
     } else if (yes) {
       // Link nur bei neuem Inhalt; bei Korrekturen reicht er unten in der Leiste
-      const change = changeFor(cm.value, s, s.neu, s.art === 'ergaenzung' ? s.quellen.map(pageLink).join(' ') : '', titleNow(s.frage));
+      const change = changeFor(cm.value, s, neu, multi ? s.quellen.map(pageLink).join(' ') : '', titleNow(s.frage));
       if (!change) { ui.toast('Die Stelle wurde inzwischen geändert – bitte von Hand übernehmen.', 4000); return; }
       cm.view.dispatch({ changes: change, userEvent: 'input' });
     }
@@ -577,8 +694,12 @@ export function createVLCheck(ui, opts) {
   /** Neue Frage an ihrem Platz übernehmen oder verwerfen. */
   function decideFrage(s, yes) {
     if (yes) {
-      if (blocks(cm.value).some((b) => b.title.toLowerCase() === s.frage.toLowerCase())) { ui.toast('Diese Frage gibt es in der VL schon', 4000); return; }
-      cm.view.dispatch({ changes: changeFor(cm.value, s, s.neu, s.quellen.map((q) => ({ md: pageLink(q), zeile: q.zeile })), s.frage, placeOf(cm.value, s)), userEvent: 'input' });
+      const title = (edited(s, 'titel') ?? s.frage).replace(/\s+/g, ' ').trim().replace(/\?+$/, '').trim();
+      const text = (edited(s, 'text') ?? answerText(s)).trimEnd();
+      if (!title || !text.trim()) { ui.toast('Frage und Antwort dürfen nicht leer sein', 3500); return; }
+      if (blocks(cm.value).some((b) => b.title.toLowerCase() === title.toLowerCase())) { ui.toast('Diese Frage gibt es in der VL schon', 4000); return; }
+      cm.view.dispatch({ changes: changeFor(cm.value, s, text, isCode(s.neu) ? s.quellen.map((q) => ({ md: pageLink(q), zeile: q.zeile })) : '', title, placeOf(cm.value, s)), userEvent: 'input' });
+      if (title !== s.frage) memo.titel = { ...memo.titel, [s.frage]: title };
     }
     mark(s, yes ? 'angenommen' : 'verworfen');
     refresh();
@@ -587,7 +708,7 @@ export function createVLCheck(ui, opts) {
 
   const onKey = (e) => {
     if (!active || e.metaKey || e.ctrlKey || e.altKey || e.isComposing) return;
-    if (e.target.closest?.('input, textarea, select, [contenteditable="true"], .slides, .qmenu')) return;
+    if (e.target.closest?.('input, textarea, select, [contenteditable="true"], .vlc-text, .slides, .qmenu')) return;
     const run = { Enter: () => decide(true), Backspace: () => decide(false), ArrowRight: () => show(next(active)), ArrowLeft: () => show(next(active, -1)), Escape: () => show(null) }[e.key];
     if (!run) return;
     e.preventDefault();
@@ -618,7 +739,7 @@ export function createVLCheck(ui, opts) {
       h('div', { class: 'vlc-btns' },
         btn('←', 'Vorheriger (Pfeil links)', () => show(next(active, -1)), '', list.length < 2),
         btn('Ablehnen ⌫', 'Wird nicht noch einmal vorgeschlagen', () => decide(false)),
-        btn('Annehmen ⏎', '', () => decide(true), 'vlc-ja', stale),
+        btn('Annehmen ⏎', 'Den grünen Text kannst du vorher anklicken und ändern', () => decide(true), 'vlc-ja', stale),
         btn('→', 'Nächster (Pfeil rechts)', () => show(next(active)), '', list.length < 2)));
     if (!foot.isConnected) document.body.append(foot);
   }
@@ -627,10 +748,11 @@ export function createVLCheck(ui, opts) {
   class Neu extends WidgetType {
     constructor(s) { super(); this.s = s; }
     eq(o) { return o.s === this.s; }
+    ignoreEvent() { return true; }
     toDOM() {
       const { s } = this;
-      return s.art !== 'ergaenzung' ? h('span', { class: 'vlc-plus' }, s.neu)
-        : h('div', { class: 'vlc-plus-line' }, h('span', { class: 'vlc-plus' }, s.neu.replace(/^(\s*)[-*+] /gm, '$1• ')));
+      const multi = s.art === 'ergaenzung';
+      return h(multi ? 'div' : 'span', { class: multi ? 'vlc-plus-line' : 'vlc-plus-in' }, textField(s, 'text', s.neu, { accept: () => decide(true), multi, cls: 'vlc-plus' }));
     }
   }
 
@@ -656,13 +778,11 @@ export function createVLCheck(ui, opts) {
     }
   }
 
-  /** Eine Antwortzeile wie im Editor (gleiche Höhe und Einrückung), Formatierung und Links gerendert. */
-  function answerLine(line) {
-    const [, indent, bullet, rest] = /^(\s*)([-*+] )?(.*)$/.exec(line);
-    const depth = Math.min(2, Math.floor(indent.replace(/\t/g, '  ').length / 2));
-    const inner = renderMarkdown(rest);
-    const p = inner.children.length === 1 && inner.firstChild.tagName === 'P' ? inner.firstChild : inner;
-    return h('div', { class: 'vlc-l' }, indent, bullet ? h('span', { class: `cm-bullet cm-bullet-${depth}` }, '•◦▪'[depth]) : null, bullet ? ' ' : null, ...p.childNodes);
+  /** Antwort einer neuen Frage als Markdown, die Folien-Links schon an ihren Zeilen; bei Tabellen, Code und Diagrammen ohne. */
+  function answerText(s) {
+    const lines = s.neu.trimEnd().split('\n');
+    for (const q of isCode(s.neu) ? [] : s.quellen) lines[lines[q.zeile - 1]?.trim() ? q.zeile - 1 : lines.length - 1] += ' ' + pageLink(q);
+    return lines.join('\n');
   }
 
   /** Eine neue Frage, gesetzt wie eine normale, aber lila; links davor im Rand ✓ und ×, damit beim Übernehmen nichts verrutscht. `gap`: Leerzeile davor. */
@@ -672,19 +792,14 @@ export function createVLCheck(ui, opts) {
     ignoreEvent() { return true; }
     toDOM() {
       const { s } = this;
-      const lines = s.neu.trimEnd().split('\n');
-      const code = /^\s*(`{3}|~{3}|\|)/m.test(s.neu);
-      for (const q of code ? [] : s.quellen) {
-        const i = lines[q.zeile - 1]?.trim() ? q.zeile - 1 : lines.length - 1;
-        lines[i] += ' ' + pageLink(q);
-      }
+      const accept = () => decideFrage(s, true);
       return h('div', { class: 'vlc-neu' + (this.gap ? ' gap' : '') },
         h('div', { class: 'vlc-q', title: s.grund }, h('span', { class: 'vlc-act' },
-          h('button', { type: 'button', class: 'vlc-ok', title: 'Übernehmen', 'aria-label': `Frage übernehmen: ${s.frage}`, onclick: () => decideFrage(s, true) }, '✓'),
+          h('button', { type: 'button', class: 'vlc-ok', title: 'Übernehmen', 'aria-label': `Frage übernehmen: ${s.frage}`, onclick: accept }, '✓'),
           h('button', { type: 'button', class: 'vlc-no', title: 'Verwerfen – wird nicht noch einmal vorgeschlagen', 'aria-label': `Frage verwerfen: ${s.frage}`, onclick: () => decideFrage(s, false) }, '×')),
-          h('span', { class: 'cm-dot-wrap' }, h('span', { class: 'cm-dot' })), h('span', {}, s.frage + '?'),
+          h('span', { class: 'cm-dot-wrap' }, h('span', { class: 'cm-dot' })), textField(s, 'titel', s.frage + '?', { accept }),
           s.wissen ? h('small', {}, 'Allgemeinwissen') : null),
-        ...(code ? [renderMarkdown(lines.join('\n'))] : lines.map(answerLine)));
+        textField(s, 'text', answerText(s), { accept, multi: true, tag: 'div', enter: true }));
     }
   }
 

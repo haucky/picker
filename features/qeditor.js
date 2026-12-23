@@ -4,7 +4,7 @@
 // studydoc.js (parseDoc, planSave).
 import { h } from './dom.js';
 import { createEditor } from './editor.js';
-import { parseDoc, parseQuestion, parseDayLine, todoStart, todoPrio } from './studydoc.js';
+import { parseDoc, parseQuestion, parseDayLine, todoStart, todoPrio, askStart } from './studydoc.js';
 
 const FENCE_RE = /^\s*(`{3,}|~{3,})/;
 
@@ -30,7 +30,7 @@ export function questionLines(lines) {
 }
 
 /**
- * Markierungen: Fragen, Datumszeilen, Antwort-Daten, Todos (nach Priorität), Fehler- und Hinweis-Zeilen.
+ * Markierungen: Fragen, Datumszeilen, Antwort-Daten, Todos (nach Priorität), Fragen an Claude (??), Fehler- und Hinweis-Zeilen.
  * `questionExtra(q, line)` liefert zusätzliche Markierungen für eine Frage-Zeile (z. B. den Status-Punkt).
  */
 export function questionMarks(text, questionExtra) {
@@ -49,7 +49,9 @@ export function questionMarks(text, questionExtra) {
     if (parseDayLine(line)) { out.push({ line: i, from: 0, to: line.trimEnd().length, class: 'cm-dayline' }); return; }
     if (/^::\d{2}\.\d{2}\.\d{4}::\s*$/.test(line)) { out.push({ line: i, from: 0, to: line.length, class: 'cm-date' }); return; }
     const t = todoStart(line);
-    if (t >= 0) out.push({ line: i, from: t, to: line.length, class: 'cm-todo' + (todoPrio(line) > 1 ? ' cm-todo-' + todoPrio(line) : '') });
+    if (t >= 0) { out.push({ line: i, from: t, to: line.length, class: 'cm-todo' + (todoPrio(line) > 1 ? ' cm-todo-' + todoPrio(line) : '') }); return; }
+    const ask = askStart(line);
+    if (ask >= 0) out.push({ line: i, from: ask, to: line.length, class: 'cm-claude-q' });
   });
   return out;
 }

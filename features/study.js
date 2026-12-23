@@ -573,7 +573,7 @@ function renderEditor(text) {
   });
   ed.check?.attach(ed.cm);
   // in den Text klicken = schreiben wollen: Review-Modus aus
-  host.addEventListener('focusin', (e) => { if (e.target.closest('.vlc-neu, .vlc-beleg, .vlc-hier-btn')) return; ed?.check?.stop(); if (ed) ed.cursorSet = true; if (ed?.review) setReview(false); });
+  host.addEventListener('focusin', (e) => { if (e.target.closest('.vlc-neu, .vlc-beleg, .vlc-hier-btn, .vlc-text')) return; ed?.check?.stop(); if (ed) ed.cursorSet = true; if (ed?.review) setReview(false); });
   update();
 }
 

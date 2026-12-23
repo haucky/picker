@@ -180,6 +180,12 @@ const isQuestionCandidate = (line) => !/^\s/.test(line) && !/^(?:[-*+>#|`!<~]|::
 /** „?? Warum ist das so?“, auch am Ende einer Zeile: Frage an Claude (vlcheck.js), keine Karteikarten-Frage. Stelle vor dem „??“ oder -1. */
 export const claudeAsk = (line) => line.search(/(?:^|\s)\?\?[ \t]*(?![?#\s])\S/);
 
+/** Spalte des „??“ zum Einfärben, schon bevor die Frage dahinter steht, oder -1. */
+export function askStart(line) {
+  const m = /(?:^|\s)\?\?(?=[ \t]*(?:$|[^?#\s]))/.exec(line);
+  return m ? m.index + m[0].length - 2 : -1;
+}
+
 export function parseQuestion(line) {
   if (!isQuestionCandidate(line)) return null;
   const ask = claudeAsk(line);
