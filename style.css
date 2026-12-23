@@ -1627,5 +1627,11 @@ body.vlc-fragen.slides-open .study-edit .md-editor { padding-left: 58px; } /* ne
 .files-dir:has(.files-new) > span { flex-basis: 100%; } /* langer Ordnername oben, Knöpfe darunter */
 .files-dir .files-new { margin-right: auto; }
 .files-row .files-new { margin: 0 10px; }
-.vl-now { display: flex; align-items: center; gap: 8px; margin: -1px 0 0; color: var(--accent); font-size: .72rem; line-height: 1; } /* Gegenwartslinie in der VL-Liste */
-.vl-now::before { content: ''; flex: 1; border-top: 2px solid var(--accent); opacity: .7; }
+/* Gegenwart in der VL-Liste: Balken wie aus blauem Glas, halb so hoch wie ein Eintrag */
+.vl-now {
+  display: flex; align-items: center; justify-content: center; height: 32px; margin: 4px 0; border-radius: 6px; cursor: default;
+  color: #fff; font-size: .82rem; font-weight: 600; letter-spacing: .06em; text-shadow: 0 1px 2px rgba(0, 43, 54, .45);
+  background: linear-gradient(100deg, rgba(255, 255, 255, .22), rgba(255, 255, 255, 0) 35%, rgba(255, 255, 255, 0) 65%, rgba(255, 255, 255, .22)),
+    color-mix(in srgb, var(--accent) 68%, transparent);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .22);
+}

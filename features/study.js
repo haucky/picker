@@ -286,7 +286,7 @@ function renderDeck(deck, notes) {
   children.push(h('h2', { class: 'section' }, 'Vorlesungen'));
   if (!groups.length) children.push(h('p', { class: 'hint left' }, `Noch keine Notizen mit #${deck.tag}.`));
   else if (!shown.length) children.push(h('p', { class: 'hint left' }, `Keine VL passt zu „${filter}“.`));
-  // Gegenwartslinie: darüber liegen künftige VLs (nur, wenn es welche gibt)
+  // Balken „heute“: darüber liegen künftige VLs (nur, wenn es welche gibt)
   const ahead = shown.filter((g) => g.day != null && g.day > day).length;
   const rows = shown.map((g, k) => h('li', {},
     h('button', { type: 'button', class: 'deck' + (allSet(g.notes) ? ' all-set' : '') + activeCls(k), onclick: (e) => openVL(deck, g.day, null, e.currentTarget) },
