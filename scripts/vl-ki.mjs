@@ -92,6 +92,7 @@ function prepare(vault, ki, { key, req }) {
     `AUFGABEN: ${aufgabenVon(req).join(', ')}`, '',
     ...(req.wunsch ? ['## Zusatz der Person zu dieser Anfrage (beachten, Regeln in vl-watch.md)', ...req.wunsch.split('\n').map((l) => '> ' + l), ''] : []),
     ...(req.letzte ? ['## Deine letzte Rückmeldung zu dieser VL (daran anknüpfen, nicht wiederholen)', ...req.letzte.split('\n').map((l) => '> ' + l), ''] : []),
+    ...(offeneFragen(req).length ? ['## Fragen der Person im Mitschrieb (jede beantworten, `antwort` in vl-watch.md)', ...offeneFragen(req).map((q) => `- ${q.frage}? → ${q.zeile.trim()}`), ''] : []),
     '## Quellen', ...(quellen.length ? quellen.map((q) => `- Quelle ${q.nr} (${q.folien ? 'FOLIEN' : 'Literatur'}, ${q.worte.length} Seiten, ${q.zeichen} Zeichen${q.zeichen < q.worte.length * 60 ? ', KAUM TEXT → Seiten als Bild ansehen' : ''}): ${q.parts.at(-1)} → ${rel}/quellen/${String(q.nr).padStart(2, '0')}.txt`) : ['- keine Dateien zugeordnet: nur Allgemeinwissen, alles mit "wissen": true']),
     ...probleme.map((p) => `- NICHT LESBAR: ${p}`), '',
     '## Schon verworfen (nicht noch einmal vorschlagen, auch nicht sinngemäß)', ...((req.verworfen || []).map((v) => '- ' + JSON.stringify(v))), '',
@@ -129,6 +130,14 @@ function warten() {
   };
   tick();
 }
+
+/* ---------- Fragen der Person im Mitschrieb („Frage: Warum …?“) ---------- */
+
+const FRAGE_RE = /^(\s*)(?:[-*+]\s+)?(?:\*\*)?Frage:/i;
+const indent = (l) => /^\s*/.exec(l)[0].replace(/\t/g, '  ').length;
+/** Noch ohne Antwort (= darunter steht nichts weiter Eingerücktes): [{ frage, zeile }]. */
+const offeneFragen = (req) => (req.notizen || []).flatMap((n) => n.antwort.split('\n').flatMap((l, i, all) =>
+  (FRAGE_RE.test(l) && !(all[i + 1]?.trim() && indent(all[i + 1]) > indent(l)) ? [{ frage: n.frage, zeile: l }] : [])));
 
 /* ---------- fertig ---------- */
 
@@ -207,7 +216,8 @@ function check(all, { req, quellen }, fest = new Map()) {
   const out = list.flatMap((s, i) => {
     if (!s) return [];
     const err = (m) => errors.push(`Nr. ${i + 1} (${s.art} · ${s.frage}): ${m}`);
-    if (!arten.includes(s.art)) { err(`„art“ muss eine von ${arten.join(', ')} sein`); return []; }
+    // Antworten auf „Frage: …“ gehen bei jeder Aufgabe
+    if (!arten.includes(s.art) && !(s.art === 'ergaenzung' && s.antwort === true)) { err(`„art“ muss eine von ${arten.join(', ')} sein`); return []; }
     if (!oneLine(s.frage)) { err('„frage“ fehlt'); return []; }
     const frage = s.frage.trim().replace(/\?+$/, '').trim();
     if (s.art === 'titel') {
@@ -239,9 +249,15 @@ function check(all, { req, quellen }, fest = new Map()) {
     else {
       const ref = s.art === 'ergaenzung' ? s.nach : s.alt;
       if (s.art !== 'ergaenzung' && !ref) err('„alt“ fehlt');
+      if (s.antwort === true && !ref) err('„antwort“ braucht „nach“ (Zitat aus der Zeile mit „Frage:“)');
       if (ref) {
         const n = count(notes.get(frage), ref);
         if (n !== 1) err(`Zitat „${ref.slice(0, 60)}“ kommt ${n}-mal in der Antwort vor – muss genau einmal wörtlich vorkommen`);
+        if (s.antwort === true && n === 1) {
+          const l = notes.get(frage).split('\n').find((x) => x.includes(ref));
+          if (!l || !FRAGE_RE.test(l)) err('„antwort“: „nach“ muss aus der Zeile mit „Frage:“ sein');
+          else if (String(s.neu).split('\n').some((x) => !/^\s*- /.test(x) || indent(x) <= indent(l))) err('„antwort“: jede Zeile als Stichpunkt, weiter eingerückt als die Frage');
+        }
         if (s.art !== 'ergaenzung' && ref === s.neu) err('„alt“ und „neu“ sind gleich');
       }
     }
@@ -252,7 +268,7 @@ function check(all, { req, quellen }, fest = new Map()) {
       return withSpot({ parts: f.parts, seite: q.seite, wort: f.worte[q.seite - 1], ...(s.art === 'frage' && Number.isInteger(q.zeile) ? { zeile: q.zeile } : {}) }, q.stelle, err);
     }).filter(Boolean);
     if (!src.length && s.wissen !== true && !tipp) err('ohne Quelle muss "wissen": true stehen');
-    return { id: `${req.id}-${i + 1}`, art: s.art, frage, ...(s.alt ? { alt: s.alt } : {}), ...(s.nach ? { nach: s.nach } : {}), neu: s.neu, grund: s.grund || '', quellen: src, wissen: s.wissen === true, ...(s.art === 'ergaenzung' && s.wichtig === true ? { wichtig: true } : {}) };
+    return { id: `${req.id}-${i + 1}`, art: s.art, frage, ...(s.alt ? { alt: s.alt } : {}), ...(s.nach ? { nach: s.nach } : {}), neu: s.neu, grund: s.grund || '', quellen: src, wissen: s.wissen === true, ...(s.art === 'ergaenzung' && s.antwort === true ? { antwort: true } : s.art === 'ergaenzung' && s.wichtig === true ? { wichtig: true } : {}) };
   });
   // Annehmen einer Korrektur darf das Zitat eines anderen Vorschlags nicht zerstören
   const spots = out.filter((s) => s.alt || s.nach).map((s) => { const q = s.alt || s.nach; const from = (notes.get(s.frage) || '').indexOf(q); return { s, q, from, to: from + q.length }; });
@@ -298,6 +314,8 @@ function fertig() {
   if (!stillWanted(ki, meta)) return;
   writeJSON(path.join(ki, `antwort-${meta.key}.json`), { id: meta.req.id, status: 'fertig', at: Date.now(), nachricht, quellen: meta.quellen.map(({ nr, parts, worte }) => ({ nr, parts, worte })), vorschlaege: out });
   const belege = out.filter((s) => s.art === 'beleg').length;
+  const ohne = offeneFragen(meta.req).filter((q) => !out.some((s) => s.antwort && s.frage === q.frage && q.zeile.includes(s.nach)));
+  if (ohne.length) console.log('Hinweis, noch ohne Antwort:\n' + ohne.map((q) => `- ${q.frage}? → ${q.zeile.trim()}`).join('\n'));
   console.log(`Abgeschickt, Vorschläge: ${out.length - belege}, Belege: ${belege}`);
 }
 

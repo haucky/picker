@@ -175,7 +175,7 @@ const QUESTION_RE = /^(.*?\?)((?:[ \t]+#(?=[\p{L}\p{N}_\-/]*[\p{L}_\-])[\p{L}\p{
  * Tabelle, Code, Bild, HTML/Todo, Antwort-Datum). `tagsAt` = Spalte, ab der die Tags stehen.
  */
 /** Kann die Zeile vom Anfang her eine Frage sein (nicht eingerückt, kein Markdown-Element)? */
-const isQuestionCandidate = (line) => !/^\s/.test(line) && !/^(?:[-*+>#|`!<~]|::|\d+[.)](?:\s|$))/.test(line);
+const isQuestionCandidate = (line) => !/^\s/.test(line) && !/^Frage:/i.test(line) /* „Frage: …?“ geht an Claude (vlcheck.js) */ && !/^(?:[-*+>#|`!<~]|::|\d+[.)](?:\s|$))/.test(line);
 
 export function parseQuestion(line) {
   if (!isQuestionCandidate(line)) return null;

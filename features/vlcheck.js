@@ -33,12 +33,13 @@ const pageLink = (q) => slideLink(q.parts, q.seite, q.wort, `(p.${q.seite})`, q.
 const KINDS = [
   { art: 'titel', icon: '✎', one: 'Umformulierung', many: 'Umformulierungen' },
   { art: 'korrektur', icon: '≠', one: 'Korrektur', many: 'Korrekturen' },
+  { art: 'antwort', icon: '↳', one: 'Antwort', many: 'Antworten' }, // auf „Frage: …“ im Mitschrieb; Ergänzung mit `antwort: true`
   { art: 'wichtig', icon: '!', one: 'wichtige Ergänzung', many: 'wichtige Ergänzungen' }, // Ergänzung mit `wichtig: true`
   { art: 'ergaenzung', icon: '+', one: 'Ergänzung', many: 'Ergänzungen' },
   { art: 'tippfehler', icon: 'Aa', one: 'Tippfehler', many: 'Tippfehler' }, // auch alle auf einmal; nicht in „Durchgehen“
 ];
-const kindOf = (s) => (s.art === 'ergaenzung' && s.wichtig ? 'wichtig' : s.art);
-const LABEL = { titel: 'Frage umformulieren', korrektur: 'Korrektur', wichtig: 'Wichtige Ergänzung', ergaenzung: 'Ergänzung', tippfehler: 'Tippfehler', frage: 'Neue Frage' };
+const kindOf = (s) => (s.art === 'ergaenzung' && s.antwort ? 'antwort' : s.art === 'ergaenzung' && s.wichtig ? 'wichtig' : s.art);
+const LABEL = { titel: 'Frage umformulieren', korrektur: 'Korrektur', antwort: 'Antwort auf deine Frage', wichtig: 'Wichtige Ergänzung', ergaenzung: 'Ergänzung', tippfehler: 'Tippfehler', frage: 'Neue Frage' };
 
 const tasksOf = (ids) => (Array.isArray(ids) && ids.length ? ids : ['pruefen']); // ältere Anfragen haben keine Liste
 const taskNames = (ids) => TASKS.filter((t) => tasksOf(ids).includes(t.id)).map((t) => t.label).join(' + ');
@@ -351,7 +352,8 @@ export function createVLCheck(ui, opts) {
 
   /** Rückmeldung von Claude zur ganzen VL, über der ersten Frage; bleibt bis zur nächsten Anfrage, zugeklappt nur eine Zeile. */
   function paintNote() {
-    const text = req && res?.id === req.id && res.status === 'fertig' ? res.nachricht : '';
+    let text = req && res?.id === req.id && res.status === 'fertig' ? res.nachricht : '';
+    if (text && memo.notizWeg === text) text = ''; // gelöscht; eine neue Rückmeldung erscheint wieder
     note.hidden = !text;
     const zu = memo.notizZu === req?.id;
     const sig = text ? `${res.at}|${zu}` : '';
@@ -362,7 +364,14 @@ export function createVLCheck(ui, opts) {
       const q = res.quellen?.find((x) => x.nr === +nr);
       return q ? pageLink({ parts: q.parts, seite: +seite, wort: q.worte[seite - 1] }) : all;
     });
+    const weg = () => {
+      if (!confirm('Rückmeldung von Claude zu dieser VL löschen? Die Vorschläge bleiben.')) return;
+      memo.notizWeg = text;
+      saveMemo();
+      paintNote();
+    };
     note.replaceChildren(
+      h('button', { type: 'button', class: 'vlc-note-del', title: 'Löschen', 'aria-label': 'Rückmeldung löschen', onclick: weg }, '×'),
       h('button', { type: 'button', class: 'vlc-note-head', 'aria-expanded': String(!zu), onclick: () => { memo.notizZu = zu ? null : req.id; saveMemo(); paintNote(); } },
         h('span', {}, '✦ Claude zu dieser VL'), h('span', { class: 'muted' }, zu ? 'anzeigen' : 'einklappen')),
       ...(zu ? [] : [h('div', { class: 'vlc-note-text' }, renderMarkdown(md))]));

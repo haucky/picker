@@ -1,7 +1,8 @@
 // Gemeinsamer Markdown-Editor (CodeMirror 6) mit Live-Vorschau wie in Obsidian: Markdown wird gerendert,
 // nur wo der Cursor steht, ist der Quelltext zu sehen (Inline-Formatierung pro Element, Überschriften,
 // Listen und Zitate pro Zeile). Ohne Fokus ist alles gerendert. ```mermaid-Blöcke erscheinen als Diagramm
-// (mermaid.js), solange der Cursor nicht darin steht.
+// (mermaid.js), solange der Cursor nicht darin steht. Links auf Folien klappen nie auf (ihre Adressen sind sehr lang):
+// ein Baustein, den der Cursor überspringt; kopiert wird trotzdem das ganze Markdown.
 import {
   EditorState, EditorView, ViewPlugin, Decoration, WidgetType, keymap, placeholder as cmPlaceholder, Prec,
   StateField, StateEffect, showTooltip, EditorSelection,
@@ -14,7 +15,7 @@ import { sentenceAround } from './aicorrect.js';
 import { HIGHLIGHT_COLORS, HIGHLIGHT_EMOJI_RE, splitHighlight } from './highlight.js';
 import { isMermaidFence, mermaidElement } from './mermaid.js';
 import { smartTypography } from './typography.js';
-import { h, popMenu, closeMenu, FINDER_KEY, openSlideLink } from './dom.js';
+import { h, popMenu, closeMenu, FINDER_KEY, openSlideLink, isSlideLink } from './dom.js';
 
 const IMAGE_EXT = /\.(png|jpe?g|gif|webp|svg|bmp|avif)$/i;
 const WIKI_RE = /(!?)\[\[([^\]\n]+?)\]\]/g;
@@ -101,7 +102,11 @@ class LinkWidget extends WidgetType {
   ignoreEvent() { return true; }
 }
 
-/** Gerenderter [Text](URL): nur der Text, wie ein Link; antippen öffnet (bearbeiten: Cursor per Pfeiltasten hinein). */
+const LINK_RE = /^\[([^\]]*)\]\(\s*<?([^)\s>]*)/;
+/** Gehört `src` ([Text](URL)) zu einer Folie? */
+const isSlideSource = (src) => { const m = LINK_RE.exec(src); return !!m && isSlideLink(m[2]); };
+
+/** Gerenderter [Text](URL): nur der Text, wie ein Link; antippen öffnet (bearbeiten: Cursor per Pfeiltasten hinein, Folien: openLinkBox). */
 class WebLinkWidget extends WidgetType {
   constructor(text, href, open) { super(); this.text = text; this.href = href; this.open = open; }
   eq(o) { return o.text === this.text && o.href === this.href; }
@@ -114,7 +119,7 @@ class WebLinkWidget extends WidgetType {
     a.addEventListener('click', (e) => { e.preventDefault(); openHref(this.href, this.open); });
     return a;
   }
-  ignoreEvent() { return true; }
+  ignoreEvent(e) { return !(e.type === 'contextmenu' && isSlideLink(this.href)); } // Rechtsklick: Linktext ändern
 }
 
 /** Farbknopf in einer Markierung (Cursor im Bereich): öffnet die Farbauswahl. */
@@ -251,6 +256,7 @@ function livePreview({ openLink, resolveImage }) {
         return touches(l.from, l.to);
       };
       const out = [];
+      const slides = []; // Folien-Links: für den Cursor ein Zeichen
       const hide = (from, to) => { if (to > from) out.push(Decoration.replace({}).range(from, to)); };
       const tree = syntaxTree(state);
       const code = [];
@@ -295,7 +301,8 @@ function livePreview({ openLink, resolveImage }) {
               return name !== 'InlineCode';
             }
             if (name === 'Link') {
-              if (touches(node.from, node.to)) return false;
+              const slide = isSlideSource(state.doc.sliceString(node.from, node.to));
+              if (!slide && touches(node.from, node.to)) return false;
               // - [*] / - [!] / - [e]: Listen-Marker, kein Link (der Parser liest [*] als Link ohne Ziel)
               if (/^\[[*!e]\]$/.test(state.doc.sliceString(node.from, node.to)) &&
                 state.doc.sliceString(state.doc.lineAt(node.from).from, node.from).match(/^\s*[-*+]\s$/)) return false;
@@ -312,7 +319,9 @@ function livePreview({ openLink, resolveImage }) {
               if (href) {
                 // nur der Linktext, hervorgehoben; antippen öffnet – die URL erscheint erst mit dem Cursor im Link
                 const shown = state.doc.sliceString(node.from + 1, textEnd) || href;
-                out.push(Decoration.replace({ widget: new WebLinkWidget(shown, href, openLink) }).range(node.from, node.to));
+                const deco = Decoration.replace({ widget: new WebLinkWidget(shown, href, openLink) }).range(node.from, node.to);
+                out.push(deco);
+                if (slide) slides.push(deco);
                 code.push([node.from, node.to]); // darin keine ==Markierung== (der Link ist schon ersetzt)
                 return false;
               }
@@ -417,9 +426,10 @@ function livePreview({ openLink, resolveImage }) {
           if (!inCode(a)) out.push(Decoration.mark({ class: 'cm-tag' }).range(a, a + m[2].length));
         }
       }
+      this.atomic = Decoration.set(slides, true);
       return Decoration.set(out, true);
     }
-  }, { decorations: (v) => v.decorations });
+  }, { decorations: (v) => v.decorations, provide: (p) => EditorView.atomicRanges.of((view) => view.plugin(p)?.atomic || Decoration.none) });
 }
 
 /* ---------- Mermaid-Diagramme ---------- */
@@ -966,8 +976,9 @@ function closeLinkBox(view) {
 /**
  * Feld unter dem Cursor: eine URL ergibt [Text](URL), ein Notizname (Vorschläge aus `notes()`) [[Notiz]] bzw.
  * [[Notiz|Text]]. Markierter Text wird zum Linktext; steht der Cursor in einem [Text](URL), wird dessen URL bearbeitet.
+ * Neben einem Folien-Link (oder `at` = Stelle davor) wird nur dessen Text bearbeitet, das Ziel bleibt.
  */
-function openLinkBox(view, notes, { placeholder = 'URL oder Notiz …' } = {}) {
+function openLinkBox(view, notes, { placeholder = 'URL oder Notiz …', at = null } = {}) {
   closeLinkBox();
   const { state } = view;
   const sel = state.selection.main;
@@ -975,10 +986,24 @@ function openLinkBox(view, notes, { placeholder = 'URL oder Notiz …' } = {}) {
   let to = sel.to;
   let text = state.sliceDoc(from, to);
   let value = '';
-  if (sel.empty) {
+  let slide = null; // Ziel des Folien-Links, dessen Text bearbeitet wird
+  const linkAt = (pos, side) => {
+    for (let n = syntaxTree(state).resolveInner(pos, side); n; n = n.parent) if (n.name === 'Link') return n;
+    return null;
+  };
+  const near = at != null ? [linkAt(at, 1)] : sel.empty ? [linkAt(sel.head, -1), linkAt(sel.head, 1)] : [linkAt(sel.from, 1)].filter((n) => n?.from === sel.from && n.to === sel.to);
+  const hit = near.find((n) => n && isSlideSource(state.sliceDoc(n.from, n.to)));
+  if (hit) {
+    const src = state.sliceDoc(hit.from, hit.to);
+    from = hit.from;
+    to = hit.to;
+    value = LINK_RE.exec(src)[1];
+    slide = src.slice(value.length + 2); // alles ab der Klammer
+    text = '';
+  } else if (sel.empty) {
     for (let n = syntaxTree(state).resolveInner(sel.head, -1); n; n = n.parent) {
       if (n.name !== 'Link') continue;
-      const m = /^\[([^\]]*)\]\(\s*<?([^)\s>]*)/.exec(state.sliceDoc(n.from, n.to));
+      const m = LINK_RE.exec(state.sliceDoc(n.from, n.to));
       if (m) { from = n.from; to = n.to; text = m[1]; value = m[2]; }
       break;
     }
@@ -987,9 +1012,9 @@ function openLinkBox(view, notes, { placeholder = 'URL oder Notiz …' } = {}) {
   const input = document.createElement('input');
   input.type = 'text';
   input.className = 'cm-linkbox-input';
-  input.placeholder = placeholder;
+  input.placeholder = slide ? 'Linktext' : placeholder;
   input.value = value;
-  input.setAttribute('aria-label', 'Link: URL oder Notiz');
+  input.setAttribute('aria-label', slide ? 'Linktext' : 'Link: URL oder Notiz');
   const list = document.createElement('div');
   list.className = 'cm-linkbox-list';
   const hint = document.createElement('div');
@@ -1003,7 +1028,11 @@ function openLinkBox(view, notes, { placeholder = 'URL oder Notiz …' } = {}) {
   const apply = (note) => {
     const v = input.value.trim();
     let insert;
-    if (note) insert = text && text !== note.title ? `[[${note.title}|${text}]]` : `[[${note.title}]]`;
+    if (slide) {
+      const t = v.replace(/[[\]\\]/g, ''); // würde den Link zerstören
+      if (!t || t === value) return closeLinkBox(view);
+      insert = `[${t}]${slide}`;
+    } else if (note) insert = text && text !== note.title ? `[[${note.title}|${text}]]` : `[[${note.title}]]`;
     else if (!v) return closeLinkBox(view);
     else if (URL_RE.test(v)) insert = `[${text || v}](${toHref(v)})`;
     else insert = text && text !== v ? `[[${v}|${text}]]` : `[[${v}]]`;
@@ -1021,7 +1050,7 @@ function openLinkBox(view, notes, { placeholder = 'URL oder Notiz …' } = {}) {
       return b;
     }));
     const v = input.value.trim();
-    hint.textContent = !v ? (text ? `Linktext: „${text}“` : 'URL einfügen oder Notiz suchen')
+    hint.textContent = slide ? 'Enter: Linktext ändern, die Folie bleibt' : !v ? (text ? `Linktext: „${text}“` : 'URL einfügen oder Notiz suchen')
       : URL_RE.test(v) ? 'Enter: Web-Link' : hits.length ? 'Enter: Notiz-Link (↑/↓ wählen)' : `Enter: Link auf „${v}“`;
     place();
   };
@@ -1036,7 +1065,7 @@ function openLinkBox(view, notes, { placeholder = 'URL oder Notiz …' } = {}) {
   };
   const suggest = () => {
     const q = input.value.trim().toLowerCase();
-    hits = !q || URL_RE.test(q) || !notes ? [] : notes()
+    hits = slide || !q || URL_RE.test(q) || !notes ? [] : notes()
       .filter((n) => n.title.toLowerCase().includes(q))
       .sort((a, b) => b.title.toLowerCase().startsWith(q) - a.title.toLowerCase().startsWith(q) || a.title.length - b.title.length)
       .slice(0, 6);
@@ -1307,10 +1336,14 @@ function contextMenu(notes, menuExtra) {
       const item = (label, run, title) => h('button', { type: 'button', class: 'qmenu-item', role: 'menuitem', title,
         onmousedown: (ev) => ev.preventDefault(), onclick: () => { closeMenu(); run(); } }, label);
       const clip = navigator.clipboard;
+      const link = e.target.closest?.('.cm-link');
+      const linkPos = link ? view.posAtDOM(link) : -1;
+      const onSlide = link && isSlideLink(link.title);
       const extra = menuExtra ? menuExtra(view.state.doc.lineAt(range.head).number - 1) || [] : [];
       popMenu({ left: e.clientX, top: e.clientY, bottom: e.clientY }, (box) => box.replaceChildren(...[
         ...extra.map((x) => item(x.label, x.run, x.title)),
-        extra.length ? h('div', { class: 'qmenu-sep' }) : null,
+        onSlide ? item('Linktext ändern …', () => openLinkBox(view, notes, { at: linkPos })) : null,
+        extra.length || onSlide ? h('div', { class: 'qmenu-sep' }) : null,
         item(`🔍 Suchen … (${FINDER_KEY})`, () => window.dispatchEvent(new CustomEvent('finder:open', { detail: { view } })),
           'Volltextsuche, Treffer im Fenster öffnen; dort Link kopieren oder hier einfügen'),
         h('div', { class: 'qmenu-sep' }),
