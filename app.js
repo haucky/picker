@@ -330,8 +330,8 @@ function permissionBar() {
 permissionBar();
 
 /**
- * Abgleich-Fortschritt als kleine Pille oben rechts – in jedem Tab, damit man währenddessen schon im Review
- * oder in Study weiterarbeiten kann (auf Home steht der Stand zusätzlich unten).
+ * Was beim Start und Abgleich gerade passiert, als dünne Linie mit kleinem Label oben in der Mitte – in jedem Tab, damit
+ * man währenddessen schon im Review oder in Study weiterarbeiten kann (auf Home steht der Stand zusätzlich unten).
  */
 function syncPill() {
   const pill = document.createElement('div');
@@ -345,18 +345,38 @@ function syncPill() {
   bar.append(fill);
   pill.append(label, bar);
   document.body.append(pill);
-  let timer = 0;
+  let timer = 0;   // Verzögerung bis zum Einblenden
+  let clock = 0;   // Sekundenzähler, solange sichtbar
+  let kind = '';   // Schritt ohne Zahlen: beginnt ein neuer, zählen die Sekunden von vorn
+  let since = 0;
   const render = () => {
     const pr = core.syncProgress;
-    label.textContent = pr ? `Abgleich ${Math.round((pr.done / pr.total) * 100)} %` : 'Abgleich …';
+    const s = Math.floor((Date.now() - since) / 1000);
+    // Dauert ein Schritt ohne bekannten Umfang länger, zeigen die Sekunden, dass es weitergeht
+    label.textContent = core.step + (!pr && s >= 2 ? ` · ${s} s` : '');
     bar.classList.toggle('indeterminate', !pr);
-    fill.style.width = pr ? `${(pr.done / pr.total) * 100}%` : '';
+    fill.style.width = pr ? `${pr.total ? (pr.done / pr.total) * 100 : 100}%` : '';
   };
-  core.on('status', ({ syncing }) => {
-    if (!syncing) { clearTimeout(timer); timer = 0; pill.hidden = true; return; }
+  core.on('status', ({ step }) => {
+    if (!step) {
+      clearTimeout(timer);
+      clearInterval(clock);
+      timer = clock = 0;
+      kind = '';
+      pill.hidden = true;
+      return;
+    }
+    const k = step.replace(/\d+/g, '');
+    if (k !== kind) { kind = k; since = Date.now(); }
     if (!pill.hidden) { render(); return; }
-    // kurze Abgleiche (übers Log, meist < 1 s) nicht aufblitzen lassen; danach mit dem jeweils neuesten Stand
-    timer ||= setTimeout(() => { timer = 0; if (core.syncing) { render(); pill.hidden = false; } }, 800);
+    // ganz kurze Abgleiche nicht aufblitzen lassen
+    timer ||= setTimeout(() => {
+      timer = 0;
+      if (!core.step) return;
+      render();
+      pill.hidden = false;
+      clock = setInterval(render, 1000);
+    }, 250);
   });
 }
 syncPill();

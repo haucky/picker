@@ -9,6 +9,7 @@ const CHANGE_LOG_FILE = 'changes.log';
 const LOG_OVERLAP = 60 * 1000;                     // Plugin schreibt gebündelt; Einträge können etwas später ankommen
 // Sicherheitsnetz für Änderungen, die nicht im Log stehen (siehe safetyCheck): ein getFile() je Notiz ist auf Android teuer
 const SLICE = 300;                                 // so viele Notizen je Abgleich reihum prüfen
+const LOG_CONCURRENCY = 8;                         // Dateien aus dem Log: die Anzeige wartet darauf
 const SLICE_CONCURRENCY = 4;                       // sanft, es läuft neben der Bedienung
 const LIST_EVERY = 7 * 24 * 60 * 60 * 1000;        // Ordner auflisten (neue/gelöschte Dateien), ohne die Dateien zu prüfen
 const SYNC_META_KEY = 'syncMeta';
@@ -188,6 +189,12 @@ function loadAttachments(core) {
 }
 let syncRun = 0;
 
+/** Für Fortschritts-Meldungen: true höchstens alle 120 ms. */
+function throttle() {
+  let last = 0;
+  return () => { const now = performance.now(); if (now - last < 120) return false; last = now; return true; };
+}
+
 export const core = {
   /** @type {FileSystemDirectoryHandle|null} */
   vault: null,
@@ -202,13 +209,26 @@ export const core = {
   on(event, fn) { listeners[event].add(fn); return () => listeners[event].delete(fn); },
   emit(event, data) { for (const fn of listeners[event]) fn(data); },
 
-  /** Fortschritt des laufenden Abgleichs: { done, total } oder null (unbekannt, z. B. beim Abgleich übers Log). */
+  /** Was gerade läuft (Laden, Vault öffnen, Abgleich) als kurzer Text für die Anzeige oben, sonst null. */
+  step: null,
+  /** Fortschritt dieses Schritts: { done, total } oder null (Umfang noch unbekannt). */
   syncProgress: null,
 
-  setStatus(text, progress = null) {
+  setStep(text, progress = null) {
+    this.step = text;
+    this.syncProgress = progress;
+    this.statusText = this.notes.size && !this.loading ? `${this.countLabel()} · ${text}` : text;
+    this.emitStatus();
+  },
+  emitStatus() {
+    this.emit('status', { text: this.statusText, needsPermission: this.needsPermission, syncing: this.syncing, step: this.step, progress: this.syncProgress });
+  },
+
+  /** Ruhezustand bzw. Meldung; während eines Abgleichs bleibt dessen Schritt stehen. */
+  setStatus(text) {
     this.statusText = text;
-    this.syncProgress = this.syncing ? progress : null;
-    this.emit('status', { text, needsPermission: this.needsPermission, syncing: this.syncing, progress: this.syncProgress });
+    if (!this.syncing) { this.step = null; this.syncProgress = null; }
+    this.emitStatus();
   },
   countLabel() {
     const n = this.notes.size;
@@ -227,10 +247,21 @@ export const core = {
     try {
       this.vault = (await tx('handles', 'readonly', (s) => s.get('vault'))) || null;
       if (this.vault) {
-        for (const n of await tx('notes', 'readonly', (s) => s.getAll())) this.notes.set(n.path, makeNote(n));
+        this.loading = true;
+        this.setStep('Lade Notizen …');
+        const stored = await tx('notes', 'readonly', (s) => s.getAll());
+        const due = throttle();
+        due();
+        for (const n of stored) {
+          this.notes.set(n.path, makeNote(n));
+          if (!due()) continue;
+          this.setStep(`Lade Notizen ${this.notes.size} / ${stored.length}`, { done: this.notes.size, total: stored.length });
+          await new Promise((r) => setTimeout(r)); // sonst zeichnet der Browser die Anzeige nicht
+        }
         this.syncMeta = (await this.kv.get(SYNC_META_KEY)) || null;
       }
     } catch { /* IndexedDB nicht verfügbar */ }
+    this.loading = false;
     return !!this.vault;
   },
 
@@ -349,6 +380,8 @@ export const core = {
    */
   async sync({ full = false } = {}) {
     if (!this.vault || this.syncing) return;
+    const opened = Date.now();
+    this.setStep('Öffne Vault …');
     if ((await this.queryPermission().catch(() => null)) !== 'granted') {
       this.needsPermission = true;
       this.setStatus(`${this.countLabel()} · Zugriff nötig für Aktualisierung`);
@@ -360,23 +393,27 @@ export const core = {
     this.syncing = true;
     const started = Date.now();
     const meta = { ...(this.syncMeta || (await this.kv.get(SYNC_META_KEY).catch(() => null)) || {}) };
-    this.setStatus(this.notes.size ? `${this.countLabel()} · aktualisiere …` : 'Lese Dateiliste …');
+    const times = { open: started - opened }; // Dauer je Schritt (Settings), um langsame Starts zu verstehen
+    let why = full ? 'von Hand' : 'erster Abgleich';
 
     try {
       let mode = 'full';
       let changed = 0;
       if (!full && this.notes.size && meta.lastSync && meta.lastFull) {
+        this.setStep('Lese Änderungen …');
         const log = await this.readChangeLog().catch(() => null);
+        times.log = Date.now() - started;
+        why = log?.length ? 'Plugin-Log reicht nicht weit genug zurück' : 'kein Plugin-Log';
         // Das Log muss vor dem letzten Abgleich beginnen, sonst könnten Änderungen fehlen.
         if (log && log.length && log[0].t <= meta.lastSync) {
           mode = 'log';
           changed = await this.applyLog(log, meta.lastSync - LOG_OVERLAP, run);
         }
       }
-      if (mode === 'full') changed = await this.fullScan(run);
+      if (mode === 'full') changed = await this.fullScan(run, times);
       if (run !== syncRun) return;
 
-      Object.assign(meta, { lastSync: started, mode, changed, duration: Date.now() - started });
+      Object.assign(meta, { lastSync: started, mode, changed, duration: Date.now() - started, times, why: mode === 'full' ? why : '' });
       if (mode === 'full') Object.assign(meta, { lastFull: started, cursor: '', checkedTo: 0, checkedFixed: 0 });
       this.syncMeta = meta;
       await this.kv.set(SYNC_META_KEY, meta).catch(() => {});
@@ -396,11 +433,17 @@ export const core = {
   },
 
   /** Vollständiger Abgleich: prüft jede Datei (Größe/Änderungsdatum). Gibt die Zahl geänderter Dateien zurück. */
-  async fullScan(run) {
+  async fullScan(run, times = {}) {
     const first = this.notes.size === 0;
+    const listing = Date.now();
+    const due = throttle();
+    this.setStep('Suche Dateien …');
     // alle Dateien in einem Durchgang: Notizen abgleichen, den Rest als Anhang-Index merken (Bilder im Review)
-    const all = await listFiles(this.vault, '', [], true);
+    const all = await listFiles(this.vault, '', [], true, (n) => {
+      if (run === syncRun && due()) this.setStep(`Suche Dateien … ${n}`);
+    });
     if (run !== syncRun) return 0;
+    times.list = Date.now() - listing;
     const found = all.filter((f) => f.name.toLowerCase().endsWith('.md'));
     setAttachments(all.filter((f) => !f.name.toLowerCase().endsWith('.md')));
     const seen = new Set();
@@ -408,6 +451,8 @@ export const core = {
     let changed = 0;
     let done = 0;
     let next = 0;
+    const report = () => this.setStep(`${first ? 'Lese' : 'Prüfe'} ${done} / ${found.length}`, { done, total: found.length });
+    report();
 
     const flush = async () => {
       if (!pending.length) return;
@@ -430,10 +475,8 @@ export const core = {
           changed++;
           if (pending.length >= 200) await flush();
         }
-        if (++done % 100 === 0) {
-          this.setStatus(first ? `Indexiere ${done} / ${found.length} …` : `${this.countLabel()} · prüfe ${done} / ${found.length} …`,
-            { done, total: found.length });
-        }
+        done++;
+        if (run === syncRun && due()) report();
       }
     };
     await Promise.all(Array.from({ length: READ_CONCURRENCY }, worker));
@@ -456,12 +499,17 @@ export const core = {
       if (e.t < since) continue;
       for (const p of [e.path, e.oldPath]) if (p && isNotePath(p)) touched.add(p);
     }
-    return this.checkPaths([...touched], run);
+    const total = touched.size;
+    const due = throttle();
+    const report = (done) => { if (run === syncRun && due()) this.setStep(`Prüfe Änderungen ${done} / ${total}`, { done, total }); };
+    if (total) report(0);
+    return this.checkPaths([...touched], run, LOG_CONCURRENCY, report);
   },
 
   /** Prüft einzelne Notizen (Größe/Änderungsdatum), liest geänderte neu ein und vergisst gelöschte. Gibt die Zahl der Änderungen zurück. */
-  async checkPaths(paths, run, concurrency = 1) {
+  async checkPaths(paths, run, concurrency = 1, onProgress = null) {
     let changed = 0;
+    let done = 0;
     let next = 0;
     const worker = async () => {
       while (next < paths.length && run === syncRun) {
@@ -479,6 +527,8 @@ export const core = {
           if (err.name !== 'NotFoundError' && err.name !== 'TypeMismatchError') throw err;
           this.forget(path);
           if (had) changed++;
+        } finally {
+          onProgress?.(++done);
         }
       }
     };
@@ -788,14 +838,15 @@ async function write(handle, text) {
   await w.close();
 }
 
-async function listFiles(dir, prefix, out, all = false) {
+async function listFiles(dir, prefix, out, all = false, onFound = null) {
   const subdirs = [];
   for await (const [name, handle] of dir.entries()) {
     const path = prefix ? `${prefix}/${name}` : name;
     if (handle.kind === 'directory') {
-      if (!HIDDEN_DIRS.has(name) && path !== SLIDES_DIR) subdirs.push(listFiles(handle, path, out, all));
+      if (!HIDDEN_DIRS.has(name) && path !== SLIDES_DIR) subdirs.push(listFiles(handle, path, out, all, onFound));
     } else if (all || name.toLowerCase().endsWith('.md')) {
       out.push({ path, name, handle });
+      onFound?.(out.length);
     }
   }
   await Promise.all(subdirs);

@@ -45,6 +45,9 @@ function renderInfo() {
     row('Status', core.statusText || '–'),
     row('Letzter Abgleich', m.lastSync ? `${fmt(m.lastSync)} (${ago(m.lastSync)})` : '–'),
     row('Art', m.lastSync ? `${mode} · ${m.changed ?? 0} Datei(en) aktualisiert · ${((m.duration || 0) / 1000).toFixed(1)} s` : '–'),
+    m.times ? row('Dauer je Schritt', [['Vault öffnen', m.times.open], ['Log lesen', m.times.log], ['Dateien suchen', m.times.list]]
+      .filter(([, t]) => t != null).map(([l, t]) => `${l} ${(t / 1000).toFixed(1)} s`).join(' · ')) : '',
+    m.why ? row('Vollständig, weil', m.why) : '',
     row('Letzter vollständiger', m.lastFull ? `${fmt(m.lastFull)} (${ago(m.lastFull)})` : '–'),
     m.mode === 'log' ? row('Reihum geprüft', `${Math.min(m.checkedTo ?? 0, core.notes.size)} von ${core.notes.size}` + (m.checkedFixed ? ` · ${m.checkedFixed} am Log vorbei geändert` : '')) : '',
   );

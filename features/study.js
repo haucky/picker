@@ -532,6 +532,7 @@ function renderEditor(text) {
     items: () => parseDoc(ed.cm.value).items,
     state: (title) => stateOf(title),
     titleNow: (title) => [...(ed?.renames || [])].find(([, old]) => old === title)?.[0] ?? title,
+    rename: renameQuestion,
     save: async () => { if (isDirty()) await save(); return !!ed && !isDirty(); },
   }) : null;
   const host = h('div', { class: 'md-editor', 'aria-label': 'Fragen und Inhalte' });
@@ -554,7 +555,7 @@ function renderEditor(text) {
   const backup = backupNotice(text);
   if (backup) parts.push(backup);
   if (ed.day != null && ed.originals.every((o) => PLACEHOLDER_RE.test(o.title))) parts.push(filesNotice());
-  parts.push(ed.issuesBox.errors, ed.issuesBox.warnings, ...(ed.check ? [ed.check.bar] : []), tx.panel ? h('div', { class: 'vl-body' }, host, tx.panel) : host);
+  parts.push(ed.issuesBox.errors, ed.issuesBox.warnings, ...(ed.check ? [ed.check.bar, ed.check.note] : []), tx.panel ? h('div', { class: 'vl-body' }, host, tx.panel) : host);
   editEl.replaceChildren(...parts);
   ed.cm = createQuestionEditor(ui, {
     parent: host,
@@ -572,7 +573,7 @@ function renderEditor(text) {
   });
   ed.check?.attach(ed.cm);
   // in den Text klicken = schreiben wollen: Review-Modus aus
-  host.addEventListener('focusin', (e) => { if (e.target.closest('.vlc-neu, .vlc-beleg')) return; ed?.check?.stop(); if (ed) ed.cursorSet = true; if (ed?.review) setReview(false); });
+  host.addEventListener('focusin', (e) => { if (e.target.closest('.vlc-neu, .vlc-beleg, .vlc-hier-btn')) return; ed?.check?.stop(); if (ed) ed.cursorSet = true; if (ed?.review) setReview(false); });
   update();
 }
 

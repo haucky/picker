@@ -3,7 +3,7 @@
 // <Vault>/.picker/ki/: anfrage-<key>.json schreibt die PWA, antwort-<key>.json und watch.json dieses Skript.
 //   warten [vault]            wartet auf eine Anfrage, legt sie in .vl-ki/<key>/ ab (auftrag.md, quellen/) und endet
 //   bild <key> <nr> <seite>   eine Seite der Quelle <nr> als PNG (für Folien, die vor allem aus Bildern bestehen)
-//   fertig <key>              prüft .vl-ki/<key>/vorschlaege.json und schickt sie an die PWA
+//   fertig <key>              prüft .vl-ki/<key>/vorschlaege.json und nachricht.md und schickt beides an die PWA
 //   fehler <key> <text>       meldet der PWA, dass es nicht geklappt hat
 import fs from 'node:fs';
 import os from 'node:os';
@@ -13,12 +13,13 @@ import { fileURLToPath } from 'node:url';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const WORK = path.join(HERE, '..', '.vl-ki');
+const MAX_NACHRICHT = 2000; // Zeichen
 const MAX = { ergaenzung: 20, frage: 8 }; // Ergänzungen: nur Notbremse, die Menge regelt vl-watch.md
 const MAX_WUNSCH = { ergaenzung: 30, frage: 30 }; // mit Zusatz der Person („gern mehr Fragen“)
 // Aufgaben (Kennungen wie TASKS in features/vlcheck.js) und welche Arten von Einträgen sie liefern; Regeln: vl-watch.md
 // gemeinsam mit der PWA; als data:-URL, weil Node .js-Dateien ohne package.json nicht als ES-Modul lädt
 const { mergeRects } = await import('data:text/javascript,' + encodeURIComponent(fs.readFileSync(path.join(HERE, '../features/pdfmark.js'), 'utf8')));
-const AUFGABEN = { pruefen: ['korrektur', 'ergaenzung', 'frage'], belege: ['beleg'] };
+const AUFGABEN = { pruefen: ['titel', 'korrektur', 'ergaenzung', 'frage'], belege: ['beleg'] };
 const aufgabenVon = (req) => { const a = (req.aufgaben || ['pruefen']).filter((x) => AUFGABEN[x]); return a.length ? a : ['pruefen']; };
 const [cmd, ...args] = process.argv.slice(2);
 
@@ -90,6 +91,7 @@ function prepare(vault, ki, { key, req }) {
     `# ${req.deck}, ${req.tag}${req.titel ? ' – ' + req.titel : ''}`, '',
     `AUFGABEN: ${aufgabenVon(req).join(', ')}`, '',
     ...(req.wunsch ? ['## Zusatz der Person zu dieser Anfrage (beachten, Regeln in vl-watch.md)', ...req.wunsch.split('\n').map((l) => '> ' + l), ''] : []),
+    ...(req.letzte ? ['## Deine letzte Rückmeldung zu dieser VL (daran anknüpfen, nicht wiederholen)', ...req.letzte.split('\n').map((l) => '> ' + l), ''] : []),
     '## Quellen', ...(quellen.length ? quellen.map((q) => `- Quelle ${q.nr} (${q.folien ? 'FOLIEN' : 'Literatur'}, ${q.worte.length} Seiten, ${q.zeichen} Zeichen${q.zeichen < q.worte.length * 60 ? ', KAUM TEXT → Seiten als Bild ansehen' : ''}): ${q.parts.at(-1)} → ${rel}/quellen/${String(q.nr).padStart(2, '0')}.txt`) : ['- keine Dateien zugeordnet: nur Allgemeinwissen, alles mit "wissen": true']),
     ...probleme.map((p) => `- NICHT LESBAR: ${p}`), '',
     '## Schon verworfen (nicht noch einmal vorschlagen, auch nicht sinngemäß)', ...((req.verworfen || []).map((v) => '- ' + JSON.stringify(v))), '',
@@ -98,7 +100,7 @@ function prepare(vault, ki, { key, req }) {
     ...(req.notizen || []).flatMap((n) => [`<<<FRAGE status=${n.status}>>> ${n.frage}?`, ...n.antwort.split('\n').map((l, i) => `${i + 1}| ${l}`), '']),
   ].join('\n'));
   writeJSON(path.join(ki, `antwort-${key}.json`), { id: req.id, status: 'arbeitet', at: Date.now() });
-  console.log(`ANFRAGE ${key}\nAufgaben: ${aufgabenVon(req).join(', ')}${req.wunsch ? '\nZusatz der Person: ' + req.wunsch.replace(/\n/g, ' / ') : ''}\nAuftrag: ${rel}/auftrag.md\nQuellen: ${quellen.length}${probleme.length ? ` (${probleme.length} nicht lesbar)` : ''}\nErgebnis nach: ${rel}/vorschlaege.json, danach: node scripts/vl-ki.mjs fertig ${key}`);
+  console.log(`ANFRAGE ${key}\nAufgaben: ${aufgabenVon(req).join(', ')}${req.wunsch ? '\nZusatz der Person: ' + req.wunsch.replace(/\n/g, ' / ') : ''}\nAuftrag: ${rel}/auftrag.md\nQuellen: ${quellen.length}${probleme.length ? ` (${probleme.length} nicht lesbar)` : ''}\nErgebnis nach: ${rel}/vorschlaege.json und ${rel}/nachricht.md, danach: node scripts/vl-ki.mjs fertig ${key}`);
 }
 
 function warten() {
@@ -204,6 +206,18 @@ function check(list, { req, quellen }) {
     if (!arten.includes(s.art)) { err(`„art“ muss eine von ${arten.join(', ')} sein`); return []; }
     if (!oneLine(s.frage)) { err('„frage“ fehlt'); return []; }
     const frage = s.frage.trim().replace(/\?+$/, '').trim();
+    if (s.art === 'titel') {
+      const neu = oneLine(s.neu) ? s.neu.trim().replace(/\?+$/, '').trim() : '';
+      if (!notes.has(frage)) err('Diese Frage gibt es im Mitschrieb nicht (Titel exakt übernehmen)');
+      if (!neu) err('„neu“ fehlt (die ganze neue Frage, eine Zeile)');
+      if (/[\\/:*"<>|?#[\]^]/.test(neu) || neu.length > 150) err('neue Frage: höchstens 150 Zeichen und keines von \\ / : * " < > | ? # [ ] ^ (Dateiname)');
+      if (neu.toLowerCase() !== frage.toLowerCase() && titles.has(neu.toLowerCase())) err('Diese Frage gibt es schon');
+      if (neu === frage) err('„neu“ ist gleich');
+      if (!oneLine(s.grund) || s.grund.length > 300) err('„grund“: ein bis zwei kurze Sätze (max. 300 Zeichen, eine Zeile)');
+      if (list.filter((x) => x.art === 'titel' && x.frage === s.frage).length > 1) err('je Frage nur ein neuer Titel');
+      titles.add(neu.toLowerCase());
+      return { id: `${req.id}-${i + 1}`, art: 'titel', frage, neu, grund: s.grund, quellen: [], wissen: false };
+    }
     if (s.art === 'beleg') {
       if (!notes.has(frage)) { err('Diese Frage gibt es im Mitschrieb nicht (Titel exakt übernehmen)'); return []; }
       return checkBelege(s, notes.get(frage), quellen, err).map((b, k) => ({ id: `${req.id}-${i + 1}-${k + 1}`, frage, ...b }));
@@ -255,9 +269,16 @@ function fertig() {
   let list;
   try { list = JSON.parse(fs.readFileSync(path.join(dir, 'vorschlaege.json'), 'utf8')); } catch (err) { die('vorschlaege.json nicht lesbar: ' + err.message); }
   const { errors, out } = check(list, meta);
+  let nachricht = '';
+  try { nachricht = fs.readFileSync(path.join(dir, 'nachricht.md'), 'utf8').trim(); } catch { /* fehlt */ }
+  if (!nachricht) errors.push('nachricht.md fehlt (Rückmeldung an die Person, siehe vl-watch.md)');
+  if (nachricht.length > MAX_NACHRICHT) errors.push(`nachricht.md: ${nachricht.length} Zeichen, höchstens ${MAX_NACHRICHT}`);
+  for (const [all, nr, seite] of nachricht.matchAll(/\{(\d+):(\d+)\}/g)) {
+    if (!meta.quellen.find((q) => q.nr === +nr)?.worte[seite - 1]) errors.push(`nachricht.md: ${all} gibt es nicht`);
+  }
   if (errors.length) die('Noch nicht abgeschickt, bitte korrigieren:\n- ' + errors.join('\n- '));
   if (!stillWanted(ki, meta)) return;
-  writeJSON(path.join(ki, `antwort-${meta.key}.json`), { id: meta.req.id, status: 'fertig', at: Date.now(), vorschlaege: out });
+  writeJSON(path.join(ki, `antwort-${meta.key}.json`), { id: meta.req.id, status: 'fertig', at: Date.now(), nachricht, quellen: meta.quellen.map(({ nr, parts, worte }) => ({ nr, parts, worte })), vorschlaege: out });
   const belege = out.filter((s) => s.art === 'beleg').length;
   console.log(`Abgeschickt, Vorschläge: ${out.length - belege}, Belege: ${belege}`);
 }
