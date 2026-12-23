@@ -28,7 +28,7 @@ const WISH_KEY = 'vlcheck-wuensche'; // localStorage: die letzten Zusätze an Cl
 const WISHES = 5;
 const wishes = () => { try { const l = JSON.parse(localStorage.getItem(WISH_KEY)); return Array.isArray(l) ? l : []; } catch { return []; } };
 const keepWish = (w) => { try { localStorage.setItem(WISH_KEY, JSON.stringify([w, ...wishes().filter((x) => x !== w)].slice(0, WISHES))); } catch { /* egal */ } };
-const pageLink = (q) => slideLink(q.parts, q.seite, q.wort, `(p.${q.seite})`);
+const pageLink = (q) => slideLink(q.parts, q.seite, q.wort, `(p.${q.seite})`, q.mark);
 const LABEL = { korrektur: 'Korrektur', ergaenzung: 'Ergänzung', frage: 'Neue Frage' };
 
 const tasksOf = (ids) => (Array.isArray(ids) && ids.length ? ids : ['pruefen']); // ältere Anfragen haben keine Liste

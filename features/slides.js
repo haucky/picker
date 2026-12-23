@@ -3,11 +3,13 @@
 // Link [Titel · Folie 12](ILIAS/…/datei.pdf#page=12) in den Mitschrieb einfügen; ein Klick darauf (überall, auch im
 // Review) öffnet sie wieder hier. Die Folien liegen im Vault im Ordner „ILIAS“. Absolute Pfade kennt der Browser nicht:
 // Von einem Pfad zählt deshalb der Teil hinter „/ILIAS/“ – so gilt er auch auf dem Handy.
+// Text markieren oder ▭ aufziehen ergibt einen Link auf genau diese Stelle (pdfmark.js); nur über ihn ist sie gelb zu sehen.
 import { h, SLIDES_ROOT, SLIDE_EVENT } from './dom.js';
 import {
   finderMenu, partsBelowRoot, extOf, stem, KIND, rootHandle, resolve, loadFiles, daysOf, assignedBy, allFiles, isSlides, linkedFiles,
   dragFile, changeFiles, dayText, installSlideFiles,
 } from './slidefiles.js';
+import { markToHash, hashToMark, mergeRects } from './pdfmark.js';
 
 const LAST_KEY = 'slides-last';       // localStorage: zuletzt offene Datei je VL
 const WIDTH_KEY = 'slides-width';     // localStorage: Breite in % des Fensters
@@ -30,19 +32,19 @@ export function fileLabel(name) {
   return label.length > LABEL_MAX ? label.slice(0, LABEL_MAX).replace(/\s+\S*$/, '') + ' …' : label;
 }
 
-/** Markdown-Link auf Seite `page` der Datei (Teile unterhalb des ILIAS-Ordners): kurz „Folie 9“ (oder `text`), ohne Seite der Dateiname. */
-export function slideLink(parts, page, word = 'Folie', text = null) {
+/** Markdown-Link auf Seite `page` der Datei (Teile unterhalb des ILIAS-Ordners): kurz „Folie 9“ (oder `text`), ohne Seite der Dateiname; `mark` = markierte Stelle. */
+export function slideLink(parts, page, word = 'Folie', text = null, mark = null) {
   const href = [SLIDES_ROOT, ...parts].join('/').normalize('NFC');
   const enc = encodeURI(href).replace(/[()#?]/g, (c) => '%' + c.charCodeAt(0).toString(16).toUpperCase());
-  return `[${text ? text : page ? `${word} ${page}` : fileLabel(parts.at(-1))}](${enc}${page ? '#page=' + page : ''})`;
+  return `[${text ? text : page ? `${word} ${page}` : fileLabel(parts.at(-1))}](${enc}${page ? '#page=' + page + markToHash(mark) : ''})`;
 }
 
-/** Ziel eines Folien-Links → { parts, page }. */
+/** Ziel eines Folien-Links → { parts, page, mark }. */
 export function parseSlideLink(href) {
   const [raw, hash = ''] = href.split('#');
   let path = raw;
   try { path = decodeURIComponent(raw); } catch { /* war schon dekodiert */ }
-  return { parts: partsBelowRoot(path), page: +(/page=(\d+)/.exec(hash)?.[1] || 0) || null };
+  return { parts: partsBelowRoot(path), page: +(/page=(\d+)/.exec(hash)?.[1] || 0) || null, mark: hashToMark(hash) };
 }
 
 /* ---------- Zuletzt offene Datei je VL ---------- */
@@ -210,11 +212,11 @@ async function showList() {
 
 /* ---------- Datei anzeigen ---------- */
 
-/** Öffnet eine Datei (Teile unterhalb des ILIAS-Ordners); ist sie schon offen, springt es nur zur Seite. */
-async function openFile(parts, page = null) {
+/** Öffnet eine Datei (Teile unterhalb des ILIAS-Ordners); ist sie schon offen, springt es nur zur Seite. `mark` = Stelle, die gelb erscheint. */
+async function openFile(parts, page = null, mark = null) {
   openPane();
   const same = viewer && viewer.parts.join('/').normalize('NFC') === parts.join('/').normalize('NFC');
-  if (same) { if (page) viewer.goTo?.(page, true); return; }
+  if (same) { if (page) viewer.goTo?.(page, true, mark); return; }
   closeFile();
   const my = ++run;
   const { bar, body } = pane;
@@ -227,13 +229,13 @@ async function openFile(parts, page = null) {
   try {
     const root = await rootHandle();
     if (my !== run) return;
-    if (!root) { showAccess(() => openFile(parts, page)); return; }
+    if (!root) { showAccess(() => openFile(parts, page, mark)); return; }
     const handle = await resolve(root, parts);
     if (handle.kind !== 'file') throw new Error('Das ist keine Datei');
     const file = await handle.getFile();
     if (my !== run) return;
     const kind = KIND[extOf(name)];
-    if (kind === 'pdf') await showPdf(file, parts, page, my, head);
+    if (kind === 'pdf') await showPdf(file, parts, page, my, head, mark);
     else if (kind) showMedia(file, kind, parts, head);
     else throw new Error('Dieses Format kann der Browser nicht anzeigen');
   } catch (err) {
@@ -278,7 +280,7 @@ function loadPdfjs() {
   return pdfjsP;
 }
 
-async function showPdf(file, parts, startPage, my, head) {
+async function showPdf(file, parts, startPage, my, head, startMark) {
   const pdfjs = await loadPdfjs();
   const data = await file.arrayBuffer();
   if (my !== run) return;
@@ -305,6 +307,17 @@ async function showPdf(file, parts, startPage, my, head) {
   });
   const holder = h('div', { class: 'slides-pages' }, ...pages.map((p) => p.el));
 
+  let marked = null; // { n, rects } der über einen Link geöffneten Stelle
+  const boxes = (rects, cls) => rects.map(([x, y, w, ht]) => {
+    const el = h('div', { class: cls });
+    Object.assign(el.style, { left: x / 10 + '%', top: y / 10 + '%', width: w / 10 + '%', height: ht / 10 + '%' });
+    return el;
+  });
+  const paintMark = () => {
+    holder.querySelectorAll('.slides-mark').forEach((el) => el.remove());
+    if (marked) pages[marked.n - 1].el.append(...boxes(marked.rects, 'slides-mark'));
+  };
+
   const clear = (p) => { p.job++; p.task?.cancel(); p.task = null; p.el.replaceChildren(); };
   const draw = async (p) => {
     const job = ++p.job;
@@ -324,6 +337,8 @@ async function showPdf(file, parts, startPage, my, head) {
       const text = h('div', { class: 'textLayer' });
       p.el.style.setProperty('--total-scale-factor', viewport.scale);
       p.el.replaceChildren(canvas, text);
+      if (marked?.n === p.n) paintMark();
+      if (picked?.n === p.n) dropPick(); // Vorschau hing an der alten Zeichnung
       await new pdfjs.TextLayer({ textContentSource: page.streamTextContent(), container: text, viewport }).render();
     } catch (err) {
       if (job === p.job && err.name !== 'RenderingCancelledException') console.warn(`Folie ${p.n}:`, err);
@@ -333,13 +348,21 @@ async function showPdf(file, parts, startPage, my, head) {
   const input = h('input', { type: 'text', inputmode: 'numeric', class: 'slides-num', value: '1', 'aria-label': 'Folie' });
   const me = {
     parts, page: 1,
-    goTo(n, flash = false) {
+    goTo(n, flash = false, mark = null) {
       const p = pages[Math.max(1, Math.min(total, n)) - 1];
-      body.scrollTop = p.el.offsetTop - 8;
+      if (flash) { marked = mark && { n: p.n, rects: mark }; paintMark(); }
+      const rects = marked?.n === p.n ? marked.rects : null;
+      // steht die Stelle weiter unten auf einer hohen Seite, so weit scrollen, dass sie zu sehen ist
+      const bottom = rects ? Math.max(...rects.map((r) => r[1] + r[3])) / 1000 * p.el.offsetHeight : 0;
+      const top = rects ? Math.min(...rects.map((r) => r[1])) / 1000 * p.el.offsetHeight : 0;
+      const need = bottom + 60 > body.clientHeight ? Math.min(top - 60, bottom + 60 - body.clientHeight) : 0;
+      body.scrollTop = p.el.offsetTop - 8 + Math.max(0, need);
+      if (rects && holder.clientWidth > body.clientWidth) body.scrollLeft = Math.min(...rects.map((r) => r[0])) / 1000 * holder.clientWidth - 40;
       setPage(p.n);
-      if (flash) { p.el.classList.remove('flash'); void p.el.offsetWidth; p.el.classList.add('flash'); }
+      if (flash && !rects) { p.el.classList.remove('flash'); void p.el.offsetWidth; p.el.classList.add('flash'); }
     },
     destroy() {
+      document.removeEventListener('selectionchange', onSelect);
       seen.disconnect();
       size.disconnect();
       clearTimeout(timer);
@@ -392,18 +415,100 @@ async function showPdf(file, parts, startPage, my, head) {
   input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); input.blur(); } });
   input.addEventListener('change', () => { const n = parseInt(input.value, 10); if (n) me.goTo(n); input.value = me.page; });
 
+  /* Stelle auswählen: Text markieren oder ▭ aufziehen → kleine Leiste mit „+ Mitschrieb“ und 🔗 */
+  let picked = null; // { n, rects, area } gerade ausgewählt, noch kein Link
+  const pickBar = h('div', { class: 'slides-pick', hidden: true });
+  const dropPick = () => { picked = null; pickBar.hidden = true; holder.querySelectorAll('.slides-area').forEach((el) => el.remove()); };
+  const pickLink = () => slideLink(parts, picked.n, word, `(p.${picked.n})`, picked.rects);
+  const pick = (n, rects, area) => {
+    dropPick();
+    picked = { n, rects, area };
+    const p = pages[n - 1].el;
+    if (area) p.append(...boxes(rects, 'slides-area'));
+    const last = rects.at(-1);
+    pickBar.hidden = false;
+    const y = p.offsetTop + (last[1] + last[3]) / 1000 * p.offsetHeight + 8;
+    pickBar.style.top = Math.min(y, body.scrollTop + body.clientHeight - pickBar.offsetHeight - 8) + 'px';
+    pickBar.style.left = Math.max(body.scrollLeft + 8, Math.min(holder.offsetLeft + last[0] / 1000 * p.offsetWidth, body.scrollLeft + body.clientWidth - pickBar.offsetWidth - 8)) + 'px';
+  };
+  const use = (run_) => () => { const link = pickLink(); run_(link); getSelection().removeAllRanges(); dropPick(); setArea(false); };
+  pickBar.append(...[
+    ctx ? h('button', { type: 'button', class: 'btn small', title: 'Link auf genau diese Stelle am Cursor in den Mitschrieb', onclick: use((l) => { if (!ctx?.insert(l)) copyLink(l); }) }, '+ Mitschrieb') : null,
+    h('button', { type: 'button', class: 'btn small', title: 'Link auf genau diese Stelle kopieren', onclick: use(copyLink) }, '🔗 Link zur Stelle'),
+  ].filter(Boolean));
+  for (const ev of ['pointerdown', 'mousedown']) pickBar.addEventListener(ev, (e) => e.preventDefault()); // Markierung und Cursor behalten
+
+  /** Rechtecke des markierten Texts auf der Seite, auf der die Markierung beginnt. */
+  const selected = () => {
+    const sel = getSelection();
+    if (!sel.rangeCount || sel.isCollapsed) return null;
+    const range = sel.getRangeAt(0);
+    const p = pages.find((x) => x.el.querySelector('.textLayer') && range.intersectsNode(x.el.querySelector('.textLayer')) && holder.contains(range.commonAncestorContainer));
+    if (!p) return null;
+    const box = p.el.getBoundingClientRect();
+    const found = [];
+    const walk = document.createTreeWalker(p.el.querySelector('.textLayer'), NodeFilter.SHOW_TEXT);
+    for (let t = walk.nextNode(); t; t = walk.nextNode()) {
+      if (!range.intersectsNode(t) || !t.data.trim()) continue;
+      const r = document.createRange();
+      r.setStart(t, t === range.startContainer ? range.startOffset : 0);
+      r.setEnd(t, t === range.endContainer ? range.endOffset : t.length);
+      if (!r.toString().trim()) continue;
+      const c = r.getBoundingClientRect();
+      found.push([(c.left - box.left) / box.width * 1000, (c.top - box.top) / box.height * 1000, c.width / box.width * 1000, c.height / box.height * 1000]);
+    }
+    const rects = mergeRects(found);
+    return rects.length ? { n: p.n, rects } : null;
+  };
+  let selTimer = 0;
+  const onSelect = () => {
+    clearTimeout(selTimer);
+    selTimer = setTimeout(() => {
+      if (viewer !== me || areaOn) return;
+      const s = selected();
+      if (s) pick(s.n, s.rects, false); else if (picked && !picked.area) dropPick();
+    }, 250);
+  };
+  document.addEventListener('selectionchange', onSelect);
+
+  let areaOn = false;
+  const areaBtn = iconBtn('▭', 'Bereich aufziehen (für Bilder und Scans) – ergibt einen Link auf diese Stelle', () => { dropPick(); setArea(!areaOn); });
+  const setArea = (on) => { areaOn = on; holder.classList.toggle('area', on); areaBtn.setAttribute('aria-pressed', String(on)); };
+  holder.addEventListener('pointerdown', (e) => {
+    const p = areaOn && e.button === 0 && pages.find((x) => x.el.contains(e.target));
+    if (!p) return;
+    e.preventDefault();
+    dropPick();
+    const box = p.el.getBoundingClientRect();
+    const at = (ev) => [Math.max(0, Math.min(1000, (ev.clientX - box.left) / box.width * 1000)), Math.max(0, Math.min(1000, (ev.clientY - box.top) / box.height * 1000))];
+    const [x0, y0] = at(e);
+    let rect = null;
+    holder.setPointerCapture(e.pointerId);
+    const move = (ev) => {
+      const [x, y] = at(ev);
+      rect = [Math.min(x, x0), Math.min(y, y0), Math.abs(x - x0), Math.abs(y - y0)].map(Math.round);
+      holder.querySelectorAll('.slides-area').forEach((el) => el.remove());
+      p.el.append(...boxes([rect], 'slides-area'));
+    };
+    holder.addEventListener('pointermove', move);
+    holder.addEventListener('lostpointercapture', () => {
+      holder.removeEventListener('pointermove', move);
+      if (rect && rect[2] > 8 && rect[3] > 8) pick(p.n, [rect], true); else dropPick();
+    }, { once: true });
+  });
+
   viewer = me;
   head(
     h('span', { class: 'slides-nav' }, iconBtn('‹', 'Vorherige Folie (←)', () => me.goTo(me.page - 1)), input, h('span', { class: 'muted' }, `/ ${total}`),
       iconBtn('›', 'Nächste Folie (→)', () => me.goTo(me.page + 1))),
     h('span', { class: 'slides-zoom' }, iconBtn('−', 'Kleiner', () => setZoom(zoom / 1.25)), iconBtn('+', 'Größer', () => setZoom(zoom * 1.25))),
-    ...linkTools(() => slideLink(parts, me.page, word)));
-  body.replaceChildren(holder);
+    areaBtn, ...linkTools(() => slideLink(parts, me.page, word)));
+  body.replaceChildren(holder, pickBar);
   body.scrollTop = 0;
   body.addEventListener('scroll', onScroll, { passive: true });
   for (const p of pages) seen.observe(p.el);
   size.observe(holder);
-  if (startPage) me.goTo(startPage, true);
+  if (startPage) me.goTo(startPage, true, startMark);
   rememberLast();
 }
 
@@ -435,8 +540,8 @@ export function installSlides(_ui) {
   ui = _ui;
   installSlideFiles(ui);
   document.addEventListener(SLIDE_EVENT, (e) => {
-    const { parts, page } = parseSlideLink(e.detail);
-    if (parts?.length) openFile(parts, page);
+    const { parts, page, mark } = parseSlideLink(e.detail);
+    if (parts?.length) openFile(parts, page, mark);
   });
   window.addEventListener('popstate', () => { if (pane && !wide.matches && !history.state?.slides) teardown(); });
   window.addEventListener('pagehide', rememberLast);

@@ -28,16 +28,18 @@ Schreib dann `vorschlaege.json` (Liste, wichtigste zuerst) und ruf `fertig <key>
  {"art": "korrektur", "frage": "Titel exakt wie im Mitschrieb", "alt": "wörtliches Zitat, so kurz wie möglich", "neu": "Ersatz genau dafür", "grund": "Warum, in ein bis zwei kurzen Sätzen", "quellen": [{"quelle": 1, "seite": 12}]},
  {"art": "ergaenzung", "frage": "…", "nach": "Zitat aus der Zeile, hinter der es stehen soll (weglassen = ans Ende)", "neu": "- ein Stichpunkt", "grund": "…", "quellen": [{"quelle": 1, "seite": 14}]},
  {"art": "frage", "frage": "Neue Frage", "neu": "- Antwort in Stichpunkten", "grund": "Warum klausurrelevant", "quellen": [{"quelle": 1, "seite": 20, "zeile": 1}]},
- {"art": "beleg", "frage": "Titel exakt wie im Mitschrieb", "belege": [[1, 1, 12], [2, 1, 12], [3, 1, 14]]}
+ {"art": "beleg", "frage": "Titel exakt wie im Mitschrieb", "belege": [[1, 1, 12, "wörtliches Zitat von der Seite"], [2, 1, 12, "Anfang der Stelle … Ende der Stelle"], [3, 1, 14, [120, 300, 640, 180]]]}
 ]
 ```
 
-Bei `frage` sagt `zeile` in `quellen`, hinter welche Zeile von `neu` der Link kommt. Bei `beleg` ist jeder Eintrag `[Zeile der Antwort, Quelle, Seite]`.
+Bei `frage` sagt `zeile` in `quellen`, hinter welche Zeile von `neu` der Link kommt. Bei `beleg` ist jeder Eintrag `[Zeile der Antwort, Quelle, Seite, Stelle]`.
+
+**Stelle:** Öffnet die Person den Link, leuchtet genau diese Stelle gelb auf. Gib sie immer an, wenn es eine klare Stelle gibt (in `quellen` als `"stelle"`): ein wörtliches Zitat aus dem Quelltext, so kurz wie möglich, aber genau die Aussage, die belegt wird (Zeilenumbrüche egal, muss auf der Seite einmalig sein; Längeres als „Anfang … Ende“). Bei Scans und Schaubildern stattdessen ein Rechteck `[x, y, Breite, Höhe]` in Promille der Seite von oben links, am Bild (`bild`) abgelesen, bei mehreren Spalten eine Liste von Rechtecken. Gilt die ganze Seite, weglassen.
 
 ## Regeln für `belege`
 Die Person will ihre Antworten durchgehen und mit einem Klick auf der Folie sein, auf der es steht.
 
-- Ein `beleg`-Eintrag je Frage, darin **jede** Zeile mit einer Aussage, die in den Quellen steht – auch wenn mehrere Zeilen dieselbe Seite haben. Wiederholungen direkt hintereinander streicht das Skript selbst.
+- Ein `beleg`-Eintrag je Frage, darin **jede** Zeile mit einer Aussage, die in den Quellen steht – auch wenn mehrere Zeilen dieselbe Seite haben. Wiederholungen derselben Stelle direkt hintereinander streicht das Skript selbst.
 - Die Seite muss die Aussage der Zeile wirklich enthalten, nicht nur das Thema. Vorher nachsehen, nichts raten.
 - Folien zuerst; Literatur nur, wenn es auf keiner Folie steht. Steht es auf mehreren Folien, die nehmen, die es am besten erklärt (keine Gliederung, kein Titel). Normalerweise eine Seite je Zeile, höchstens zwei.
 - Kein Beleg für eigene Beispiele, Mündliches, Meinungen, Todos (`!!!`), Verweise auf andere Notizen, Bilder, Tabellen und Code. Lieber keiner als ein falscher.

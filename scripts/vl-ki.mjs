@@ -16,6 +16,8 @@ const WORK = path.join(HERE, '..', '.vl-ki');
 const MAX = { ergaenzung: 20, frage: 8 }; // Ergänzungen: nur Notbremse, die Menge regelt vl-watch.md
 const MAX_WUNSCH = { ergaenzung: 30, frage: 30 }; // mit Zusatz der Person („gern mehr Fragen“)
 // Aufgaben (Kennungen wie TASKS in features/vlcheck.js) und welche Arten von Einträgen sie liefern; Regeln: vl-watch.md
+// gemeinsam mit der PWA; als data:-URL, weil Node .js-Dateien ohne package.json nicht als ES-Modul lädt
+const { mergeRects } = await import('data:text/javascript,' + encodeURIComponent(fs.readFileSync(path.join(HERE, '../features/pdfmark.js'), 'utf8')));
 const AUFGABEN = { pruefen: ['korrektur', 'ergaenzung', 'frage'], belege: ['beleg'] };
 const aufgabenVon = (req) => { const a = (req.aufgaben || ['pruefen']).filter((x) => AUFGABEN[x]); return a.length ? a : ['pruefen']; };
 const [cmd, ...args] = process.argv.slice(2);
@@ -140,17 +142,41 @@ const pagesIn = (line) => [...line.matchAll(/\]\(ILIAS\/([^)]*?)#page=(\d+)\)/g)
   return `${p.normalize('NFC')}#${m[2]}`;
 });
 
-/** Belege einer Frage ([[zeile, quelle, seite], …]) → Einträge für die PWA; steht das Folgende auf derselben Folie, nur einmal. */
+/** `stelle` einer Quelle prüfen: Zitat von der Seite oder (Scan, Bild) [x, y, Breite, Höhe] in Promille; „mark“ setzt später setMarks(). */
+function withSpot(q, stelle, err) {
+  if (stelle == null) return q;
+  if (typeof stelle === 'string' && stelle.trim()) return { ...q, zitat: stelle, err };
+  const rects = Array.isArray(stelle?.[0]) ? stelle : [stelle];
+  if (rects.every((r) => Array.isArray(r) && r.length === 4 && r.every((n) => n >= 0 && n <= 1000) && r[2] > 0 && r[3] > 0)) return { ...q, mark: rects.map((r) => r.map(Math.round)) };
+  err('„stelle“ muss ein Zitat oder [x, y, Breite, Höhe] in Promille sein');
+  return q;
+}
+
+/** Zitate in den PDFs suchen (je Datei ein Aufruf) und als Rechtecke eintragen. */
+function setMarks(refs, quellen) {
+  for (const f of quellen) {
+    const mine = refs.filter((q) => q.zitat && q.parts === f.parts);
+    if (!mine.length) continue;
+    const found = JSON.parse(pdf('stellen', f.file, JSON.stringify(mine.map((q) => [q.seite, q.zitat]))));
+    mine.forEach((q, i) => {
+      if (found[i].fehler) q.err(`Zitat „${q.zitat.slice(0, 50)}“ (Quelle ${f.nr}, Seite ${q.seite}): ${found[i].fehler}`);
+      else q.mark = mergeRects(found[i]);
+    });
+  }
+  for (const q of refs) { delete q.zitat; delete q.err; }
+}
+
+/** Belege einer Frage ([[zeile, quelle, seite, stelle?], …]) → Einträge für die PWA; steht das Folgende an derselben Stelle, nur einmal. */
 function checkBelege(s, antwort, quellen, err) {
   const lines = antwort.split('\n');
   const want = new Map();
   if (!Array.isArray(s.belege)) { err('„belege“ muss eine Liste [[zeile, quelle, seite], …] sein'); return []; }
-  for (const [zeile, quelle, seite] of s.belege) {
+  for (const [zeile, quelle, seite, stelle] of s.belege) {
     const f = quellen.find((x) => x.nr === quelle);
     if (!lines[zeile - 1]?.trim()) { err(`Zeile ${zeile} gibt es nicht oder sie ist leer`); continue; }
     if (/^\s*(\||`{3}|~{3}|!\[)/.test(lines[zeile - 1])) { err(`Zeile ${zeile} ist Tabelle, Code oder Bild – dort keinen Beleg`); continue; }
     if (!f || !Number.isInteger(seite) || !f.worte[seite - 1]) { err(`Zeile ${zeile}: Quelle ${quelle}, Seite ${seite} gibt es nicht`); continue; }
-    want.set(zeile, [...(want.get(zeile) || []), { parts: f.parts, seite, wort: f.worte[seite - 1] }]);
+    want.set(zeile, [...(want.get(zeile) || []), withSpot({ parts: f.parts, seite, wort: f.worte[seite - 1] }, stelle, err)]);
   }
   const out = [];
   let prev = '';
@@ -160,7 +186,7 @@ function checkBelege(s, antwort, quellen, err) {
     const src = want.get(i + 1) || [];
     if (src.length > 2) err(`Zeile ${i + 1}: höchstens 2 Belege`);
     if (there.length) { prev = there.join(); return; } // hat schon einen Link
-    const sig = src.map((q) => `${q.parts.join('/').normalize('NFC')}#${q.seite}`).join();
+    const sig = src.map((q) => `${q.parts.join('/').normalize('NFC')}#${q.seite}${q.zitat || q.mark ? '@' + (q.zitat || q.mark) : ''}`).join();
     if (sig && sig !== prev) out.push({ art: 'beleg', zeile: l, nr: lines.slice(0, i).filter((x) => x.trimEnd() === l.trimEnd()).length, quellen: src });
     prev = sig;
   });
@@ -204,11 +230,12 @@ function check(list, { req, quellen }) {
       const f = quellen.find((x) => x.nr === q.quelle);
       if (!f) { err(`Quelle ${q.quelle} gibt es nicht`); return null; }
       if (!Number.isInteger(q.seite) || !f.worte[q.seite - 1]) { err(`Quelle ${q.quelle} hat keine Seite ${q.seite}`); return null; }
-      return { parts: f.parts, seite: q.seite, wort: f.worte[q.seite - 1], ...(s.art === 'frage' && Number.isInteger(q.zeile) ? { zeile: q.zeile } : {}) };
+      return withSpot({ parts: f.parts, seite: q.seite, wort: f.worte[q.seite - 1], ...(s.art === 'frage' && Number.isInteger(q.zeile) ? { zeile: q.zeile } : {}) }, q.stelle, err);
     }).filter(Boolean);
     if (!src.length && s.wissen !== true) err('ohne Quelle muss "wissen": true stehen');
     return { id: `${req.id}-${i + 1}`, art: s.art, frage, ...(s.alt ? { alt: s.alt } : {}), ...(s.nach ? { nach: s.nach } : {}), neu: s.neu, grund: s.grund, quellen: src, wissen: s.wissen === true };
   });
+  setMarks(out.flatMap((s) => s.quellen || []), quellen);
   for (const [art, max] of Object.entries(req.wunsch ? MAX_WUNSCH : MAX)) {
     const n = list.filter((s) => s.art === art).length;
     if (n > max) errors.push(`${n}× ${art}, erlaubt sind ${max} – die wichtigsten behalten`);
