@@ -1579,14 +1579,17 @@ body.slides-open .vlc-foot { flex-wrap: wrap; }
 .vlc-foot .vlc-src { border: 0; padding: 0; margin-right: 8px; color: #6cb6e8; text-decoration: underline; font-size: 1em; }
 body.vlc-pruefen .toast { bottom: calc(120px + env(safe-area-inset-bottom)); }
 @media (min-width: 900px) { body.slides-open .vlc-foot { right: var(--slides-w, 50vw); width: min(760px, calc(100% - var(--slides-w, 50vw) - 32px)); } }
-/* Neue Fragen: wie normale Fragen, lila = noch nicht übernommen */
-.vlc-neu { padding-top: 14px; color: var(--violet); }
-.vlc-neu section { margin-bottom: 16px; }
-.vlc-q { font-weight: 600; }
+/* Neue Fragen: Zeile für Zeile wie im Editor gesetzt, lila = noch nicht übernommen; darunter eine Leerzeile (1.6em) */
+.md-editor .vlc-neu { padding: 0 4px 1.6em; color: var(--violet); white-space: pre-wrap; overflow-wrap: anywhere; }
+.md-editor .vlc-neu a { color: inherit; }
+.md-editor .vlc-neu.gap { padding-top: 1.6em; }
+.vlc-q { position: relative; font-weight: 600; }
+.vlc-act { position: absolute; right: 100%; top: 0; height: 1.6em; margin-right: 8px; display: flex; align-items: center; gap: 4px; }
+body.vlc-fragen.slides-open .study-edit .md-editor { padding-left: 58px; } /* neben den Folien ist kein Rand frei */
+@media (max-width: 899px) { body.vlc-fragen .study-edit .md-editor { padding-left: 58px; } }
 .vlc-q small { margin-left: 6px; font-weight: 400; color: var(--muted); }
-.vlc-neu .md { color: inherit; }
-.vlc-neu .md ul, .vlc-neu .md ol { margin: 2px 0; }
-.vlc-ok, .vlc-no { margin-left: 6px; width: 28px; height: 28px; padding: 0; border: 1px solid var(--line); border-radius: 50%; background: transparent; font: 600 .95rem/1 system-ui, sans-serif; cursor: pointer; vertical-align: middle; }
+.md-editor .vlc-neu .cm-dot { border-color: var(--violet); pointer-events: none; }
+.vlc-ok, .vlc-no { width: 26px; height: 26px; padding: 0; border: 1px solid var(--line); border-radius: 50%; background: transparent; font: 600 .95rem/1 system-ui, sans-serif; cursor: pointer; vertical-align: middle; }
 .vlc-ok { color: var(--green); }
 .vlc-no { color: var(--red); }
 .vlc-ok:hover { background: var(--green); color: var(--bg); }

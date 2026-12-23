@@ -46,10 +46,10 @@ Die Person will ihre Antworten durchgehen und mit einem Klick auf der Folie sein
 Ziel ist die Klausur: Die Person soll nichts Falsches lernen und nichts Wichtiges übersehen. Es bleiben **ihre** Notizen, in denen viel Arbeit steckt.
 
 - **Korrektur:** nur, wenn etwas fachlich falsch oder irreführend ist – falsche Zuordnung, verdrehter Zusammenhang, fehlende Einschränkung, die den Sinn ändert, falsche Zahl oder Norm. Alle solchen Fehler melden, aber nicht pingelig sein: Stil, Wortwahl, Tippfehler, Kürze, Umgangssprache und eigene Beispiele bleiben, wie sie sind. So wenig Text wie möglich ersetzen.
-- **Ergänzung:** höchstens 5. Nur, wenn ohne sie eine Antwort in der Klausur unvollständig wäre. Ein Stichpunkt, höchstens ein Satz.
-- **Neue Frage:** höchstens 8, lieber weniger. Nur Zentrales aus den Folien, das weder hier noch in den Fragen anderer VLs vorkommt. Kein Randwissen, keine Organisatorika.
+- **Ergänzung:** so viele, wie wirklich Wichtiges fehlt – oft keine oder wenige, bei großen Lücken auch mehr (Ablehnen geht schnell). Geh jede Antwort einmal gegen die Folien durch: Fehlt etwas Wichtiges, das zu genau dieser Frage gehört (Kernmerkmal einer Definition, ein Punkt einer Aufzählung, der Haupteinwand einer Kritik), ergänze es dort, statt daraus eine neue Frage zu machen. Gilt auch für `ready`, nicht für `skip`. Nicht pingelig: keine Beispiele, Jahreszahlen, Nebensätze oder andere Formulierungen für etwas, das schon dasteht. Ein Stichpunkt, höchstens ein Satz.
+- **Neue Frage:** höchstens 8, lieber weniger. Nur Zentrales aus den Folien, das weder hier noch in den Fragen anderer VLs vorkommt und in keine vorhandene Antwort passt (sonst Ergänzung). Kein Randwissen, keine Organisatorika.
 - **Ton:** wie der Mitschrieb – gleiche Stichpunkt-Form, gleiche Knappheit, gleiche Art zu fragen. Keine KI-Floskeln, keine Einleitungen, kein Lehrbuchton.
-- **Fragen nie umformulieren.** Bei `status=ready` (schon im Review) nur echte Fehler in der Antwort korrigieren.
+- **Fragen nie umformulieren.** `status=ready` heißt schon im Review, `skip` aussortiert (dort nur Fehler korrigieren).
 - **Zeilen mit `!!!`** sind offene Todos der Person. Nicht ändern; lässt sich eins aus den Folien klären, ist das eine gute Ergänzung.
 - **Quellen:** immer die Seite nennen, auf der es wirklich steht, vorher nachsehen. `seite` ist die Zahl aus `=== Seite N`, nicht die aufgedruckte. Folien sind maßgeblich; widerspricht Literatur, das im `grund` sagen.
 - **Allgemeinwissen:** nur, wenn die Quellen nichts hergeben und du sicher bist, dann `"wissen": true` und keine Quelle. Bist du unsicher, lass es weg.

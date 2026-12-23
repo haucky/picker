@@ -43,7 +43,7 @@ function blocks(text) {
   return lastBlocks.list;
 }
 
-/** Fragen im Text: [{ title, from (nach der Frage-Zeile), to (Ende des Inhalts), end (Ende der letzten nicht leeren Zeile) }]. */
+/** Fragen im Text: [{ title, from (nach der Frage-Zeile), at (Anfang der Frage-Zeile), end (Ende der letzten nicht leeren Zeile) }]. */
 function findBlocks(text) {
   const lines = text.split('\n');
   const starts = [];
@@ -56,7 +56,7 @@ function findBlocks(text) {
     let last = stop - 1;
     while (last > q.line && !lines[last].trim()) last--;
     const from = Math.min(starts[q.line] + lines[q.line].length + 1, text.length);
-    return { title: q.title, from, end: starts[last] + lines[last].length };
+    return { title: q.title, at: starts[q.line], from, end: starts[last] + lines[last].length };
   });
 }
 
@@ -116,21 +116,23 @@ function appendAt(text) {
   return text.length;
 }
 
-/** Änderung für CodeMirror beim Annehmen: `value` = (angepasster) Text, `links` = Folien-Links oder '' (neue Frage auch: je Zeile, [{ md, zeile }]). null, wenn die Stelle fehlt. */
-export function changeFor(text, s, value, links, title = s.frage) {
+/** Änderung für CodeMirror beim Annehmen: `value` = (angepasster) Text, `links` = Folien-Links oder '' (neue Frage auch: je Zeile, [{ md, zeile }]),
+ * `before` = neue Frage vor dieser Stelle (Zeilenanfang) statt am Ende. null, wenn die Stelle fehlt. */
+export function changeFor(text, s, value, links, title = s.frage, before = null) {
   const val = value.replace(/\s+$/, '');
   // Hinter Tabellen, Codeblöcken und Diagrammen stört ein Link: dann als eigener Punkt darunter
   const withLinks = (line, md = links) => (!md ? '' : /^\s*(\||`{3}|~{3})/.test(line) ? '\n- ' + md : ' ' + md);
   if (s.art === 'frage') {
-    const at = appendAt(text);
-    const head = text.slice(0, at).trimEnd();
-    const tail = text.slice(at);
     const lines = val.split('\n');
     const code = /^\s*(`{3}|~{3}|\|)/m.test(val);
     for (const { md, zeile } of Array.isArray(links) ? links : links ? [{ md: links }] : []) {
       const i = !code && lines[zeile - 1]?.trim() ? zeile - 1 : lines.length - 1;
       lines[i] += withLinks(lines[i], md);
     }
+    if (before != null) return { from: before, insert: `${title}?\n${lines.join('\n')}\n\n` };
+    const at = appendAt(text);
+    const head = text.slice(0, at).trimEnd();
+    const tail = text.slice(at);
     const insert = `${head ? '\n\n' : ''}${title}?\n${lines.join('\n')}\n${tail ? '\n' : ''}`;
     return { from: head.length, to: at, insert };
   }
@@ -227,6 +229,7 @@ export function createVLCheck(ui, opts) {
     if (active && !open().some((s) => s.id === active)) active = null;
     paintBar();
     paintFoot();
+    if (fragen().length) document.body.classList.add('vlc-fragen'); // Platz links für ✓ und ×; bleibt bis zum Schließen, sonst spränge der Text
     cm?.view.dispatch({ effects: bump.of(null) });
   }
 
@@ -261,7 +264,7 @@ export function createVLCheck(ui, opts) {
       ] : [];
       const neu = fragen();
       if (neu.length) {
-        parts.push(h('div', { class: 'vlc-belege' }, h('strong', {}, plural(neu.length, 'neue Frage', 'neue Fragen')), h('span', { class: 'muted' }, 'lila unter dem Text'),
+        parts.push(h('div', { class: 'vlc-belege' }, h('strong', {}, plural(neu.length, 'neue Frage', 'neue Fragen')), h('span', { class: 'muted' }, 'lila = noch nicht übernommen'),
           h('button', { type: 'button', class: 'btn small', onclick: () => { show(null); cm.view.dom.querySelector('.vlc-neu')?.scrollIntoView({ block: 'center', behavior: 'smooth' }); } }, 'Ansehen')));
       }
       const found = belege();
@@ -409,11 +412,25 @@ export function createVLCheck(ui, opts) {
     doneToast();
   }
 
-  /** Neue Frage übernehmen (ans Ende des Mitschriebs) oder verwerfen. */
+  /**
+   * Platz einer offenen neuen Frage: vor der nächsten schon übernommenen aus derselben Liste (Zeilenanfang), sonst null = am
+   * Ende. So bleibt die Reihenfolge der Vorschläge, und beim Übernehmen springt nichts.
+   */
+  function placeOf(text, s) {
+    const all = res.vorschlaege.filter((x) => x.art === 'frage');
+    for (const later of all.slice(all.indexOf(s) + 1)) {
+      if (memo.entschieden[later.id] !== 'angenommen') continue;
+      const b = blocks(text).find((x) => x.title === opts.titleNow(later.frage));
+      if (b) return b.at;
+    }
+    return null;
+  }
+
+  /** Neue Frage an ihrem Platz übernehmen oder verwerfen. */
   function decideFrage(s, yes) {
     if (yes) {
       if (blocks(cm.value).some((b) => b.title.toLowerCase() === s.frage.toLowerCase())) { ui.toast('Diese Frage gibt es in der VL schon', 4000); return; }
-      cm.view.dispatch({ changes: changeFor(cm.value, s, s.neu, s.quellen.map((q) => ({ md: pageLink(q), zeile: q.zeile }))), userEvent: 'input' });
+      cm.view.dispatch({ changes: changeFor(cm.value, s, s.neu, s.quellen.map((q) => ({ md: pageLink(q), zeile: q.zeile })), s.frage, placeOf(cm.value, s)), userEvent: 'input' });
     }
     mark(s, yes ? 'angenommen' : 'verworfen');
     refresh();
@@ -467,26 +484,35 @@ export function createVLCheck(ui, opts) {
     }
   }
 
-  /** Alle neuen Fragen unter dem Text, wie normale Fragen, aber lila; hinter jeder ✓ und ×. */
-  class Fragen extends WidgetType {
-    constructor(list) { super(); this.list = list; this.ids = list.map((s) => s.id).join(); }
-    eq(o) { return o.ids === this.ids; }
+  /** Eine Antwortzeile wie im Editor (gleiche Höhe und Einrückung), Formatierung und Links gerendert. */
+  function answerLine(line) {
+    const [, indent, bullet, rest] = /^(\s*)([-*+] )?(.*)$/.exec(line);
+    const depth = Math.min(2, Math.floor(indent.replace(/\t/g, '  ').length / 2));
+    const inner = renderMarkdown(rest);
+    const p = inner.children.length === 1 && inner.firstChild.tagName === 'P' ? inner.firstChild : inner;
+    return h('div', { class: 'vlc-l' }, indent, bullet ? h('span', { class: `cm-bullet cm-bullet-${depth}` }, '•◦▪'[depth]) : null, bullet ? ' ' : null, ...p.childNodes);
+  }
+
+  /** Eine neue Frage, gesetzt wie eine normale, aber lila; links davor im Rand ✓ und ×, damit beim Übernehmen nichts verrutscht. `gap`: Leerzeile davor. */
+  class Frage extends WidgetType {
+    constructor(s, gap) { super(); this.s = s; this.gap = gap; }
+    eq(o) { return o.s === this.s && o.gap === this.gap; }
     ignoreEvent() { return true; }
     toDOM() {
-      return h('div', { class: 'vlc-neu' }, ...this.list.map((s) => {
-        const lines = s.neu.trimEnd().split('\n');
-        const code = /^\s*(`{3}|~{3}|\|)/m.test(s.neu);
-        for (const q of code ? [] : s.quellen) {
-          const i = lines[q.zeile - 1]?.trim() ? q.zeile - 1 : lines.length - 1;
-          lines[i] += ' ' + pageLink(q);
-        }
-        return h('section', {},
-          h('div', { class: 'vlc-q', title: s.grund }, h('span', {}, s.frage + '?'),
-            h('button', { type: 'button', class: 'vlc-ok', title: 'Übernehmen', 'aria-label': `Frage übernehmen: ${s.frage}`, onclick: () => decideFrage(s, true) }, '✓'),
-            h('button', { type: 'button', class: 'vlc-no', title: 'Verwerfen – wird nicht noch einmal vorgeschlagen', 'aria-label': `Frage verwerfen: ${s.frage}`, onclick: () => decideFrage(s, false) }, '×'),
-            s.wissen ? h('small', {}, 'Allgemeinwissen') : null),
-          renderMarkdown(lines.join('\n')));
-      }));
+      const { s } = this;
+      const lines = s.neu.trimEnd().split('\n');
+      const code = /^\s*(`{3}|~{3}|\|)/m.test(s.neu);
+      for (const q of code ? [] : s.quellen) {
+        const i = lines[q.zeile - 1]?.trim() ? q.zeile - 1 : lines.length - 1;
+        lines[i] += ' ' + pageLink(q);
+      }
+      return h('div', { class: 'vlc-neu' + (this.gap ? ' gap' : '') },
+        h('div', { class: 'vlc-q', title: s.grund }, h('span', { class: 'vlc-act' },
+          h('button', { type: 'button', class: 'vlc-ok', title: 'Übernehmen', 'aria-label': `Frage übernehmen: ${s.frage}`, onclick: () => decideFrage(s, true) }, '✓'),
+          h('button', { type: 'button', class: 'vlc-no', title: 'Verwerfen – wird nicht noch einmal vorgeschlagen', 'aria-label': `Frage verwerfen: ${s.frage}`, onclick: () => decideFrage(s, false) }, '×')),
+          h('span', { class: 'cm-dot-wrap' }, h('span', { class: 'cm-dot' })), h('span', {}, s.frage + '?'),
+          s.wissen ? h('small', {}, 'Allgemeinwissen') : null),
+        ...(code ? [renderMarkdown(lines.join('\n'))] : lines.map(answerLine)));
     }
   }
 
@@ -509,7 +535,12 @@ export function createVLCheck(ui, opts) {
     if (phase() !== 'fertig') return Decoration.none;
     for (const { s, at } of belege(text)) out.push(Decoration.widget({ widget: new Beleg(s), side: 1 }).range(at));
     const neu = fragen();
-    if (neu.length) out.push(Decoration.widget({ widget: new Fragen(neu), block: true, side: 10 }).range(text.length));
+    let first = text.trim() !== '' && !text.endsWith('\n'); // sonst ist die leere letzte Zeile schon der Abstand
+    neu.forEach((s, i) => {
+      const at = placeOf(text, s);
+      out.push(Decoration.widget({ widget: new Frage(s, at == null && first), block: true, side: at == null ? 10 + i : i - 1000 }).range(at ?? text.length));
+      if (at == null) first = false;
+    });
     const s = active && open().find((x) => x.id === active);
     const title = s && opts.titleNow(s.frage);
     const at = s && locate(text, s, title);
@@ -551,6 +582,6 @@ export function createVLCheck(ui, opts) {
       for (const id of unsaved) delete memo.entschieden[id];
       saveMemo();
     },
-    destroy() { closed = true; clearTimeout(timer); document.removeEventListener('keydown', onKey, true); active = null; paintFoot(); cm = null; },
+    destroy() { closed = true; clearTimeout(timer); document.removeEventListener('keydown', onKey, true); active = null; paintFoot(); document.body.classList.remove('vlc-fragen'); cm = null; },
   };
 }

@@ -13,7 +13,7 @@ import { fileURLToPath } from 'node:url';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const WORK = path.join(HERE, '..', '.vl-ki');
-const MAX = { ergaenzung: 5, frage: 8 };
+const MAX = { ergaenzung: 20, frage: 8 }; // Ergänzungen: nur Notbremse, die Menge regelt vl-watch.md
 // Aufgaben (Kennungen wie TASKS in features/vlcheck.js) und welche Arten von Einträgen sie liefern; Regeln: vl-watch.md
 const AUFGABEN = { pruefen: ['korrektur', 'ergaenzung', 'frage'], belege: ['beleg'] };
 const aufgabenVon = (req) => { const a = (req.aufgaben || ['pruefen']).filter((x) => AUFGABEN[x]); return a.length ? a : ['pruefen']; };
