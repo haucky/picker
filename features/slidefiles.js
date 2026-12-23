@@ -21,18 +21,21 @@ export function partsBelowRoot(path) {
 
 const MONTHS = ['jan', 'feb', 'mär', 'apr', 'mai', 'jun', 'jul', 'aug', 'sep', 'okt', 'nov', 'dez'];
 
+/** Wie isoToDay, aber null für Tage, die es nicht gibt: „APuZ_2012-44-45“ ist eine Heftnummer. */
+const realDay = (iso) => { const d = isoToDay(iso); return d != null && dayToIso(d) === iso ? d : null; };
+
 /** Datum in einem Datei-/Ordnernamen als Tag (wie srs.js) oder null: 2026-12-07, 2026_10_13, 26_12_08, 02.12.2026, 10. Dez 2026. */
 export function dayInName(name) {
   const n = name.normalize('NFC');
   const p = (x) => String(x).padStart(2, '0');
   let m = /(?<!\d)(20\d{2})[-_.](\d{2})[-_.](\d{2})(?!\d)/.exec(n);
-  if (m) return isoToDay(`${m[1]}-${m[2]}-${m[3]}`);
+  if (m) return realDay(`${m[1]}-${m[2]}-${m[3]}`);
   m = /(?<!\d)(\d{1,2})\.(\d{1,2})\.(20\d{2})(?!\d)/.exec(n);
-  if (m) return isoToDay(`${m[3]}-${p(m[2])}-${p(m[1])}`);
+  if (m) return realDay(`${m[3]}-${p(m[2])}-${p(m[1])}`);
   m = /(?<!\d)(\d{1,2})\. ?(\p{L}{3})\p{L}*\.? (20\d{2})(?!\d)/u.exec(n);
-  if (m && MONTHS.includes(m[2].toLowerCase())) return isoToDay(`${m[3]}-${p(MONTHS.indexOf(m[2].toLowerCase()) + 1)}-${p(m[1])}`);
+  if (m && MONTHS.includes(m[2].toLowerCase())) return realDay(`${m[3]}-${p(MONTHS.indexOf(m[2].toLowerCase()) + 1)}-${p(m[1])}`);
   m = /(?<!\d)(2\d)_(0[1-9]|1[0-2])_(0[1-9]|[12]\d|3[01])(?!\d)/.exec(n);
-  return m ? isoToDay(`20${m[1]}-${m[2]}-${m[3]}`) : null;
+  return m ? realDay(`20${m[1]}-${m[2]}-${m[3]}`) : null;
 }
 
 /** Titel für eine VL aus ihrem Ordnernamen: „2027-01-19 7. Sitzung_ Postkoloniale Soziale Arbeit (Topp)“ → „Postkoloniale Soziale Arbeit“; '' bei „Vorlesung“. */
@@ -390,7 +393,9 @@ export function createFilesPanel(host, open, create) {
       by.set(dir, [...(by.get(dir) || []), f]);
     }
     return [...by].sort(([a], [b]) => (b === '') - (a === '') || a.localeCompare(b, 'de', { numeric: true })).flatMap(([dir, list]) => {
-      const day = dir && !ignored ? missingDay(list) : null;
+      // der Termin im Ordnernamen zählt, auch wenn einzelne Dateien darin ein anderes Datum tragen
+      const named = dir ? dayInName(dir.slice(0, -1)) : null;
+      const day = !dir || ignored ? null : named != null && !days.includes(named) ? named : missingDay(list);
       return [
       dir ? finderMenu(h('div', { class: 'files-dir' }, h('span', {}, '📁 ' + dir.slice(0, -1)),
         day != null ? createBtn(day, titleOfFolder(dir.slice(0, -1))) : null,
@@ -398,7 +403,7 @@ export function createFilesPanel(host, open, create) {
         !ignored ? small('Ordner braucht keine VL', 'Alle Dateien darin (auch spätere) hier ausblenden', () => apply([dir], { noVL: true }, `„${dir.slice(0, -1)}“ braucht keine VL`))
           : deck.noVL.includes(dir) ? small('Doch anzeigen', 'Ordner wieder unter „Ohne VL“ zeigen', () => apply([dir], { noVL: false }, 'Steht wieder unter „Ohne VL“')) : null),
       list[0].parts.slice(0, list[0].parts.length - list[0].path.split('/').length + 1), reread) : null,
-      ...list.map((f) => fileRow(f, ignored, !ignored && day == null && daysOf(deck, f).length > 0))];
+      ...list.map((f) => fileRow(f, ignored, !ignored && daysOf(deck, f).length > 0 && !daysOf(deck, f).includes(day)))];
     }).filter(Boolean);
   };
 
