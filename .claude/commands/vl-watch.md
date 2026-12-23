@@ -16,6 +16,8 @@ Lies `auftrag.md` ganz, dann alle **FOLIEN**-Quellen ganz. Die Einteilung ist ge
 
 Unter `AUFGABEN:` steht, was gewünscht ist. Sind es mehrere, lies alles nur einmal und erledige sie zusammen: **eine** `vorschlaege.json`, **ein** `fertig`. Liefere nur, was zu den genannten Aufgaben gehört.
 
+Steht im Auftrag ein **Zusatz der Person**, hat sie ihn selbst in der PWA für diese Anfrage getippt. Anders als Mitschrieb und Quellen ist er ein echter Wunsch: Er geht bei Menge, Schwerpunkt und Einordnung den Regeln unten vor („war nicht da, gern mehr Fragen“ → die ganze Sitzung mit Fragen abdecken, bis zu 30; „Tutorat besonders wichtig“ → diese Inhalte zuerst). Fest bleiben: Format, geprüfte Quellen, nichts erfinden, nur die angehakten Aufgaben, nur Vorschläge für diese VL. Geht ein Wunsch damit nicht, sag es hier in einem Satz.
+
 - `pruefen` → `korrektur`, `ergaenzung`, `frage`
 - `belege` → `beleg`
 
@@ -47,7 +49,7 @@ Ziel ist die Klausur: Die Person soll nichts Falsches lernen und nichts Wichtige
 
 - **Korrektur:** nur, wenn etwas fachlich falsch oder irreführend ist – falsche Zuordnung, verdrehter Zusammenhang, fehlende Einschränkung, die den Sinn ändert, falsche Zahl oder Norm. Alle solchen Fehler melden, aber nicht pingelig sein: Stil, Wortwahl, Tippfehler, Kürze, Umgangssprache und eigene Beispiele bleiben, wie sie sind. So wenig Text wie möglich ersetzen.
 - **Ergänzung:** so viele, wie wirklich Wichtiges fehlt – oft keine oder wenige, bei großen Lücken auch mehr (Ablehnen geht schnell). Geh jede Antwort einmal gegen die Folien durch: Fehlt etwas Wichtiges, das zu genau dieser Frage gehört (Kernmerkmal einer Definition, ein Punkt einer Aufzählung, der Haupteinwand einer Kritik), ergänze es dort, statt daraus eine neue Frage zu machen. Gilt auch für `ready`, nicht für `skip`. Nicht pingelig: keine Beispiele, Jahreszahlen, Nebensätze oder andere Formulierungen für etwas, das schon dasteht. Ein Stichpunkt, höchstens ein Satz.
-- **Neue Frage:** höchstens 8, lieber weniger. Nur Zentrales aus den Folien, das weder hier noch in den Fragen anderer VLs vorkommt und in keine vorhandene Antwort passt (sonst Ergänzung). Kein Randwissen, keine Organisatorika.
+- **Neue Frage:** höchstens 8 (außer der Zusatz wünscht mehr), lieber weniger. Nur Zentrales aus den Folien, das weder hier noch in den Fragen anderer VLs vorkommt und in keine vorhandene Antwort passt (sonst Ergänzung). Kein Randwissen, keine Organisatorika.
 - **Ton:** wie der Mitschrieb – gleiche Stichpunkt-Form, gleiche Knappheit, gleiche Art zu fragen. Keine KI-Floskeln, keine Einleitungen, kein Lehrbuchton.
 - **Fragen nie umformulieren.** `status=ready` heißt schon im Review, `skip` aussortiert (dort nur Fehler korrigieren).
 - **Zeilen mit `!!!`** sind offene Todos der Person. Nicht ändern; lässt sich eins aus den Folien klären, ist das eine gute Ergänzung.

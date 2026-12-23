@@ -5,7 +5,7 @@
 // Von einem Pfad zählt deshalb der Teil hinter „/ILIAS/“ – so gilt er auch auf dem Handy.
 import { h, SLIDES_ROOT, SLIDE_EVENT } from './dom.js';
 import {
-  partsBelowRoot, extOf, stem, KIND, rootHandle, resolve, loadFiles, daysOf, assignedBy, allFiles, isSlides, linkedFiles,
+  finderMenu, partsBelowRoot, extOf, stem, KIND, rootHandle, resolve, loadFiles, daysOf, assignedBy, allFiles, isSlides, linkedFiles,
   dragFile, changeFiles, dayText, installSlideFiles,
 } from './slidefiles.js';
 
@@ -168,7 +168,7 @@ async function showList() {
   const row = (f, where = false) => {
     const by = day != null ? assignedBy(deck, f, day) : null;
     const change = (what, text, path = f.path) => changeFiles(deck, [path], what).then((ok) => { if (ok) { ui.toast(text); render(search.value); } });
-    return dragFile(h('div', { class: 'slides-row' },
+    return finderMenu(dragFile(h('div', { class: 'slides-row' },
       h('button', { type: 'button', class: 'slides-file', disabled: !f.kind,
         title: f.kind ? f.name : 'Dieses Format kann der Browser nicht anzeigen', onclick: () => openFile(f.parts) },
       h('span', { class: 'slides-ext' }, extOf(f.name)), h('span', {}, stem(f.name),
@@ -178,7 +178,7 @@ async function showList() {
         change({ unassign: day }, 'Zuordnung gelöst', by);
       })
         : day != null && !daysOf(deck, f).includes(day)
-          ? iconBtn('⊕', `Dieser VL (${dayText(day)}) zuordnen – oder in den Mitschrieb ziehen`, () => change({ assign: day }, `Der VL vom ${dayText(day)} zugeordnet`)) : null), f);
+          ? iconBtn('⊕', `Dieser VL (${dayText(day)}) zuordnen – oder in den Mitschrieb ziehen`, () => change({ assign: day }, `Der VL vom ${dayText(day)} zugeordnet`)) : null), f), f.parts, refreshSlideList);
   };
   const opened = new Set(); // aufgeklappte Ordner bleiben beim Zuordnen offen
   const folder = (d) => {

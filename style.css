@@ -1549,6 +1549,8 @@ body.slides-open .toast { z-index: 27; } /* Meldungen über den Folien */
 .files-row input[type=checkbox] { flex: none; width: 18px; height: 18px; margin: 0 6px 0 4px; accent-color: var(--accent); }
 .files-bar { position: sticky; top: 0; z-index: 2; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 4px; background: var(--bg); border-bottom: 1px solid var(--accent); }
 .files-menu { max-height: min(420px, calc(100dvh - 16px)); overflow-y: auto; }
+.files-menu > * { flex-shrink: 0; } /* sonst staucht die Höhengrenze umbrochene Titel ineinander */
+.files-menu .qmenu-item { line-height: 1.35; }
 .files-date input { flex: 1; min-width: 0; font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 4px 6px; }
 .files-dir { flex-wrap: wrap; }
 .files-dir > span { flex: 1 1 160px; }
@@ -1607,4 +1609,12 @@ body.vlc-fragen.slides-open .study-edit .md-editor { padding-left: 58px; } /* ne
 .vlc-task { display: flex; align-items: flex-start; gap: 10px; cursor: pointer; }
 .vlc-task input { margin-top: 4px; }
 .vlc-task small { display: block; color: var(--muted); }
+.vlc-wish { display: flex; align-items: flex-start; gap: 4px; padding: 4px 4px 0 10px; }
+.vlc-wish textarea { flex: 1; min-width: 0; margin: 0; resize: none; max-height: 160px; font-size: .9rem; line-height: 1.35; }
+.vlc-hist { flex: none; width: 32px; height: 32px; border: 0; border-radius: 6px; background: transparent; color: var(--muted); font-size: 1.15rem; cursor: pointer; }
+.vlc-hist:not(:disabled):hover, .vlc-hist[aria-expanded="true"] { background: var(--bg); color: var(--accent); }
+.vlc-hist:disabled { opacity: .35; cursor: default; }
+.vlc-old .qmenu-item { width: 100%; min-height: 0; font-size: .88rem; }
+.vlc-old .qmenu-item span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .vlc-go { padding: 2px 10px 6px; }
+.slides-file:disabled { pointer-events: none; } /* Rechtsklick soll die Zeile treffen */

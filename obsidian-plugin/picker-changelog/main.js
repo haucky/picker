@@ -1,9 +1,10 @@
 // Picker Changelog: schreibt jede Änderung an .md-Dateien als JSON-Zeile nach .picker/changes.log.
 // Die Vault-Picker-PWA liest dieses Log und prüft beim Start nur die dort genannten Dateien.
-// Läuft nur auf Mobilgeräten (dort liest die PWA den Vault); auf dem Desktop tut das Plugin nichts.
+// Das Log läuft nur auf Mobilgeräten (dort ist das Einlesen langsam). Auf dem Desktop zeigt das Plugin Dateien im Finder:
+// obsidian://picker-finder?vault=<Vault>&file=<Pfad im Vault> – eine Web-App darf das nicht selbst.
 'use strict';
 
-const { Plugin, Platform } = require('obsidian');
+const { Plugin, Platform, Notice } = require('obsidian');
 
 const DIR = '.picker';
 const LOG = '.picker/changes.log';
@@ -13,7 +14,10 @@ const KEEP_MS = 30 * 24 * 60 * 60 * 1000;    // Einträge älter als 30 Tage ent
 
 module.exports = class PickerChangelog extends Plugin {
   onload() {
-    if (!Platform.isMobile) return;
+    if (!Platform.isMobile) {
+      this.registerObsidianProtocolHandler('picker-finder', ({ file }) => this.showInFinder(file));
+      return;
+    }
     this.queue = new Map(); // path -> neuester Eintrag
 
     // Sofort mithören: Obsidian Sync holt schon beim Start Änderungen.
@@ -31,6 +35,14 @@ module.exports = class PickerChangelog extends Plugin {
     this.app.workspace.onLayoutReady(() => {
       this.registerEvent(this.app.vault.on('create', (f) => this.record('create', f.path)));
     });
+  }
+
+  /** Datei oder Ordner im Finder (Explorer) zeigen; nur Pfade innerhalb des Vaults. */
+  async showInFinder(file) {
+    const { adapter } = this.app.vault;
+    if (!file || file.startsWith('/') || file.split(/[\\/]/).includes('..')) return;
+    if (!(await adapter.exists(file))) { new Notice(`Nicht gefunden: ${file}`); return; }
+    require('electron').shell.showItemInFolder(adapter.getFullPath(file));
   }
 
   onunload() {

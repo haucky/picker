@@ -24,6 +24,10 @@ const TASKS = [
   { id: 'belege', label: 'Belege suchen', hint: 'Hinter jeden Stichpunkt ein kurzer Link auf die Folie, z. B. (p.20)' },
 ];
 const TASK_KEY = 'vlcheck-aufgaben'; // localStorage: zuletzt angehakt
+const WISH_KEY = 'vlcheck-wuensche'; // localStorage: die letzten Zusätze an Claude, für alle VLs gemeinsam
+const WISHES = 5;
+const wishes = () => { try { const l = JSON.parse(localStorage.getItem(WISH_KEY)); return Array.isArray(l) ? l : []; } catch { return []; } };
+const keepWish = (w) => { try { localStorage.setItem(WISH_KEY, JSON.stringify([w, ...wishes().filter((x) => x !== w)].slice(0, WISHES))); } catch { /* egal */ } };
 const pageLink = (q) => slideLink(q.parts, q.seite, q.wort, `(p.${q.seite})`);
 const LABEL = { korrektur: 'Korrektur', ergaenzung: 'Ergänzung', frage: 'Neue Frage' };
 
@@ -254,7 +258,7 @@ export function createVLCheck(ui, opts) {
       const min = Math.floor((Date.now() - res.at) / 60000);
       parts = [h('span', {}, `Claude arbeitet (${taskNames(req.aufgaben)})${min ? ` seit ${min} min` : ''} … Du kannst weiterschreiben.` + (Date.now() - res.at > STUCK ? ' Das dauert ungewöhnlich lange – läuft die Claude-Sitzung noch? Sonst neu starten:' : '')), link('Abbrechen', cancel), Date.now() - res.at > STUCK ? startHint() : null];
     } else if (p === 'fehler') {
-      parts = [h('span', { class: 'vlc-err' }, 'Claude ist gescheitert: ' + (res.text || 'unbekannter Fehler')), link('Nochmal', () => start(tasksOf(req.aufgaben))), hide];
+      parts = [h('span', { class: 'vlc-err' }, 'Claude ist gescheitert: ' + (res.text || 'unbekannter Fehler')), link('Nochmal', () => start(tasksOf(req.aufgaben), req.wunsch)), hide];
     } else if (p === 'fertig') {
       const n = (art) => list.filter((s) => s.art === art).length;
       parts = list.length ? [
@@ -286,11 +290,16 @@ export function createVLCheck(ui, opts) {
 
   /* ----- Anfrage ----- */
 
-  /** Fragt die Aufgaben an (Kennungen aus TASKS); wartet noch eine Anfrage, kommen sie dort dazu. */
-  async function start(aufgaben) {
+  let draft = ''; // getippter Zusatz; überlebt, wenn das Menü versehentlich zugeht
+
+  /** Fragt die Aufgaben an (Kennungen aus TASKS), `wunsch` = freier Zusatz; wartet noch eine Anfrage, kommt beides dort dazu. */
+  async function start(aufgaben, wunsch = '') {
     const p = phase();
     if (p === 'arbeitet') { ui.toast('Claude arbeitet schon an dieser VL – danach geht die nächste Anfrage.', 3500); return; }
-    if (p === 'angefragt') aufgaben = TASKS.map((t) => t.id).filter((id) => aufgaben.includes(id) || tasksOf(req.aufgaben).includes(id));
+    if (p === 'angefragt') {
+      aufgaben = TASKS.map((t) => t.id).filter((id) => aufgaben.includes(id) || tasksOf(req.aufgaben).includes(id));
+      wunsch = [...new Set([req.wunsch, wunsch].filter(Boolean))].join('\n');
+    }
     if (day == null) { ui.toast('Nur VLs mit Datum lassen sich prüfen.', 3500); return; }
     if (summary() && !confirm(`Noch offen: ${summary()}. Das verfällt bei einer neuen Anfrage. Trotzdem?`)) return;
     if (!(await opts.save())) return;
@@ -304,7 +313,7 @@ export function createVLCheck(ui, opts) {
       const items = opts.items();
       const own = new Set(items.map((it) => it.title));
       req = {
-        v: 1, id: String(Date.now()), at: Date.now(), deck: deck.name, tag: dayToIso(day), aufgaben, titel: deck.titles.get(day) || '',
+        v: 1, id: String(Date.now()), at: Date.now(), deck: deck.name, tag: dayToIso(day), aufgaben, wunsch, titel: deck.titles.get(day) || '',
         notizen: items.map((it) => ({ frage: it.title, antwort: it.body, status: opts.state(it.title) })),
         andere: groupByDay(core.list(), deck).flatMap((g) => g.notes.map((n) => n.title)).filter((t) => !own.has(t)),
         dateien: pdfs.sort((a, b) => isSlides(b) - isSlides(a)).map((f) => ({ parts: f.parts, folien: isSlides(f) })),
@@ -315,8 +324,9 @@ export function createVLCheck(ui, opts) {
       memo.entschieden = {};
       await saveMemo();
       await write(`anfrage-${key}.json`, req);
+      draft = '';
       const other = files.length - pdfs.length;
-      ui.toast(`Angefragt: ${taskNames(aufgaben)} mit ${plural(pdfs.length, 'PDF', 'PDFs')}` + (other ? ` (${plural(other, 'andere Datei', 'andere Dateien')} kann Claude hier nicht lesen)` : ''), 3500);
+      ui.toast(`Angefragt: ${taskNames(aufgaben)}${wunsch ? ' + Zusatz' : ''} mit ${plural(pdfs.length, 'PDF', 'PDFs')}` + (other ? ` (${plural(other, 'andere Datei', 'andere Dateien')} kann Claude hier nicht lesen)` : ''), 3500);
       refresh();
       poll();
     } catch (err) {
@@ -330,23 +340,45 @@ export function createVLCheck(ui, opts) {
     refresh();
   }
 
-  /** Einträge fürs ✦-Menü: Aufgaben anhaken, einmal anfragen. */
+  /** Einträge fürs ✦-Menü: Aufgaben anhaken, freier Zusatz (↺ = die letzten), einmal anfragen. */
   function menu(close) {
     let last = null;
     try { last = JSON.parse(localStorage.getItem(TASK_KEY)); } catch { /* egal */ }
     if (!Array.isArray(last)) last = ['pruefen'];
     const boxes = TASKS.map((t) => { const box = h('input', { type: 'checkbox', value: t.id, onchange: () => sync() }); box.checked = last.includes(t.id); return box; });
     const chosen = () => boxes.filter((b) => b.checked).map((b) => b.value);
-    const go = h('button', { type: 'button', class: 'btn small', onclick: () => {
+    const submit = () => {
       const ids = chosen();
+      if (!ids.length) return;
+      const wunsch = wish.value.trim();
+      if (wunsch) keepWish(wunsch);
       try { localStorage.setItem(TASK_KEY, JSON.stringify(ids)); } catch { /* egal */ }
       close();
-      start(ids);
-    } }, 'Anfragen');
+      start(ids, wunsch);
+    };
+    const go = h('button', { type: 'button', class: 'btn small', onclick: submit }, 'Anfragen');
+    const grow = () => { wish.style.height = 'auto'; wish.style.height = wish.scrollHeight + 2 + 'px'; };
+    const wish = h('textarea', { class: 'qmenu-input', rows: 2, maxlength: 2000, 'aria-label': 'Zusatz für Claude',
+      placeholder: 'Zusatz für Claude, z. B. „war nicht da, gern mehr Fragen“', title: 'Enter fragt an, Umschalt+Enter macht eine neue Zeile',
+      oninput: () => { draft = wish.value; grow(); },
+      onkeydown: (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); submit(); } } });
+    wish.value = draft;
+    const old = h('div', { class: 'vlc-old', hidden: true }, h('div', { class: 'qmenu-label' }, 'Zuletzt benutzt'),
+      ...wishes().map((w) => h('button', { type: 'button', class: 'qmenu-item', title: w, onclick: () => {
+        wish.value = draft = w;
+        old.hidden = true;
+        hist.setAttribute('aria-expanded', 'false');
+        grow();
+        wish.focus();
+      } }, h('span', {}, w))));
+    const hist = h('button', { type: 'button', class: 'vlc-hist', title: 'Letzte Zusätze', 'aria-label': 'Letzte Zusätze', 'aria-expanded': 'false', disabled: !wishes().length,
+      onclick: () => { old.hidden = !old.hidden; hist.setAttribute('aria-expanded', String(!old.hidden)); } }, '↺');
+    requestAnimationFrame(grow); // Höhe erst messbar, wenn das Menü steht
     const sync = () => { go.disabled = !chosen().length; };
     sync();
     return [h('div', { class: 'qmenu-label' }, 'Claude Code – mit den Dateien dieser VL'),
       ...TASKS.map((t, i) => h('label', { class: 'qmenu-item vlc-task' }, boxes[i], h('span', {}, t.label, h('small', {}, t.hint)))),
+      h('div', { class: 'vlc-wish' }, wish, hist), old,
       h('div', { class: 'qmenu-row vlc-go' }, go), h('div', { class: 'qmenu-sep' })];
   }
 

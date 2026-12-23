@@ -14,6 +14,7 @@ import { fileURLToPath } from 'node:url';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const WORK = path.join(HERE, '..', '.vl-ki');
 const MAX = { ergaenzung: 20, frage: 8 }; // Ergänzungen: nur Notbremse, die Menge regelt vl-watch.md
+const MAX_WUNSCH = { ergaenzung: 30, frage: 30 }; // mit Zusatz der Person („gern mehr Fragen“)
 // Aufgaben (Kennungen wie TASKS in features/vlcheck.js) und welche Arten von Einträgen sie liefern; Regeln: vl-watch.md
 const AUFGABEN = { pruefen: ['korrektur', 'ergaenzung', 'frage'], belege: ['beleg'] };
 const aufgabenVon = (req) => { const a = (req.aufgaben || ['pruefen']).filter((x) => AUFGABEN[x]); return a.length ? a : ['pruefen']; };
@@ -86,6 +87,7 @@ function prepare(vault, ki, { key, req }) {
   fs.writeFileSync(path.join(dir, 'auftrag.md'), [
     `# ${req.deck}, ${req.tag}${req.titel ? ' – ' + req.titel : ''}`, '',
     `AUFGABEN: ${aufgabenVon(req).join(', ')}`, '',
+    ...(req.wunsch ? ['## Zusatz der Person zu dieser Anfrage (beachten, Regeln in vl-watch.md)', ...req.wunsch.split('\n').map((l) => '> ' + l), ''] : []),
     '## Quellen', ...(quellen.length ? quellen.map((q) => `- Quelle ${q.nr} (${q.folien ? 'FOLIEN' : 'Literatur'}, ${q.worte.length} Seiten, ${q.zeichen} Zeichen${q.zeichen < q.worte.length * 60 ? ', KAUM TEXT → Seiten als Bild ansehen' : ''}): ${q.parts.at(-1)} → ${rel}/quellen/${String(q.nr).padStart(2, '0')}.txt`) : ['- keine Dateien zugeordnet: nur Allgemeinwissen, alles mit "wissen": true']),
     ...probleme.map((p) => `- NICHT LESBAR: ${p}`), '',
     '## Schon verworfen (nicht noch einmal vorschlagen, auch nicht sinngemäß)', ...((req.verworfen || []).map((v) => '- ' + JSON.stringify(v))), '',
@@ -94,7 +96,7 @@ function prepare(vault, ki, { key, req }) {
     ...(req.notizen || []).flatMap((n) => [`<<<FRAGE status=${n.status}>>> ${n.frage}?`, ...n.antwort.split('\n').map((l, i) => `${i + 1}| ${l}`), '']),
   ].join('\n'));
   writeJSON(path.join(ki, `antwort-${key}.json`), { id: req.id, status: 'arbeitet', at: Date.now() });
-  console.log(`ANFRAGE ${key}\nAufgaben: ${aufgabenVon(req).join(', ')}\nAuftrag: ${rel}/auftrag.md\nQuellen: ${quellen.length}${probleme.length ? ` (${probleme.length} nicht lesbar)` : ''}\nErgebnis nach: ${rel}/vorschlaege.json, danach: node scripts/vl-ki.mjs fertig ${key}`);
+  console.log(`ANFRAGE ${key}\nAufgaben: ${aufgabenVon(req).join(', ')}${req.wunsch ? '\nZusatz der Person: ' + req.wunsch.replace(/\n/g, ' / ') : ''}\nAuftrag: ${rel}/auftrag.md\nQuellen: ${quellen.length}${probleme.length ? ` (${probleme.length} nicht lesbar)` : ''}\nErgebnis nach: ${rel}/vorschlaege.json, danach: node scripts/vl-ki.mjs fertig ${key}`);
 }
 
 function warten() {
@@ -207,7 +209,7 @@ function check(list, { req, quellen }) {
     if (!src.length && s.wissen !== true) err('ohne Quelle muss "wissen": true stehen');
     return { id: `${req.id}-${i + 1}`, art: s.art, frage, ...(s.alt ? { alt: s.alt } : {}), ...(s.nach ? { nach: s.nach } : {}), neu: s.neu, grund: s.grund, quellen: src, wissen: s.wissen === true };
   });
-  for (const [art, max] of Object.entries(MAX)) {
+  for (const [art, max] of Object.entries(req.wunsch ? MAX_WUNSCH : MAX)) {
     const n = list.filter((s) => s.art === art).length;
     if (n > max) errors.push(`${n}× ${art}, erlaubt sind ${max} – die wichtigsten behalten`);
   }

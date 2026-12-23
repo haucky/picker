@@ -94,6 +94,27 @@ async function readTree(dir, parts, base = parts.length, day = null) {
 export const isSlides = (f) => /folie|skript|handout|pr(ä|ae)sentation/i.test(f.name.normalize('NFC'));
 export const allFiles = (node) => [...node.files, ...node.dirs.flatMap(allFiles)];
 
+/**
+ * Rechtsklick auf `el`: Datei/Ordner (Teile ab dem ILIAS-Ordner) im Finder zeigen. Das darf eine Web-App nicht selbst, deshalb
+ * über das Obsidian-Plugin „Picker Changelog“. `after` läuft, wenn man danach in die App zurückkommt.
+ */
+export function finderMenu(el, parts, after) {
+  if (!ui.desktop) return el;
+  el.addEventListener('contextmenu', (e) => {
+    e.preventDefault();
+    popMenu({ left: e.clientX, bottom: e.clientY - 4 }, (box) => box.replaceChildren(
+      h('button', { type: 'button', class: 'qmenu-item', role: 'menuitem', title: 'Öffnet kurz Obsidian (Plugin „Picker Changelog“ ab 1.2)', onclick: () => {
+        closeMenu();
+        const path = [SLIDES_ROOT, ...parts].join('/');
+        window.location.href = `obsidian://picker-finder?vault=${encodeURIComponent(core.vault.name)}&file=${encodeURIComponent(path)}`;
+        if (after) backFromFinder = after;
+      } }, 'Im Finder zeigen')));
+  });
+  return el;
+}
+let backFromFinder = null; // im Finder kann man umbenennen, verschieben, löschen: danach neu lesen
+window.addEventListener?.('focus', () => backFromFinder?.());
+
 /** Alle Dateien der Folien-Ordner: { trees, errors: [Text] }; null ohne Vault-Zugriff (`ask`: danach fragen, nur nach Klick). */
 export async function loadFiles(deck, ask = true) {
   if (!ask && !(await core.hasPermission())) return null;
@@ -295,6 +316,8 @@ export function createFilesPanel(host, open) {
     render();
   };
 
+  const reread = () => { if (deck && host.isConnected && !host.hidden) read(); };
+
   const apply = async (paths, change, text) => {
     closeMenu();
     if (!(await changeFiles(deck, paths, change))) return;
@@ -324,12 +347,12 @@ export function createFilesPanel(host, open) {
       render();
     } });
     box.checked = picked.has(f.path);
-    return h('div', { class: 'files-row' }, ignored ? null : box,
+    return finderMenu(h('div', { class: 'files-row' }, ignored ? null : box,
       h('button', { type: 'button', class: 'slides-file', disabled: !f.kind, title: f.kind ? f.name : 'Dieses Format kann der Browser nicht anzeigen', onclick: () => open(f.parts) },
         h('span', { class: 'slides-ext' }, extOf(f.name)),
         h('span', {}, stem(f.name), f.path.split('/').length > 2 ? h('small', {}, f.path.split('/').slice(1, -1).join(' / ')) : null)),
       !ignored ? small('VL zuordnen …', 'Zu welcher VL gehört die Datei?', (e) => chooseVL(e, [f.path]))
-        : deck.noVL.includes(f.path) ? small('Doch anzeigen', 'Wieder unter „Ohne VL“ zeigen', () => apply([f.path], { noVL: false }, 'Steht wieder unter „Ohne VL“')) : null);
+        : deck.noVL.includes(f.path) ? small('Doch anzeigen', 'Wieder unter „Ohne VL“ zeigen', () => apply([f.path], { noVL: false }, 'Steht wieder unter „Ohne VL“')) : null), f.parts, reread);
   };
 
   /** Dateien nach oberstem Ordner; `ignored`: Ordner lassen sich zurückholen statt ausnehmen. */
@@ -340,10 +363,11 @@ export function createFilesPanel(host, open) {
       by.set(dir, [...(by.get(dir) || []), f]);
     }
     return [...by].sort(([a], [b]) => (b === '') - (a === '') || a.localeCompare(b, 'de', { numeric: true })).flatMap(([dir, list]) => [
-      dir ? h('div', { class: 'files-dir' }, h('span', {}, '📁 ' + dir.slice(0, -1)),
+      dir ? finderMenu(h('div', { class: 'files-dir' }, h('span', {}, '📁 ' + dir.slice(0, -1)),
         !ignored ? small('Ordner einer VL zuordnen …', 'Alle Dateien darin (auch spätere) gehören zu einer VL', (e) => chooseVL(e, [dir], `Ordner „${dir.slice(0, -1)}“`)) : null,
         !ignored ? small('Ordner braucht keine VL', 'Alle Dateien darin (auch spätere) hier ausblenden', () => apply([dir], { noVL: true }, `„${dir.slice(0, -1)}“ braucht keine VL`))
-          : deck.noVL.includes(dir) ? small('Doch anzeigen', 'Ordner wieder unter „Ohne VL“ zeigen', () => apply([dir], { noVL: false }, 'Steht wieder unter „Ohne VL“')) : null) : null,
+          : deck.noVL.includes(dir) ? small('Doch anzeigen', 'Ordner wieder unter „Ohne VL“ zeigen', () => apply([dir], { noVL: false }, 'Steht wieder unter „Ohne VL“')) : null),
+      list[0].parts.slice(0, list[0].parts.length - list[0].path.split('/').length + 1), reread) : null,
       ...list.map((f) => fileRow(f, ignored))]).filter(Boolean);
   };
 
