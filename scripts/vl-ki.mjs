@@ -13,13 +13,13 @@ import { fileURLToPath } from 'node:url';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const WORK = path.join(HERE, '..', '.vl-ki');
-const MAX_NACHRICHT = 2000; // Zeichen
-const MAX = { ergaenzung: 20, frage: 8 }; // Ergänzungen: nur Notbremse, die Menge regelt vl-watch.md
-const MAX_WUNSCH = { ergaenzung: 30, frage: 30 }; // mit Zusatz der Person („gern mehr Fragen“)
+const MAX_NACHRICHT = 900; // Zeichen
+const MAX = { ergaenzung: 40, frage: 8 }; // Ergänzungen: nur Notbremse, die Menge regelt vl-watch.md
+const MAX_WUNSCH = { ergaenzung: 60, frage: 30 }; // mit Zusatz der Person („gern mehr Fragen“)
 // Aufgaben (Kennungen wie TASKS in features/vlcheck.js) und welche Arten von Einträgen sie liefern; Regeln: vl-watch.md
 // gemeinsam mit der PWA; als data:-URL, weil Node .js-Dateien ohne package.json nicht als ES-Modul lädt
 const { mergeRects } = await import('data:text/javascript,' + encodeURIComponent(fs.readFileSync(path.join(HERE, '../features/pdfmark.js'), 'utf8')));
-const AUFGABEN = { pruefen: ['titel', 'korrektur', 'ergaenzung', 'frage'], belege: ['beleg'] };
+const AUFGABEN = { pruefen: ['titel', 'korrektur', 'ergaenzung', 'tippfehler', 'frage'], belege: ['beleg'] };
 const aufgabenVon = (req) => { const a = (req.aufgaben || ['pruefen']).filter((x) => AUFGABEN[x]); return a.length ? a : ['pruefen']; };
 const [cmd, ...args] = process.argv.slice(2);
 
@@ -195,13 +195,17 @@ function checkBelege(s, antwort, quellen, err) {
   return out;
 }
 
-function check(list, { req, quellen }) {
-  if (!Array.isArray(list)) return { errors: ['vorschlaege.json muss eine Liste sein'] };
+/** `fest`: schon entschiedene Vorschläge (Nummer → wie zuletzt geschickt), bleiben beim erneuten Schicken unverändert. */
+function check(all, { req, quellen }, fest = new Map()) {
+  if (!Array.isArray(all)) return { errors: ['vorschlaege.json muss eine Liste sein'] };
+  const list = all.map((s, i) => (fest.has(i + 1) ? null : s)); // null = entschieden oder zurückgezogen, hält nur die Nummer frei
+  const neue = list.filter(Boolean);
   const errors = [];
   const notes = new Map((req.notizen || []).map((n) => [n.frage, n.antwort]));
   const titles = new Set([...notes.keys(), ...(req.andere || [])].map((t) => t.toLowerCase()));
   const arten = aufgabenVon(req).flatMap((a) => AUFGABEN[a]);
   const out = list.flatMap((s, i) => {
+    if (!s) return [];
     const err = (m) => errors.push(`Nr. ${i + 1} (${s.art} · ${s.frage}): ${m}`);
     if (!arten.includes(s.art)) { err(`„art“ muss eine von ${arten.join(', ')} sein`); return []; }
     if (!oneLine(s.frage)) { err('„frage“ fehlt'); return []; }
@@ -214,7 +218,7 @@ function check(list, { req, quellen }) {
       if (neu.toLowerCase() !== frage.toLowerCase() && titles.has(neu.toLowerCase())) err('Diese Frage gibt es schon');
       if (neu === frage) err('„neu“ ist gleich');
       if (!oneLine(s.grund) || s.grund.length > 300) err('„grund“: ein bis zwei kurze Sätze (max. 300 Zeichen, eine Zeile)');
-      if (list.filter((x) => x.art === 'titel' && x.frage === s.frage).length > 1) err('je Frage nur ein neuer Titel');
+      if (neue.filter((x) => x.art === 'titel' && x.frage === s.frage).length > 1) err('je Frage nur ein neuer Titel');
       titles.add(neu.toLowerCase());
       return { id: `${req.id}-${i + 1}`, art: 'titel', frage, neu, grund: s.grund, quellen: [], wissen: false };
     }
@@ -224,7 +228,8 @@ function check(list, { req, quellen }) {
     }
     if (typeof s.neu !== 'string' || !s.neu.trim()) err('„neu“ fehlt');
     else if (strayQuestion(s.neu)) err(`Zeile „${strayQuestion(s.neu)}“ würde als neue Frage gelesen – mit „- “ beginnen`);
-    if (!oneLine(s.grund) || s.grund.length > 300) err('„grund“: ein bis zwei kurze Sätze (max. 300 Zeichen, eine Zeile)');
+    const tipp = s.art === 'tippfehler'; // braucht weder Grund noch Quelle
+    if (!tipp && (!oneLine(s.grund) || s.grund.length > 300)) err('„grund“: ein bis zwei kurze Sätze (max. 300 Zeichen, eine Zeile)');
     if (s.art === 'frage') {
       if (/[\\/:*"<>|?#[\]^]/.test(frage)) err('Frage darf keines von \\ / : * " < > | ? # [ ] ^ enthalten (Dateiname)');
       if (frage.length > 150) err('Frage zu lang (max. 150 Zeichen)');
@@ -232,12 +237,12 @@ function check(list, { req, quellen }) {
       titles.add(frage.toLowerCase());
     } else if (!notes.has(frage)) err('Diese Frage gibt es im Mitschrieb nicht (Titel exakt übernehmen)');
     else {
-      const ref = s.art === 'korrektur' ? s.alt : s.nach;
-      if (s.art === 'korrektur' && !ref) err('„alt“ fehlt');
+      const ref = s.art === 'ergaenzung' ? s.nach : s.alt;
+      if (s.art !== 'ergaenzung' && !ref) err('„alt“ fehlt');
       if (ref) {
         const n = count(notes.get(frage), ref);
         if (n !== 1) err(`Zitat „${ref.slice(0, 60)}“ kommt ${n}-mal in der Antwort vor – muss genau einmal wörtlich vorkommen`);
-        if (s.art === 'korrektur' && ref === s.neu) err('„alt“ und „neu“ sind gleich');
+        if (s.art !== 'ergaenzung' && ref === s.neu) err('„alt“ und „neu“ sind gleich');
       }
     }
     const src = (s.quellen || []).map((q) => {
@@ -246,15 +251,20 @@ function check(list, { req, quellen }) {
       if (!Number.isInteger(q.seite) || !f.worte[q.seite - 1]) { err(`Quelle ${q.quelle} hat keine Seite ${q.seite}`); return null; }
       return withSpot({ parts: f.parts, seite: q.seite, wort: f.worte[q.seite - 1], ...(s.art === 'frage' && Number.isInteger(q.zeile) ? { zeile: q.zeile } : {}) }, q.stelle, err);
     }).filter(Boolean);
-    if (!src.length && s.wissen !== true) err('ohne Quelle muss "wissen": true stehen');
-    return { id: `${req.id}-${i + 1}`, art: s.art, frage, ...(s.alt ? { alt: s.alt } : {}), ...(s.nach ? { nach: s.nach } : {}), neu: s.neu, grund: s.grund, quellen: src, wissen: s.wissen === true };
+    if (!src.length && s.wissen !== true && !tipp) err('ohne Quelle muss "wissen": true stehen');
+    return { id: `${req.id}-${i + 1}`, art: s.art, frage, ...(s.alt ? { alt: s.alt } : {}), ...(s.nach ? { nach: s.nach } : {}), neu: s.neu, grund: s.grund || '', quellen: src, wissen: s.wissen === true, ...(s.art === 'ergaenzung' && s.wichtig === true ? { wichtig: true } : {}) };
   });
+  // Annehmen einer Korrektur darf das Zitat eines anderen Vorschlags nicht zerstören
+  const spots = out.filter((s) => s.alt || s.nach).map((s) => { const q = s.alt || s.nach; const from = (notes.get(s.frage) || '').indexOf(q); return { s, q, from, to: from + q.length }; });
+  for (const a of spots.filter((x) => x.s.alt)) {
+    for (const b of spots) if (a !== b && a.s.frage === b.s.frage && a.from < b.to && b.from < a.to) errors.push(`„${a.q.slice(0, 40)}“ und „${b.q.slice(0, 40)}“ (${a.s.frage}) überschneiden sich – kürzer oder anders zitieren`);
+  }
   setMarks(out.flatMap((s) => s.quellen || []), quellen);
   for (const [art, max] of Object.entries(req.wunsch ? MAX_WUNSCH : MAX)) {
-    const n = list.filter((s) => s.art === art).length;
+    const n = neue.filter((s) => s.art === art).length;
     if (n > max) errors.push(`${n}× ${art}, erlaubt sind ${max} – die wichtigsten behalten`);
   }
-  return { errors, out };
+  return { errors, out: [...out, ...[...fest.values()].flat()] };
 }
 
 function stillWanted(ki, meta) {
@@ -268,7 +278,15 @@ function fertig() {
   const { dir, meta, ki } = job(args[0]);
   let list;
   try { list = JSON.parse(fs.readFileSync(path.join(dir, 'vorschlaege.json'), 'utf8')); } catch (err) { die('vorschlaege.json nicht lesbar: ' + err.message); }
-  const { errors, out } = check(list, meta);
+  const fest = new Map();
+  const vorher = readJSON(path.join(ki, `antwort-${meta.key}.json`));
+  if (vorher?.id === meta.req.id && Array.isArray(vorher.vorschlaege)) {
+    const entschieden = readJSON(path.join(ki, `gemerkt-${meta.key}.json`))?.entschieden || {};
+    const nr = (s) => +s.id.split('-')[1];
+    const zu = new Set(vorher.vorschlaege.filter((s) => entschieden[s.id]).map(nr));
+    for (const s of vorher.vorschlaege) if (zu.has(nr(s))) fest.set(nr(s), [...(fest.get(nr(s)) || []), s]);
+  }
+  const { errors, out } = check(list, meta, fest);
   let nachricht = '';
   try { nachricht = fs.readFileSync(path.join(dir, 'nachricht.md'), 'utf8').trim(); } catch { /* fehlt */ }
   if (!nachricht) errors.push('nachricht.md fehlt (Rückmeldung an die Person, siehe vl-watch.md)');

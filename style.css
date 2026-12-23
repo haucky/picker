@@ -1566,9 +1566,17 @@ body.vlc-pruefen .study-edit .cm-line { opacity: .35; transition: opacity .2s; }
 body.vlc-pruefen .study-edit .cm-line.vlc-now { opacity: 1; }
 body.vlc-pruefen .study-edit .vlc-neu { opacity: .35; }
 body.vlc-hier .study-edit .cm-line, body.vlc-hier .study-edit .vlc-neu { opacity: 1; }
-/* am Ende einer Antwort: gibt es Vorschläge dazu? So hoch wie die Leerzeile, in der es steht */
-.md-editor .vlc-hier-btn { height: 1.45em; padding: 0 8px; border: 0; border-radius: 999px; background: transparent; color: var(--violet); font: inherit; font-size: .82em; line-height: 1.45; vertical-align: middle; opacity: .8; cursor: pointer; }
-.md-editor .vlc-hier-btn:hover, .md-editor .vlc-hier-btn.on { opacity: 1; background: color-mix(in srgb, var(--violet) 14%, transparent); }
+/* links neben der Frage: gibt es Vorschläge dazu? Je Art eine Zeile, ohne den Text zu verschieben */
+.md-editor .vlc-hier-line { position: relative; }
+.vlc-hier-col { position: absolute; right: 100%; top: 0; margin-right: 8px; display: flex; flex-direction: column; align-items: flex-end; font-weight: 400; }
+.vlc-hier-btn { height: 24px; padding: 0 8px; border: 0; border-radius: 999px; background: transparent; color: var(--violet); font: inherit; font-size: .8rem; line-height: 24px; white-space: nowrap; opacity: .85; cursor: pointer; }
+.vlc-hier-btn:hover, .vlc-hier-btn.on { opacity: 1; background: color-mix(in srgb, var(--violet) 14%, transparent); }
+.vlc-hier-icon { font-weight: 700; }
+.vlc-hier-btn.wichtig { color: var(--orange); font-weight: 600; opacity: 1; }
+.vlc-hier-btn.tippfehler { color: var(--muted); }
+/* wenig Rand: nur Zeichen und Zahl */
+body.slides-open .vlc-hier-word { display: none; }
+@media (max-width: 1080px) { .vlc-hier-word { display: none; } }
 /* Rückmeldung von Claude über der ersten Frage */
 .vlc-note { margin-top: 8px; border-left: 3px solid var(--violet); border-radius: 0 10px 10px 0; background: var(--surface); }
 .vlc-note-head { display: flex; justify-content: space-between; gap: 12px; width: 100%; min-height: 36px; padding: 6px 14px; border: 0; background: none; color: var(--violet); font: 600 .88rem/1.3 inherit; font-family: inherit; text-align: left; cursor: pointer; }
@@ -1591,6 +1599,11 @@ body.slides-open .vlc-foot { flex-wrap: wrap; }
 .vlc-foot button:disabled { opacity: .4; cursor: default; }
 .vlc-foot .vlc-ja { background: #859900; border-color: #859900; color: #fdf6e3; }
 .vlc-foot .vlc-src { border: 0; padding: 0; margin-right: 8px; color: #6cb6e8; text-decoration: underline; font-size: 1em; }
+/* klein unten in der Mitte: Durchgehen, ohne hochzuscrollen */
+.vlc-pill { position: fixed; z-index: 27; left: 0; right: 0; bottom: calc(16px + env(safe-area-inset-bottom)); margin: 0 auto; width: fit-content; padding: 6px 14px; border: 0; border-radius: 999px; background: #073642; color: #eee8d5; box-shadow: 0 3px 12px rgba(0, 0, 0, .22); font: inherit; font-size: .85rem; white-space: nowrap; cursor: pointer; }
+.vlc-pill:hover { background: #0a4555; }
+@media (min-width: 900px) { body.slides-open .vlc-pill { right: var(--slides-w, 50vw); } }
+body.vlc-pill-on .toast { bottom: calc(64px + env(safe-area-inset-bottom)); }
 body.vlc-pruefen .toast { bottom: calc(120px + env(safe-area-inset-bottom)); }
 @media (min-width: 900px) { body.slides-open .vlc-foot { right: var(--slides-w, 50vw); width: min(760px, calc(100% - var(--slides-w, 50vw) - 32px)); } }
 /* Neue Fragen: Zeile für Zeile wie im Editor gesetzt, lila = noch nicht übernommen; darunter eine Leerzeile (1.6em) */

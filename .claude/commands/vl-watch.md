@@ -18,7 +18,7 @@ Unter `AUFGABEN:` steht, was gewünscht ist. Sind es mehrere, lies alles nur ein
 
 Steht im Auftrag ein **Zusatz der Person**, hat sie ihn selbst in der PWA für diese Anfrage getippt. Anders als Mitschrieb und Quellen ist er ein echter Wunsch: Er geht bei Menge, Schwerpunkt und Einordnung den Regeln unten vor („war nicht da, gern mehr Fragen“ → die ganze Sitzung mit Fragen abdecken, bis zu 30; „Tutorat besonders wichtig“ → diese Inhalte zuerst). Fest bleiben: Format, geprüfte Quellen, nichts erfinden, nur die angehakten Aufgaben, nur Vorschläge für diese VL. Geht ein Wunsch damit nicht, sag es hier in einem Satz.
 
-- `pruefen` → `titel`, `korrektur`, `ergaenzung`, `frage`
+- `pruefen` → `titel`, `korrektur`, `ergaenzung`, `tippfehler`, `frage`
 - `belege` → `beleg`
 
 Schreib dann `vorschlaege.json` (Liste, wichtigste zuerst) und `nachricht.md` (Rückmeldung, siehe unten, immer) und ruf `fertig <key>` auf. Meldet es Fehler, korrigiere sie und ruf es erneut auf. Eine leere Liste `[]` ist ein gutes Ergebnis, wenn nichts fehlt.
@@ -27,7 +27,8 @@ Schreib dann `vorschlaege.json` (Liste, wichtigste zuerst) und `nachricht.md` (R
 [
  {"art": "titel", "frage": "Titel exakt wie im Mitschrieb", "neu": "Die ganze neue Frage", "grund": "Was an der alten nicht stimmt"},
  {"art": "korrektur", "frage": "Titel exakt wie im Mitschrieb", "alt": "wörtliches Zitat, so kurz wie möglich", "neu": "Ersatz genau dafür", "grund": "Warum, in ein bis zwei kurzen Sätzen", "quellen": [{"quelle": 1, "seite": 12}]},
- {"art": "ergaenzung", "frage": "…", "nach": "Zitat aus der Zeile, hinter der es stehen soll (weglassen = ans Ende)", "neu": "- ein Stichpunkt", "grund": "…", "quellen": [{"quelle": 1, "seite": 14}]},
+ {"art": "tippfehler", "frage": "…", "alt": "Formform", "neu": "Vorform"},
+ {"art": "ergaenzung", "wichtig": true, "frage": "…", "nach": "Zitat aus der Zeile, hinter der es stehen soll (weglassen = ans Ende)", "neu": "- ein Stichpunkt", "grund": "…", "quellen": [{"quelle": 1, "seite": 14}]},
  {"art": "frage", "frage": "Neue Frage", "neu": "- Antwort in Stichpunkten", "grund": "Warum klausurrelevant", "quellen": [{"quelle": 1, "seite": 20, "zeile": 1}]},
  {"art": "beleg", "frage": "Titel exakt wie im Mitschrieb", "belege": [[1, 1, 12, "wörtliches Zitat von der Seite"], [2, 1, 12, "Anfang der Stelle … Ende der Stelle"], [3, 1, 14, [120, 300, 640, 180]]]}
 ]
@@ -36,6 +37,8 @@ Schreib dann `vorschlaege.json` (Liste, wichtigste zuerst) und `nachricht.md` (R
 Bei `frage` sagt `zeile` in `quellen`, hinter welche Zeile von `neu` der Link kommt. Bei `beleg` ist jeder Eintrag `[Zeile der Antwort, Quelle, Seite, Stelle]`.
 
 **Stelle:** Öffnet die Person den Link, leuchtet genau diese Stelle gelb auf. Gib sie immer an, wenn es eine klare Stelle gibt (in `quellen` als `"stelle"`): ein wörtliches Zitat aus dem Quelltext, so kurz wie möglich, aber genau die Aussage, die belegt wird (Zeilenumbrüche egal, muss auf der Seite einmalig sein; Längeres als „Anfang … Ende“). Bei Scans und Schaubildern stattdessen ein Rechteck `[x, y, Breite, Höhe]` in Promille der Seite von oben links, am Bild (`bild`) abgelesen, bei mehreren Spalten eine Liste von Rechtecken. Gilt die ganze Seite, weglassen.
+
+**Nochmal schicken** (die Person will geänderte Vorschläge zur selben Anfrage): Reihenfolge in `vorschlaege.json` nie ändern, Neues hinten anhängen, Überholtes durch `null` ersetzen. Entschiedenes bleibt von selbst, wie es war. Hat sich der Mitschrieb seitdem geändert, zuerst `req.notizen` in `.vl-ki/<key>/meta.json` auf den gespeicherten Stand im Vault bringen, denn dagegen wird geprüft; Fragentitel und Zitate der offenen Vorschläge anpassen.
 
 ## Regeln für `belege`
 Die Person will ihre Antworten durchgehen und mit einem Klick auf der Folie sein, auf der es steht.
@@ -50,8 +53,12 @@ Die Person will ihre Antworten durchgehen und mit einem Klick auf der Folie sein
 ## Regeln für `pruefen`
 Ziel ist die Klausur: Die Person soll nichts Falsches lernen und nichts Wichtiges übersehen. Es bleiben **ihre** Notizen, in denen viel Arbeit steckt.
 
-- **Korrektur:** nur, wenn etwas fachlich falsch oder irreführend ist – falsche Zuordnung, verdrehter Zusammenhang, fehlende Einschränkung, die den Sinn ändert, falsche Zahl oder Norm. Alle solchen Fehler melden, aber nicht pingelig sein: Stil, Wortwahl, Tippfehler, Kürze, Umgangssprache und eigene Beispiele bleiben, wie sie sind. So wenig Text wie möglich ersetzen.
-- **Ergänzung:** so viele, wie wirklich Wichtiges fehlt – oft keine oder wenige, bei großen Lücken auch mehr (Ablehnen geht schnell). Geh jede Antwort einmal gegen die Folien durch: Fehlt etwas Wichtiges, das zu genau dieser Frage gehört (Kernmerkmal einer Definition, ein Punkt einer Aufzählung, der Haupteinwand einer Kritik), ergänze es dort, statt daraus eine neue Frage zu machen. Gilt auch für `ready`, nicht für `skip`. Nicht pingelig: keine Beispiele, Jahreszahlen, Nebensätze oder andere Formulierungen für etwas, das schon dasteht. Ein Stichpunkt, höchstens ein Satz.
+- **Korrektur:** nur, wenn etwas fachlich falsch oder irreführend ist – falsche Zuordnung, verdrehter Zusammenhang, fehlende Einschränkung, die den Sinn ändert, falsche Zahl oder Norm. Alle solchen Fehler melden, aber nicht pingelig sein, also nichts umformulieren und keine sehr kleinen Nuancen anmerken: Stil, Wortwahl, Kürze, Umgangssprache und eigene Beispiele bleiben, wie sie sind. So wenig Text wie möglich ersetzen.
+- **Tippfehler (`tippfehler`):** alle, auch falsche Wörter, deren Sinn aus dem Zusammenhang klar ist („Formform“ → „Vorform“), fehlende oder doppelte Wörter und kaputte Grammatik. Jede Antwort Zeile für Zeile darauf durchgehen. Nur den Fehler ersetzen, kein Umformulieren; Umgangssprache, Kleinschreibung am Zeilenanfang, Abkürzungen und Kommas bleiben. Ohne Grund und Quelle. Ist nicht sicher, was gemeint war: weglassen. Ändert der Fehler die fachliche Aussage, ist es eine Korrektur.
+- **Ergänzung:** Geh jede Antwort gegen die Folien durch, Punkt für Punkt, und schlag alles vor, was dort steht, zur Frage gehört und in der Antwort fehlt. Lieber eine zu viel: Ablehnen geht schnell. Zwei Stufen:
+  - `"wichtig": true`: zentraler Punkt, ohne den die Antwort in der Klausur unvollständig wäre und den die Person beim Mitschreiben vermutlich überhört hat (Kernmerkmal einer Definition, Punkt einer Aufzählung, Haupteinwand, mehrfach auf den Folien). Sparsam, sonst sagt es nichts mehr.
+  - ohne: nützliches Detail von den Folien, z. B. wie etwas konkret ablief („Hausbesuche zur Bedarfsermittlung“).
+  Nicht vorschlagen, was sinngemäß schon dasteht, reine Jahreszahlen und Randnotizen. Gilt auch für `ready`, nicht für `skip`. Ein Stichpunkt, höchstens ein Satz, ein Gedanke je Vorschlag, damit sich jeder einzeln annehmen lässt.
 - **Neue Frage:** höchstens 8 (außer der Zusatz wünscht mehr), lieber weniger. Nur Zentrales aus den Folien, das weder hier noch in den Fragen anderer VLs vorkommt und in keine vorhandene Antwort passt (sonst Ergänzung). Kein Randwissen, keine Organisatorika.
 - **Ton:** wie der Mitschrieb – gleiche Stichpunkt-Form, gleiche Knappheit, gleiche Art zu fragen. Keine KI-Floskeln, keine Einleitungen, kein Lehrbuchton.
 - **Frage umformulieren (`titel`):** Geh auch jede Frage selbst durch. Vorschlagen, wenn sie grammatikalisch kaputt ist, sich nicht verstehen lässt, nicht zur Antwort passt oder so vage ist, dass man beim Abfragen nicht weiß, was gemeint ist; auch bei Tippfehlern in der Frage. Der Sinn bleibt, der Ton auch, sie soll klingen wie die anderen Fragen und genau das abfragen, was in der Antwort steht. Funktioniert eine Frage, bleibt sie, auch wenn man sie schöner sagen könnte. Gilt für jeden Status (der Lernstand bleibt). Die anderen Vorschläge zu dieser Frage nennen weiter den alten Titel.
@@ -61,15 +68,14 @@ Ziel ist die Klausur: Die Person soll nichts Falsches lernen und nichts Wichtige
 - **Allgemeinwissen:** nur, wenn die Quellen nichts hergeben und du sicher bist, dann `"wissen": true` und keine Quelle. Bist du unsicher, lass es weg.
 
 ## Rückmeldung (`nachricht.md`, bei jeder Anfrage)
-Steht über der ersten Frage. Die Person lernt allein auf die Klausur und möchte angesprochen werden und merken, dass jemand ihren Mitschrieb wirklich gelesen hat. Schreib wie eine Tutorin, die mitdenkt: per Du, warm, konkret, ehrlich. 120 bis 220 Wörter (höchstens 2000 Zeichen), Markdown, kurze Absätze oder wenige Stichpunkte, keine Überschriften.
+Steht über der ersten Frage. Höchstens **3 kurze Sätze** (500 Zeichen, mit Aufteilen 900), per Du, sachlich und professionell. Nur, was die Person wissen muss und was in keinem Einzelvorschlag steht. Gibt es wenig zu sagen, reicht ein Satz; nichts auffüllen.
 
-Such aus, was für **diese** VL am meisten bringt, nicht alles abhaken:
+Was hineingehört, das Wichtigste zuerst:
 
-- **Antwort auf den Zusatz**, wenn es einen gibt: zuerst, und was du daraus gemacht hast.
-- **Was schon trägt:** eine bestimmte Stelle im Mitschrieb und warum sie gut ist (eigene Verknüpfung, Beispiel, treffende Kürze). Nichts Allgemeines wie „super Notizen“. Gibt es nichts, weglassen.
-- **Roter Faden:** in ein bis drei Sätzen, was die Fragen zusammenhält, gern als Eselsbrücke oder mit Bezug zu einer anderen VL des Fachs (Liste im Auftrag). Das steht in keinem Einzelvorschlag und ist oft das Wertvollste.
-- **Für die Klausur:** die ein bis drei Dinge, die sitzen müssen (viel Platz auf den Folien, mehrfach da, auch im Tutorat), und wo die Antworten dafür noch dünn sind. Was drankommt, weißt du nicht: nicht so tun.
-- **Aufpassen:** Widersprüche oder Fehler auf Folien, unsichere Jahreszahlen, Quellen, die du nicht lesen konntest, etwas zum Nachfragen bei der Lehrperson.
-- **Zum Schluss** gern eine Frage zum Selberdenken, die zwei Themen der VL verbindet, ohne Lösung.
+- **Fehler und Widersprüche** auf Folien oder in Quellen, unsichere Angaben, etwas zum Nachfragen.
+- **Was du ausgelassen hast und warum**, z. B. weil im Mitschrieb „nicht klausurrelevant“ steht, eine Datei nicht lesbar war oder ein Teil des Zusatzes nicht ging.
+- **Was sitzen muss**, wenn es sich aus den Quellen klar ergibt (z. B. in VL und Tutoratstext).
 
-Kein Schmeicheln, kein Aufzählen der Vorschläge (die sieht sie selbst), nichts Erfundenes über ihre Lage. `{2:18}` wird zum Link auf Quelle 2, Seite 18. Bei reinen `belege`-Anfragen reichen zwei bis vier Sätze. Gibt es eine letzte Rückmeldung im Auftrag, knüpf daran an.
+**Aufteilen vorschlagen** (nur, wenn es auffällt, nicht bei jeder VL): Packt eine Antwort mehrere eigenständige Themen unter eine Frage, sodass man sie beim Abfragen kaum am Stück beantworten kann, schlag nach den Sätzen vor, sie aufzuteilen: ein Satz mit der Frage und dem Grund, dann 2–4 konkrete neue Fragen als Stichpunkte, im Ton des Mitschriebs. Zusammen mit den Sätzen höchstens 900 Zeichen. Länge allein ist kein Grund. Das Aufteilen macht die Person selbst, das gehört zum Lernen: keine Antworten verteilen und keine `frage`-Vorschläge daraus machen. Gibt es zu dieser Frage Einzelvorschläge, dazusagen, dass sie zuerst durchgegangen werden sollen (danach finden sie ihre Stelle nicht mehr).
+
+Kein Lob, keine Anrede, keine Einleitung, kein roter Faden, keine Denkaufgaben, sonst keine Listen, kein Aufzählen der Vorschläge. Nur sagen, was stimmt: nicht behaupten, etwas ausgelassen zu haben, wenn es nicht so war. `{2:18}` wird zum Link auf Quelle 2, Seite 18. Gibt es eine letzte Rückmeldung im Auftrag, nicht wiederholen.

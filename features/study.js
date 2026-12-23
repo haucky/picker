@@ -1198,9 +1198,9 @@ async function save() {
     } else {
       ed0.base = text;
       ed0.statesBase = states;
+      ed0.check?.saved(); // braucht die Umbenennungen noch
       ed0.renames = new Map();
       ed0.conflicts.clear();
-      ed0.check?.saved();
       dropDraft(ed0.draftKey);
       if (ed !== ed0) { dropBackup(ed0.draftKey); ui.toast(`Gespeichert ✓ ${summary}`); return; } // Editor inzwischen geschlossen, Sicherung unnötig
       ed0.issues = [];
