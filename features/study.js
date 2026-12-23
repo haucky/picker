@@ -9,8 +9,8 @@ import { printVL, exportName, withoutTodos } from './export.js';
 import { openDiagramDialog, openTimelineDialog, isTimelineTitle } from './aidiagram.js';
 import { keepBackup, getBackup, dropBackup, backupTime, createSteps } from './backup.js';
 import { bindDeckMenu } from './deckmenu.js';
-import { setSlidesContext, toggleSlides, refreshSlideList, openSlideFile } from './slides.js';
-import { acceptFiles, createFilesPanel } from './slidefiles.js';
+import { setSlidesContext, toggleSlides, refreshSlideList, openSlideFile, fileLabel } from './slides.js';
+import { acceptFiles, createFilesPanel, filesOfDay } from './slidefiles.js';
 import { createVLCheck } from './vlcheck.js';
 import {
   CONFIG_PATH, parseDecks, inDeck, isConfig, today, dayToGerman, reviewState, nextReviewState, countStates, setVLTitle,
@@ -286,44 +286,63 @@ function renderDeck(deck, notes) {
   children.push(h('h2', { class: 'section' }, 'Vorlesungen'));
   if (!groups.length) children.push(h('p', { class: 'hint left' }, `Noch keine Notizen mit #${deck.tag}.`));
   else if (!shown.length) children.push(h('p', { class: 'hint left' }, `Keine VL passt zu „${filter}“.`));
-  children.push(h('ul', { class: 'decks' }, ...shown.map((g, k) => h('li', {},
+  // Gegenwartslinie: darüber liegen künftige VLs (nur, wenn es welche gibt)
+  const ahead = shown.filter((g) => g.day != null && g.day > day).length;
+  const rows = shown.map((g, k) => h('li', {},
     h('button', { type: 'button', class: 'deck' + (allSet(g.notes) ? ' all-set' : '') + activeCls(k), onclick: (e) => openVL(deck, g.day, null, e.currentTarget) },
       h('div', { class: 'deck-main' },
         h('div', { class: 'deck-title' }, dayLabel(g.day),
           deck.titles.get(g.day) ? h('span', { class: 'vl-title' }, ' · ' + deck.titles.get(g.day)) : null),
         h('div', { class: 'deck-sub' }, plural(g.notes.length, 'Frage', 'Fragen'))),
-      h('div', { class: 'deck-counts' }, todoBadge(countTodos(g.notes)), stateBar(deck, g.notes)))))));
+      h('div', { class: 'deck-counts' }, todoBadge(countTodos(g.notes)), stateBar(deck, g.notes)))));
+  if (ahead) rows.splice(ahead, 0, h('li', { class: 'vl-now', title: 'Darüber: VLs in der Zukunft' }, 'heute'));
+  children.push(h('ul', { class: 'decks' }, ...rows));
   listView.show(children);
   if (filter) filesPanel.hide(); else filesPanel.update(deck, groups.map((g) => g.day));
 }
 
 /**
- * Vorschlag für eine nachzutragende VL: letzte VL + häufigster Abstand zwischen den bisherigen VLs
- * (bei Gleichstand der kleinere). Nie heute oder später – dann gestern.
+ * Vorschlag für eine VL an einem anderen Tag: letzte gehaltene VL + häufigster Abstand zwischen den bisherigen VLs
+ * (bei Gleichstand der kleinere); gibt es die schon, die nächste freie – auch in der Zukunft. Ohne Rhythmus: gestern.
  */
-export function suggestPastDay(days, day = today()) {
-  const ds = [...new Set(days.filter((d) => d != null && d < day))].sort((a, b) => a - b);
+export function suggestDay(days, day = today()) {
+  const has = new Set(days);
+  const ds = [...has].filter((d) => d != null && d < day).sort((a, b) => a - b);
   if (ds.length < 2) return day - 1;
   const count = new Map();
   for (let i = 1; i < ds.length; i++) { const d = ds[i] - ds[i - 1]; count.set(d, (count.get(d) || 0) + 1); }
   const delta = [...count].sort((a, b) => b[1] - a[1] || a[0] - b[0])[0][0];
-  const s = ds[ds.length - 1] + delta;
-  return s < day ? s : day - 1;
+  let s = ds[ds.length - 1] + delta;
+  while (has.has(s)) s += delta;
+  return s;
+}
+
+const PLACEHOLDER_RE = /^Was sind die Inhalte der VL .*\(\d\d\.\d\d\.\d{4}\)$/;
+
+/** Neue VL gleich mit einer Platzhalter-Frage speichern: Ohne Frage stünde sie nicht in der Liste. */
+async function createVL(deck, day, title, btn) {
+  if (busy) return;
+  if (title.trim() && !deck.titles.get(day)) await saveVLTitle(deck, day, title);
+  await openVL(deck, day, null, btn);
+  if (!ed || ed.day !== day || ed.cm.value.trim()) return; // es gibt schon Text (Entwurf)
+  const name = (deck.titles.get(day) || deck.name).replace(/[\\/:*"<>|?#^[\]]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 110).trim();
+  ed.cm.set(`Was sind die Inhalte der VL ${name} (${dayToGerman(day)})?\n`);
+  update();
+  await save();
 }
 
 let pastOpen = false;
 
-/** Dezenter Link „VL an anderem Tag nachtragen …“ → Datum (vorgeschlagen), Titel (optional), Anlegen/Öffnen. */
+/** Dezenter Link „VL an anderem Tag anlegen …“ → Datum (vorgeschlagen, auch in der Zukunft), Titel (optional), Anlegen/Öffnen. */
 function pastVL(deck, groups) {
   const wrap = h('div', { class: 'vl-past' });
-  const day = today();
   const show = () => {
     if (!pastOpen) {
-      wrap.replaceChildren(h('button', { type: 'button', class: 'link vl-past-link', onclick: () => { pastOpen = true; show(); } }, 'VL an anderem Tag nachtragen …'));
+      wrap.replaceChildren(h('button', { type: 'button', class: 'link vl-past-link', onclick: () => { pastOpen = true; show(); } }, 'VL an anderem Tag anlegen …'));
       return;
     }
     const existing = new Set(groups.map((g) => g.day));
-    const dateIn = h('input', { type: 'date', class: 'filter vl-past-date', max: dayToIso(day - 1), value: dayToIso(suggestPastDay([...existing], day)), 'aria-label': 'Datum der VL' });
+    const dateIn = h('input', { type: 'date', class: 'filter vl-past-date', value: dayToIso(suggestDay([...existing])), 'aria-label': 'Datum der VL' });
     const titleIn = h('input', { type: 'text', class: 'filter vl-title-input', placeholder: 'Titel (optional)', 'aria-label': 'Titel der VL (optional)' });
     const btn = h('button', { type: 'button', class: 'btn small' });
     const msg = h('span', { class: 'hint left vl-past-msg' });
@@ -332,14 +351,15 @@ function pastVL(deck, groups) {
       const has = d != null && existing.has(d);
       btn.textContent = has ? 'Öffnen' : 'Anlegen';
       titleIn.hidden = has;
-      msg.textContent = d == null ? '' : has ? `Am ${dayToGerman(d)} gibt es schon eine VL${deck.titles.get(d) ? ' („' + deck.titles.get(d) + '“)' : ''}.` : d >= day ? 'Nur vergangene Tage – für heute den Knopf oben nehmen.' : '';
-      btn.disabled = d == null || d >= day;
+      msg.textContent = d == null ? '' : has ? `Am ${dayToGerman(d)} gibt es schon eine VL${deck.titles.get(d) ? ' („' + deck.titles.get(d) + '“)' : ''}.` : '';
+      btn.disabled = d == null;
     };
     const go = async () => {
       const d = isoToDay(dateIn.value);
-      if (d == null || d >= day) return;
-      if (!existing.has(d) && titleIn.value.trim()) await saveVLTitle(deck, d, titleIn.value);
+      if (d == null) return;
       pastOpen = false;
+      if (!existing.has(d) && d > today()) { createVL(deck, d, titleIn.value, btn); return; } // vorbereitet: soll in der Liste stehen
+      if (!existing.has(d) && titleIn.value.trim()) await saveVLTitle(deck, d, titleIn.value);
       openVL(deck, d, null, btn);
     };
     btn.onclick = go;
@@ -533,6 +553,7 @@ function renderEditor(text) {
   }
   const backup = backupNotice(text);
   if (backup) parts.push(backup);
+  if (ed.day != null && ed.originals.every((o) => PLACEHOLDER_RE.test(o.title))) parts.push(filesNotice());
   parts.push(ed.issuesBox.errors, ed.issuesBox.warnings, ...(ed.check ? [ed.check.bar] : []), tx.panel ? h('div', { class: 'vl-body' }, host, tx.panel) : host);
   editEl.replaceChildren(...parts);
   ed.cm = createQuestionEditor(ui, {
@@ -572,6 +593,22 @@ function insertSlideLink(link) {
   view.dispatch({ changes: { from: at, insert }, selection: { anchor: at + insert.length }, scrollIntoView: true, userEvent: 'input' });
   if (ui.desktop) view.focus(); // am Handy nicht: die Tastatur würde die Folie verdecken
   return true;
+}
+
+/** Neue VL (leer oder nur Platzhalter): kleiner Hinweis, wenn für den Tag schon Folien da sind (Name antippen = daneben öffnen); sonst unsichtbar. */
+function filesNotice() {
+  const box = h('div', { class: 'vl-files', hidden: true });
+  const mine = ed;
+  filesOfDay(ed.deck, ed.day).then((files) => {
+    if (ed !== mine || !files.length) return;
+    const few = files.length > 4 ? files.slice(0, 3) : files;
+    box.replaceChildren(h('span', {}, '📄 Dateien für diese VL gefunden:'),
+      ...few.map((f) => h('button', { type: 'button', class: 'link', title: 'Neben dem Mitschrieb öffnen', onclick: () => openSlideFile(f.parts) }, fileLabel(f.name))),
+      ...(few.length < files.length ? [h('button', { type: 'button', class: 'link', onclick: toggleSlides }, `alle ${files.length}`)] : []),
+      h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Hinweis schließen', onclick: () => box.remove() }, '×'));
+    box.hidden = false;
+  }).catch((err) => console.warn('Dateien der VL', err)); // nur ein Hinweis, keine Meldung
+  return box;
 }
 
 /** Hinweis auf einen verworfenen Entwurf dieser VL (siehe closeEditor) mit „Wiederherstellen“; null, wenn keiner da. */
@@ -1202,7 +1239,7 @@ export default {
     // nicht neu zeichnen, während eine VL geöffnet wird oder im Titel-Feld getippt wird
     listView = stableView(listEl, { hold: () => busy || (document.activeElement?.tagName === 'INPUT' && listEl.contains(document.activeElement)) });
     const filesEl = h('div', { class: 'study-files', hidden: true });
-    filesPanel = createFilesPanel(filesEl, openSlideFile);
+    filesPanel = createFilesPanel(filesEl, openSlideFile, createVL);
     root.append(listEl, filesEl, editEl);
     acceptFiles(editEl, () => ed && { deck: ed.deck, day: ed.day }, refreshSlideList); // Datei hineinziehen = der VL zuordnen
 

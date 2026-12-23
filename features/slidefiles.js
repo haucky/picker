@@ -35,6 +35,16 @@ export function dayInName(name) {
   return m ? isoToDay(`20${m[1]}-${m[2]}-${m[3]}`) : null;
 }
 
+/** Titel für eine VL aus ihrem Ordnernamen: „2027-01-19 7. Sitzung_ Postkoloniale Soziale Arbeit (Topp)“ → „Postkoloniale Soziale Arbeit“; '' bei „Vorlesung“. */
+export function titleOfFolder(name) {
+  const t = name.normalize('NFC')
+    .replace(/(?<!\d)(20\d{2}[-_.]\d{2}[-_.]\d{2}|\d{1,2}\.\d{1,2}\.20\d{2}|\d{1,2}\. ?\p{L}{3}\p{L}*\.? 20\d{2}|2\d_\d{2}_\d{2})(?!\d)/u, ' ')
+    .replace(/^\s*\d+\.\s*(Sitzung|Termin|Vorlesung|VL)\s*[_:–-]?\s*/i, '')
+    .replace(/\s*[([][^()[\]]*[)\]]\s*$/, '')
+    .replace(/\s*_\s+/g, ': ').replace(/_/g, ' ').replace(/\s+/g, ' ').replace(/^[\s:–-]+|[\s:–-]+$/g, '');
+  return /^(Vorlesung|VL|Sitzung|Termin|Folien)?$/i.test(t) ? '' : t;
+}
+
 export const extOf = (name) => (/\.(\w+)$/.exec(name)?.[1] || '').toLowerCase();
 export const stem = (name) => name.replace(/\.\w+$/, '');
 export const KIND = { pdf: 'pdf', mp3: 'audio', m4a: 'audio', wav: 'audio', mp4: 'video', webm: 'video', png: 'img', jpg: 'img', jpeg: 'img', gif: 'img', webp: 'img' };
@@ -134,6 +144,13 @@ export async function loadFiles(deck, ask = true) {
     }
   }
   return { trees, errors };
+}
+
+/** Anzeigbare Dateien einer VL, Folien vor Literatur; fragt nicht nach Zugriff (dann leer). */
+export async function filesOfDay(deck, day) {
+  const loaded = deck.slides?.length ? await loadFiles(deck, false) : null;
+  return [...(loaded ? loaded.trees.flatMap(allFiles) : []), ...linkedFiles(deck)]
+    .filter((f) => f.kind && daysOf(deck, f).includes(day)).sort((a, b) => isSlides(b) - isSlides(a));
 }
 
 /* ---------- Zuordnung ---------- */
@@ -296,8 +313,9 @@ export function sortFiles(deck, files, vlDays) {
   return out;
 }
 
-/** Bereich unter den VLs eines Fachs: { update(deck, vlDays), hide() }; `open(parts)` zeigt eine Datei. */
-export function createFilesPanel(host, open) {
+/** Bereich unter den VLs eines Fachs: { update(deck, vlDays), hide() }; `open(parts)` zeigt eine Datei,
+ * `create(deck, day, title, btn)` legt die VL eines Tages an. */
+export function createFilesPanel(host, open, create) {
   let deck = null;
   let days = [];         // Tage der vorhandenen VLs
   let loaded = null;     // Ergebnis von loadFiles für das aktuelle Fach
@@ -341,7 +359,15 @@ export function createFilesPanel(host, open) {
 
   const small = (label, title, onclick) => h('button', { type: 'button', class: 'link files-act', title, onclick }, label);
 
-  const fileRow = (f, ignored) => {
+  /** Tag, an dem für alle diese Dateien der Mitschrieb fehlt; sonst null. */
+  const missingDay = (list) => {
+    const ds = new Set(list.map((f) => daysOf(deck, f)[0] ?? null));
+    return ds.size === 1 ? [...ds][0] : null;
+  };
+  const createBtn = (day, title) => h('button', { type: 'button', class: 'btn small files-new', title: `Neue VL am ${dayText(day)}${title ? ` · ${title}` : ''}`,
+    onclick: (e) => create(deck, day, title, e.currentTarget) }, '+ Mitschrieb anlegen');
+
+  const fileRow = (f, ignored, own = false) => {
     const box = h('input', { type: 'checkbox', 'aria-label': 'Auswählen', onchange: () => {
       if (box.checked) picked.add(f.path); else picked.delete(f.path);
       render();
@@ -351,6 +377,7 @@ export function createFilesPanel(host, open) {
       h('button', { type: 'button', class: 'slides-file', disabled: !f.kind, title: f.kind ? f.name : 'Dieses Format kann der Browser nicht anzeigen', onclick: () => open(f.parts) },
         h('span', { class: 'slides-ext' }, extOf(f.name)),
         h('span', {}, stem(f.name), f.path.split('/').length > 2 ? h('small', {}, f.path.split('/').slice(1, -1).join(' / ')) : null)),
+      own ? createBtn(daysOf(deck, f)[0], '') : null,
       !ignored ? small('VL zuordnen …', 'Zu welcher VL gehört die Datei?', (e) => chooseVL(e, [f.path]))
         : deck.noVL.includes(f.path) ? small('Doch anzeigen', 'Wieder unter „Ohne VL“ zeigen', () => apply([f.path], { noVL: false }, 'Steht wieder unter „Ohne VL“')) : null), f.parts, reread);
   };
@@ -362,13 +389,17 @@ export function createFilesPanel(host, open) {
       const dir = f.path.includes('/') ? f.path.slice(0, f.path.indexOf('/') + 1) : '';
       by.set(dir, [...(by.get(dir) || []), f]);
     }
-    return [...by].sort(([a], [b]) => (b === '') - (a === '') || a.localeCompare(b, 'de', { numeric: true })).flatMap(([dir, list]) => [
+    return [...by].sort(([a], [b]) => (b === '') - (a === '') || a.localeCompare(b, 'de', { numeric: true })).flatMap(([dir, list]) => {
+      const day = dir && !ignored ? missingDay(list) : null;
+      return [
       dir ? finderMenu(h('div', { class: 'files-dir' }, h('span', {}, '📁 ' + dir.slice(0, -1)),
+        day != null ? createBtn(day, titleOfFolder(dir.slice(0, -1))) : null,
         !ignored ? small('Ordner einer VL zuordnen …', 'Alle Dateien darin (auch spätere) gehören zu einer VL', (e) => chooseVL(e, [dir], `Ordner „${dir.slice(0, -1)}“`)) : null,
         !ignored ? small('Ordner braucht keine VL', 'Alle Dateien darin (auch spätere) hier ausblenden', () => apply([dir], { noVL: true }, `„${dir.slice(0, -1)}“ braucht keine VL`))
           : deck.noVL.includes(dir) ? small('Doch anzeigen', 'Ordner wieder unter „Ohne VL“ zeigen', () => apply([dir], { noVL: false }, 'Steht wieder unter „Ohne VL“')) : null),
       list[0].parts.slice(0, list[0].parts.length - list[0].path.split('/').length + 1), reread) : null,
-      ...list.map((f) => fileRow(f, ignored))]).filter(Boolean);
+      ...list.map((f) => fileRow(f, ignored, !ignored && day == null && daysOf(deck, f).length > 0))];
+    }).filter(Boolean);
   };
 
   const section = (key, title, hint, files, ignored) => {
@@ -408,7 +439,7 @@ export function createFilesPanel(host, open) {
         small('Aufheben', 'Auswahl aufheben', () => { picked.clear(); render(); })) : null,
       none.length || noNotes.length ? null : h('p', { class: 'hint left' }, files.length ? '✓ Alle Dateien sind einer VL zugeordnet.' : 'Keine Dateien im Folien-Ordner.'),
       section('none', 'Ohne VL', 'keinem Tag zugeordnet', none),
-      section('noNotes', 'Termin ohne Mitschrieb', 'haben ein Datum, aber an dem Tag gibt es keine VL', noNotes),
+      section('noNotes', 'Termin ohne Mitschrieb', 'Datum erkannt, aber noch keine VL an dem Tag', noNotes),
       section('ignored', 'Braucht keine VL', 'bewusst ausgenommen', ignored, true),
     ].filter(Boolean));
   }
