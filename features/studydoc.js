@@ -175,10 +175,15 @@ const QUESTION_RE = /^(.*?\?)((?:[ \t]+#(?=[\p{L}\p{N}_\-/]*[\p{L}_\-])[\p{L}\p{
  * Tabelle, Code, Bild, HTML/Todo, Antwort-Datum). `tagsAt` = Spalte, ab der die Tags stehen.
  */
 /** Kann die Zeile vom Anfang her eine Frage sein (nicht eingerückt, kein Markdown-Element)? */
-const isQuestionCandidate = (line) => !/^\s/.test(line) && !/^Frage:/i.test(line) /* „Frage: …?“ geht an Claude (vlcheck.js) */ && !/^(?:[-*+>#|`!<~]|::|\d+[.)](?:\s|$))/.test(line);
+const isQuestionCandidate = (line) => !/^\s/.test(line) && !/^(?:[-*+>#|`!<~]|::|\d+[.)](?:\s|$))/.test(line);
+
+/** „?? Warum ist das so?“, auch am Ende einer Zeile: Frage an Claude (vlcheck.js), keine Karteikarten-Frage. Stelle vor dem „??“ oder -1. */
+export const claudeAsk = (line) => line.search(/(?:^|\s)\?\?[ \t]*(?![?#\s])\S/);
 
 export function parseQuestion(line) {
   if (!isQuestionCandidate(line)) return null;
+  const ask = claudeAsk(line);
+  if (ask >= 0 && !line.slice(0, ask).trimEnd().endsWith('?')) return null; // hinter einem Fragen-Titel: Titel bleibt Frage (und wird als ungültig gemeldet)
   const m = QUESTION_RE.exec(line);
   if (!m) return null;
   const title = m[1].replace(/\?+$/, '').trim();

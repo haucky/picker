@@ -8,7 +8,7 @@ import { EditorView, Decoration, WidgetType, StateField, StateEffect } from '../
 import { h, openSlideLink } from './dom.js';
 import { renderMarkdown } from './markdown.js';
 import { questionLines } from './qeditor.js';
-import { parseQuestion, parseDayLine, groupByDay } from './studydoc.js';
+import { claudeAsk, parseQuestion, parseDayLine, groupByDay } from './studydoc.js';
 import { dayToIso } from './srs.js';
 import { slideLink, fileLabel } from './slides.js';
 import { loadFiles, allFiles, linkedFiles, daysOf, isSlides } from './slidefiles.js';
@@ -33,7 +33,7 @@ const pageLink = (q) => slideLink(q.parts, q.seite, q.wort, `(p.${q.seite})`, q.
 const KINDS = [
   { art: 'titel', icon: '✎', one: 'Umformulierung', many: 'Umformulierungen' },
   { art: 'korrektur', icon: '≠', one: 'Korrektur', many: 'Korrekturen' },
-  { art: 'antwort', icon: '↳', one: 'Antwort', many: 'Antworten' }, // auf „Frage: …“ im Mitschrieb; Ergänzung mit `antwort: true`
+  { art: 'antwort', icon: '↳', one: 'Antwort', many: 'Antworten' }, // auf „?? …“ im Mitschrieb; Ergänzung mit `antwort: true`
   { art: 'wichtig', icon: '!', one: 'wichtige Ergänzung', many: 'wichtige Ergänzungen' }, // Ergänzung mit `wichtig: true`
   { art: 'ergaenzung', icon: '+', one: 'Ergänzung', many: 'Ergänzungen' },
   { art: 'tippfehler', icon: 'Aa', one: 'Tippfehler', many: 'Tippfehler' }, // auch alle auf einmal; nicht in „Durchgehen“
@@ -118,7 +118,9 @@ export function belegSpot(text, s, title = s.frage) {
   }
   if (!hit) return null;
   const has = s.quellen.every((q) => hit.l.includes(/\((ILIAS.*)\)$/.exec(pageLink(q))[1]));
-  return has ? null : hit.at + hit.l.length;
+  if (has) return null;
+  const ask = claudeAsk(hit.l); // „Aussage ?? Frage“: der Beleg gehört zur Aussage
+  return hit.at + (ask < 0 ? hit.l.length : hit.l.slice(0, ask).trimEnd().length);
 }
 
 /** Ende des Texts für neue Fragen; vor einer Datumszeile, sonst gehörten sie zu einem anderen Tag. */

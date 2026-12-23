@@ -131,13 +131,13 @@ function warten() {
   tick();
 }
 
-/* ---------- Fragen der Person im Mitschrieb („Frage: Warum …?“) ---------- */
+/* ---------- Fragen der Person im Mitschrieb („Aussage ?? Warum …?“) ---------- */
 
-const FRAGE_RE = /^(\s*)(?:[-*+]\s+)?(?:\*\*)?Frage:/i;
+const FRAGE_RE = /(?:^|\s)\?\?[ \t]*(?![?#\s])\S/; // wie claudeAsk() in features/studydoc.js
 const indent = (l) => /^\s*/.exec(l)[0].replace(/\t/g, '  ').length;
-/** Noch ohne Antwort (= darunter steht nichts weiter Eingerücktes): [{ frage, zeile }]. */
+/** Noch ohne Antwort (= die Zeile darunter beginnt nicht mit „→“): [{ frage, zeile }]. */
 const offeneFragen = (req) => (req.notizen || []).flatMap((n) => n.antwort.split('\n').flatMap((l, i, all) =>
-  (FRAGE_RE.test(l) && !(all[i + 1]?.trim() && indent(all[i + 1]) > indent(l)) ? [{ frage: n.frage, zeile: l }] : [])));
+  (FRAGE_RE.test(l) && !/^\s*(?:[-*+]\s+)?→/.test(all[i + 1] || '') ? [{ frage: n.frage, zeile: l }] : [])));
 
 /* ---------- fertig ---------- */
 
@@ -186,6 +186,7 @@ function checkBelege(s, antwort, quellen, err) {
     const f = quellen.find((x) => x.nr === quelle);
     if (!lines[zeile - 1]?.trim()) { err(`Zeile ${zeile} gibt es nicht oder sie ist leer`); continue; }
     if (/^\s*(\||`{3}|~{3}|!\[)/.test(lines[zeile - 1])) { err(`Zeile ${zeile} ist Tabelle, Code oder Bild – dort keinen Beleg`); continue; }
+    if (/^\s*(?:[-*+]\s+)?\?\?/.test(lines[zeile - 1])) { err(`Zeile ${zeile} ist nur eine Frage der Person – dort keinen Beleg`); continue; }
     if (!f || !Number.isInteger(seite) || !f.worte[seite - 1]) { err(`Zeile ${zeile}: Quelle ${quelle}, Seite ${seite} gibt es nicht`); continue; }
     want.set(zeile, [...(want.get(zeile) || []), withSpot({ parts: f.parts, seite, wort: f.worte[seite - 1] }, stelle, err)]);
   }
@@ -216,7 +217,7 @@ function check(all, { req, quellen }, fest = new Map()) {
   const out = list.flatMap((s, i) => {
     if (!s) return [];
     const err = (m) => errors.push(`Nr. ${i + 1} (${s.art} · ${s.frage}): ${m}`);
-    // Antworten auf „Frage: …“ gehen bei jeder Aufgabe
+    // Antworten auf „?? …“ gehen bei jeder Aufgabe
     if (!arten.includes(s.art) && !(s.art === 'ergaenzung' && s.antwort === true)) { err(`„art“ muss eine von ${arten.join(', ')} sein`); return []; }
     if (!oneLine(s.frage)) { err('„frage“ fehlt'); return []; }
     const frage = s.frage.trim().replace(/\?+$/, '').trim();
@@ -249,13 +250,14 @@ function check(all, { req, quellen }, fest = new Map()) {
     else {
       const ref = s.art === 'ergaenzung' ? s.nach : s.alt;
       if (s.art !== 'ergaenzung' && !ref) err('„alt“ fehlt');
-      if (s.antwort === true && !ref) err('„antwort“ braucht „nach“ (Zitat aus der Zeile mit „Frage:“)');
+      if (s.antwort === true && !ref) err('„antwort“ braucht „nach“ (Zitat aus der Zeile mit „??“)');
       if (ref) {
         const n = count(notes.get(frage), ref);
         if (n !== 1) err(`Zitat „${ref.slice(0, 60)}“ kommt ${n}-mal in der Antwort vor – muss genau einmal wörtlich vorkommen`);
         if (s.antwort === true && n === 1) {
           const l = notes.get(frage).split('\n').find((x) => x.includes(ref));
-          if (!l || !FRAGE_RE.test(l)) err('„antwort“: „nach“ muss aus der Zeile mit „Frage:“ sein');
+          if (!l || !FRAGE_RE.test(l)) err('„antwort“: „nach“ muss aus der Zeile mit „??“ sein');
+          else if (!/^\s*- → \S/.test(String(s.neu))) err('„antwort“ muss mit „- → “ beginnen (daran ist sie als beantwortet zu erkennen)');
           else if (String(s.neu).split('\n').some((x) => !/^\s*- /.test(x) || indent(x) <= indent(l))) err('„antwort“: jede Zeile als Stichpunkt, weiter eingerückt als die Frage');
         }
         if (s.art !== 'ergaenzung' && ref === s.neu) err('„alt“ und „neu“ sind gleich');
