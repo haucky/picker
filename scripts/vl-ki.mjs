@@ -14,7 +14,9 @@ import { fileURLToPath } from 'node:url';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const WORK = path.join(HERE, '..', '.vl-ki');
 const MAX = { ergaenzung: 5, frage: 8 };
-const ARTEN = ['korrektur', 'ergaenzung', 'frage'];
+// Aufgaben (Kennungen wie TASKS in features/vlcheck.js) und welche Arten von Einträgen sie liefern; Regeln: vl-watch.md
+const AUFGABEN = { pruefen: ['korrektur', 'ergaenzung', 'frage'], belege: ['beleg'] };
+const aufgabenVon = (req) => { const a = (req.aufgaben || ['pruefen']).filter((x) => AUFGABEN[x]); return a.length ? a : ['pruefen']; };
 const [cmd, ...args] = process.argv.slice(2);
 
 const die = (msg) => { console.error(msg); process.exit(1); };
@@ -82,16 +84,17 @@ function prepare(vault, ki, { key, req }) {
   writeJSON(path.join(dir, 'meta.json'), { vault, key, req, quellen });
   const rel = path.relative(process.cwd(), dir) || '.';
   fs.writeFileSync(path.join(dir, 'auftrag.md'), [
-    `# VL-Prüfung: ${req.deck}, ${req.tag}${req.titel ? ' – ' + req.titel : ''}`, '',
+    `# ${req.deck}, ${req.tag}${req.titel ? ' – ' + req.titel : ''}`, '',
+    `AUFGABEN: ${aufgabenVon(req).join(', ')}`, '',
     '## Quellen', ...(quellen.length ? quellen.map((q) => `- Quelle ${q.nr} (${q.folien ? 'FOLIEN' : 'Literatur'}, ${q.worte.length} Seiten, ${q.zeichen} Zeichen${q.zeichen < q.worte.length * 60 ? ', KAUM TEXT → Seiten als Bild ansehen' : ''}): ${q.parts.at(-1)} → ${rel}/quellen/${String(q.nr).padStart(2, '0')}.txt`) : ['- keine Dateien zugeordnet: nur Allgemeinwissen, alles mit "wissen": true']),
     ...probleme.map((p) => `- NICHT LESBAR: ${p}`), '',
     '## Schon verworfen (nicht noch einmal vorschlagen, auch nicht sinngemäß)', ...((req.verworfen || []).map((v) => '- ' + JSON.stringify(v))), '',
     '## Fragen in anderen VLs dieses Fachs (nicht doppelt stellen)', ...((req.andere || []).map((t) => `- ${t}?`)), '',
-    '## Mitschrieb (wörtlich; aus „alt“ und „nach“ exakt zitieren)', '',
-    ...(req.notizen || []).flatMap((n) => [`<<<FRAGE status=${n.status}>>> ${n.frage}?`, n.antwort, '']),
+    '## Mitschrieb (Zeilen der Antwort nummeriert; „12| “ gehört nicht zum Text, für „alt“ und „nach“ ohne Nummer exakt zitieren)', '',
+    ...(req.notizen || []).flatMap((n) => [`<<<FRAGE status=${n.status}>>> ${n.frage}?`, ...n.antwort.split('\n').map((l, i) => `${i + 1}| ${l}`), '']),
   ].join('\n'));
   writeJSON(path.join(ki, `antwort-${key}.json`), { id: req.id, status: 'arbeitet', at: Date.now() });
-  console.log(`ANFRAGE ${key}\nAuftrag: ${rel}/auftrag.md\nQuellen: ${quellen.length}${probleme.length ? ` (${probleme.length} nicht lesbar)` : ''}\nErgebnis nach: ${rel}/vorschlaege.json, danach: node scripts/vl-ki.mjs fertig ${key}`);
+  console.log(`ANFRAGE ${key}\nAufgaben: ${aufgabenVon(req).join(', ')}\nAuftrag: ${rel}/auftrag.md\nQuellen: ${quellen.length}${probleme.length ? ` (${probleme.length} nicht lesbar)` : ''}\nErgebnis nach: ${rel}/vorschlaege.json, danach: node scripts/vl-ki.mjs fertig ${key}`);
 }
 
 function warten() {
@@ -128,16 +131,55 @@ const count = (text, part) => text.split(part).length - 1;
 /** Zeilen, die die PWA als neue Frage läse (endet auf „?“, kein Listenpunkt, nicht eingerückt). */
 const strayQuestion = (text) => text.split('\n').find((l) => /^(?![-*+>|\s#]|\d+[.)]\s).*\?(\s+#\S+)*\s*$/.test(l));
 
+/** Folien-Links in einer Zeile als Schlüssel „Datei#Seite“. */
+const pagesIn = (line) => [...line.matchAll(/\]\(ILIAS\/([^)]*?)#page=(\d+)\)/g)].map((m) => {
+  let p = m[1];
+  try { p = decodeURIComponent(p); } catch { /* war schon dekodiert */ }
+  return `${p.normalize('NFC')}#${m[2]}`;
+});
+
+/** Belege einer Frage ([[zeile, quelle, seite], …]) → Einträge für die PWA; steht das Folgende auf derselben Folie, nur einmal. */
+function checkBelege(s, antwort, quellen, err) {
+  const lines = antwort.split('\n');
+  const want = new Map();
+  if (!Array.isArray(s.belege)) { err('„belege“ muss eine Liste [[zeile, quelle, seite], …] sein'); return []; }
+  for (const [zeile, quelle, seite] of s.belege) {
+    const f = quellen.find((x) => x.nr === quelle);
+    if (!lines[zeile - 1]?.trim()) { err(`Zeile ${zeile} gibt es nicht oder sie ist leer`); continue; }
+    if (/^\s*(\||`{3}|~{3}|!\[)/.test(lines[zeile - 1])) { err(`Zeile ${zeile} ist Tabelle, Code oder Bild – dort keinen Beleg`); continue; }
+    if (!f || !Number.isInteger(seite) || !f.worte[seite - 1]) { err(`Zeile ${zeile}: Quelle ${quelle}, Seite ${seite} gibt es nicht`); continue; }
+    want.set(zeile, [...(want.get(zeile) || []), { parts: f.parts, seite, wort: f.worte[seite - 1] }]);
+  }
+  const out = [];
+  let prev = '';
+  lines.forEach((l, i) => {
+    if (!l.trim()) return;
+    const there = pagesIn(l);
+    const src = want.get(i + 1) || [];
+    if (src.length > 2) err(`Zeile ${i + 1}: höchstens 2 Belege`);
+    if (there.length) { prev = there.join(); return; } // hat schon einen Link
+    const sig = src.map((q) => `${q.parts.join('/').normalize('NFC')}#${q.seite}`).join();
+    if (sig && sig !== prev) out.push({ art: 'beleg', zeile: l, nr: lines.slice(0, i).filter((x) => x.trimEnd() === l.trimEnd()).length, quellen: src });
+    prev = sig;
+  });
+  return out;
+}
+
 function check(list, { req, quellen }) {
   if (!Array.isArray(list)) return { errors: ['vorschlaege.json muss eine Liste sein'] };
   const errors = [];
   const notes = new Map((req.notizen || []).map((n) => [n.frage, n.antwort]));
   const titles = new Set([...notes.keys(), ...(req.andere || [])].map((t) => t.toLowerCase()));
-  const out = list.map((s, i) => {
+  const arten = aufgabenVon(req).flatMap((a) => AUFGABEN[a]);
+  const out = list.flatMap((s, i) => {
     const err = (m) => errors.push(`Nr. ${i + 1} (${s.art} · ${s.frage}): ${m}`);
-    if (!ARTEN.includes(s.art)) { err(`„art“ muss eine von ${ARTEN.join(', ')} sein`); return null; }
-    if (!oneLine(s.frage)) { err('„frage“ fehlt'); return null; }
+    if (!arten.includes(s.art)) { err(`„art“ muss eine von ${arten.join(', ')} sein`); return []; }
+    if (!oneLine(s.frage)) { err('„frage“ fehlt'); return []; }
     const frage = s.frage.trim().replace(/\?+$/, '').trim();
+    if (s.art === 'beleg') {
+      if (!notes.has(frage)) { err('Diese Frage gibt es im Mitschrieb nicht (Titel exakt übernehmen)'); return []; }
+      return checkBelege(s, notes.get(frage), quellen, err).map((b, k) => ({ id: `${req.id}-${i + 1}-${k + 1}`, frage, ...b }));
+    }
     if (typeof s.neu !== 'string' || !s.neu.trim()) err('„neu“ fehlt');
     else if (strayQuestion(s.neu)) err(`Zeile „${strayQuestion(s.neu)}“ würde als neue Frage gelesen – mit „- “ beginnen`);
     if (!oneLine(s.grund) || s.grund.length > 300) err('„grund“: ein bis zwei kurze Sätze (max. 300 Zeichen, eine Zeile)');
@@ -160,7 +202,7 @@ function check(list, { req, quellen }) {
       const f = quellen.find((x) => x.nr === q.quelle);
       if (!f) { err(`Quelle ${q.quelle} gibt es nicht`); return null; }
       if (!Number.isInteger(q.seite) || !f.worte[q.seite - 1]) { err(`Quelle ${q.quelle} hat keine Seite ${q.seite}`); return null; }
-      return { parts: f.parts, seite: q.seite, wort: f.worte[q.seite - 1] };
+      return { parts: f.parts, seite: q.seite, wort: f.worte[q.seite - 1], ...(s.art === 'frage' && Number.isInteger(q.zeile) ? { zeile: q.zeile } : {}) };
     }).filter(Boolean);
     if (!src.length && s.wissen !== true) err('ohne Quelle muss "wissen": true stehen');
     return { id: `${req.id}-${i + 1}`, art: s.art, frage, ...(s.alt ? { alt: s.alt } : {}), ...(s.nach ? { nach: s.nach } : {}), neu: s.neu, grund: s.grund, quellen: src, wissen: s.wissen === true };
@@ -187,7 +229,8 @@ function fertig() {
   if (errors.length) die('Noch nicht abgeschickt, bitte korrigieren:\n- ' + errors.join('\n- '));
   if (!stillWanted(ki, meta)) return;
   writeJSON(path.join(ki, `antwort-${meta.key}.json`), { id: meta.req.id, status: 'fertig', at: Date.now(), vorschlaege: out });
-  console.log(`Abgeschickt, Vorschläge: ${out.length}`);
+  const belege = out.filter((s) => s.art === 'beleg').length;
+  console.log(`Abgeschickt, Vorschläge: ${out.length - belege}, Belege: ${belege}`);
 }
 
 if (cmd === 'warten') warten();

@@ -30,11 +30,11 @@ export function fileLabel(name) {
   return label.length > LABEL_MAX ? label.slice(0, LABEL_MAX).replace(/\s+\S*$/, '') + ' …' : label;
 }
 
-/** Markdown-Link auf Seite `page` der Datei (Teile unterhalb des ILIAS-Ordners): kurz „Folie 9“, ohne Seite der Dateiname. */
-export function slideLink(parts, page, word = 'Folie') {
+/** Markdown-Link auf Seite `page` der Datei (Teile unterhalb des ILIAS-Ordners): kurz „Folie 9“ (oder `text`), ohne Seite der Dateiname. */
+export function slideLink(parts, page, word = 'Folie', text = null) {
   const href = [SLIDES_ROOT, ...parts].join('/').normalize('NFC');
   const enc = encodeURI(href).replace(/[()#?]/g, (c) => '%' + c.charCodeAt(0).toString(16).toUpperCase());
-  return `[${page ? `${word} ${page}` : fileLabel(parts.at(-1))}](${enc}${page ? '#page=' + page : ''})`;
+  return `[${text ? text : page ? `${word} ${page}` : fileLabel(parts.at(-1))}](${enc}${page ? '#page=' + page : ''})`;
 }
 
 /** Ziel eines Folien-Links → { parts, page }. */

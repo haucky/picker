@@ -551,7 +551,7 @@ function renderEditor(text) {
   });
   ed.check?.attach(ed.cm);
   // in den Text klicken = schreiben wollen: Review-Modus aus
-  host.addEventListener('focusin', (e) => { if (e.target.closest('.vlc-card')) return; if (ed) ed.cursorSet = true; if (ed?.review) setReview(false); });
+  host.addEventListener('focusin', (e) => { if (e.target.closest('.vlc-neu, .vlc-beleg')) return; ed?.check?.stop(); if (ed) ed.cursorSet = true; if (ed?.review) setReview(false); });
   update();
 }
 
@@ -939,9 +939,8 @@ function openVLMenu(rect) {
   const ai = ui.prompts && ui.prompts.available();
   const item = (label, onclick, title) => h('button', { type: 'button', class: 'qmenu-item', role: 'menuitem', onclick, title }, label);
   popMenu(rect, (box) => box.replaceChildren(
+    ...(ed.check ? ed.check.menu(closeMenu) : []),
     h('div', { class: 'qmenu-label' }, 'KI für die ganze VL'),
-    ...(ed.check ? [item('✓ Mitschrieb prüfen (Claude Code)', () => { closeMenu(); ed.check.start(); },
-      'Mit den Folien dieser VL vergleichen: Korrekturen, Ergänzungen und fehlende Fragen als Vorschläge')] : []),
     ai ? item('◇ Zeitstrahl der VL', () => { closeMenu(); timeline(); },
       'Zeitstrahl aus allen Fragen – als eigene Frage oben in der VL (gibt es sie schon: Diagramm ersetzen)')
       : h('div', { class: 'qmenu-note' }, 'KI: unter Settings → KI einrichten (Claude, lokal oder Tinfoil)')));

@@ -1,10 +1,12 @@
-// „Mitschrieb prüfen“ im VL-Editor (nur Desktop): Claude Code (Befehl /vl-watch, scripts/vl-ki.mjs) vergleicht den
-// Mitschrieb mit den Dateien der VL und schlägt Korrekturen, Ergänzungen und neue Fragen vor. Beide Seiten sprechen nur
+// Aufgaben für Claude Code im VL-Editor (nur Desktop; Befehl /vl-watch, scripts/vl-ki.mjs): Mitschrieb mit den Dateien der
+// VL vergleichen (Korrekturen, Ergänzungen, neue Fragen) und Belege suchen (Link auf die Folie hinter jedem Stichpunkt).
+// Eine Anfrage kann mehrere Aufgaben enthalten, dann liest Claude die Dateien nur einmal. Beide Seiten sprechen nur
 // über Dateien in .picker/ki/ (Obsidian zeigt und synchronisiert den Ordner nicht): anfrage-<key>.json und
 // gemerkt-<key>.json schreibt die App, antwort-<key>.json und watch.json das Skript. Die Vorschläge stehen nie in den
 // Notizen: Sie werden im Editor eingeblendet, und erst Annehmen ändert den Text (Speichern wie immer).
 import { EditorView, Decoration, WidgetType, StateField, StateEffect } from '../vendor/codemirror.js';
 import { h, openSlideLink } from './dom.js';
+import { renderMarkdown } from './markdown.js';
 import { questionLines } from './qeditor.js';
 import { parseQuestion, parseDayLine, groupByDay } from './studydoc.js';
 import { dayToIso } from './srs.js';
@@ -16,9 +18,17 @@ const POLL = 2000;
 const WATCH_FRESH = 15000;           // so alt darf das Lebenszeichen des wartenden Skripts sein
 const STUCK = 20 * 60 * 1000;        // so lange „arbeitet“ → vermutlich hängt es
 const START = 'cd ~/CODE/picker && claude "/vl-watch"'; // startet die Claude-Seite im Terminal
+/** Aufgaben im ✦-Menü. Eine neue braucht hier einen Eintrag, dazu ihre Arten in scripts/vl-ki.mjs und Regeln in vl-watch.md. */
+const TASKS = [
+  { id: 'pruefen', label: 'Mitschrieb prüfen', hint: 'Korrekturen, Ergänzungen und fehlende Fragen als Vorschläge' },
+  { id: 'belege', label: 'Belege suchen', hint: 'Hinter jeden Stichpunkt ein kurzer Link auf die Folie, z. B. (p.20)' },
+];
+const TASK_KEY = 'vlcheck-aufgaben'; // localStorage: zuletzt angehakt
+const pageLink = (q) => slideLink(q.parts, q.seite, q.wort, `(p.${q.seite})`);
 const LABEL = { korrektur: 'Korrektur', ergaenzung: 'Ergänzung', frage: 'Neue Frage' };
-const ICON = { korrektur: '✎', ergaenzung: '＋', frage: '？' };
 
+const tasksOf = (ids) => (Array.isArray(ids) && ids.length ? ids : ['pruefen']); // ältere Anfragen haben keine Liste
+const taskNames = (ids) => TASKS.filter((t) => tasksOf(ids).includes(t.id)).map((t) => t.label).join(' + ');
 const bump = StateEffect.define();
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 
@@ -27,8 +37,14 @@ export const checkKey = (deck, day) => `${deck.name.normalize('NFC').replace(/[^
 
 /* ---------- Stelle im Text finden und Änderung berechnen (ohne DOM) ---------- */
 
-/** Fragen im Text: [{ title, from (nach der Frage-Zeile), to (Ende des Inhalts), end (Ende der letzten nicht leeren Zeile) }]. */
+let lastBlocks = { text: null, list: [] }; // je Tastendruck fragen viele Vorschläge nach demselben Text
 function blocks(text) {
+  if (lastBlocks.text !== text) lastBlocks = { text, list: findBlocks(text) };
+  return lastBlocks.list;
+}
+
+/** Fragen im Text: [{ title, from (nach der Frage-Zeile), to (Ende des Inhalts), end (Ende der letzten nicht leeren Zeile) }]. */
+function findBlocks(text) {
   const lines = text.split('\n');
   const starts = [];
   let pos = 0;
@@ -59,6 +75,36 @@ export function locate(text, s, title = s.frage) {
   return { from: end, to: end };
 }
 
+const words = (s) => new Set(s.replace(/\]\([^)]*\)/g, ' ').toLowerCase().match(/[\p{L}\p{N}]+/gu) || []);
+/** Ähnlichkeit zweier Zeilen (0–1, gemeinsame Wörter). */
+function similar(a, b) {
+  const x = words(a);
+  const y = words(b);
+  let n = 0;
+  for (const w of x) if (y.has(w)) n++;
+  return x.size + y.size ? (2 * n) / (x.size + y.size) : 0;
+}
+
+/**
+ * Wohin ein Beleg gehört: Position am Ende seines Stichpunkts oder null. Wurde die Zeile inzwischen geändert (z. B. durch eine
+ * angenommene Korrektur), zählt die ähnlichste Zeile der Antwort.
+ */
+export function belegSpot(text, s, title = s.frage) {
+  const b = blocks(text).find((x) => x.title === title);
+  if (!b || b.end < b.from) return null;
+  let pos = b.from;
+  const lines = text.slice(b.from, b.end).split('\n').map((l) => { const at = pos; pos += l.length + 1; return { l: l.trimEnd(), at }; });
+  const same = lines.filter((x) => x.l === s.zeile.trimEnd());
+  let hit = same[Math.min(s.nr || 0, same.length - 1)];
+  if (!hit) {
+    const best = lines.map((x) => ({ x, v: similar(x.l, s.zeile) })).sort((p, q) => q.v - p.v)[0];
+    if (best?.v >= 0.6) hit = best.x;
+  }
+  if (!hit) return null;
+  const has = s.quellen.every((q) => hit.l.includes(/\((ILIAS.*)\)$/.exec(pageLink(q))[1]));
+  return has ? null : hit.at + hit.l.length;
+}
+
 /** Ende des Texts für neue Fragen; vor einer Datumszeile, sonst gehörten sie zu einem anderen Tag. */
 function appendAt(text) {
   const lines = text.split('\n');
@@ -70,20 +116,26 @@ function appendAt(text) {
   return text.length;
 }
 
-/** Änderung für CodeMirror beim Annehmen: `value` = (angepasster) Text, `links` = Folien-Links oder ''. null, wenn die Stelle fehlt. */
+/** Änderung für CodeMirror beim Annehmen: `value` = (angepasster) Text, `links` = Folien-Links oder '' (neue Frage auch: je Zeile, [{ md, zeile }]). null, wenn die Stelle fehlt. */
 export function changeFor(text, s, value, links, title = s.frage) {
   const val = value.replace(/\s+$/, '');
+  // Hinter Tabellen, Codeblöcken und Diagrammen stört ein Link: dann als eigener Punkt darunter
+  const withLinks = (line, md = links) => (!md ? '' : /^\s*(\||`{3}|~{3})/.test(line) ? '\n- ' + md : ' ' + md);
   if (s.art === 'frage') {
     const at = appendAt(text);
     const head = text.slice(0, at).trimEnd();
     const tail = text.slice(at);
-    const insert = `${head ? '\n\n' : ''}${title}?\n${val}${links ? '\n- ' + links : ''}\n${tail ? '\n' : ''}`;
+    const lines = val.split('\n');
+    const code = /^\s*(`{3}|~{3}|\|)/m.test(val);
+    for (const { md, zeile } of Array.isArray(links) ? links : links ? [{ md: links }] : []) {
+      const i = !code && lines[zeile - 1]?.trim() ? zeile - 1 : lines.length - 1;
+      lines[i] += withLinks(lines[i], md);
+    }
+    const insert = `${head ? '\n\n' : ''}${title}?\n${lines.join('\n')}\n${tail ? '\n' : ''}`;
     return { from: head.length, to: at, insert };
   }
   const p = locate(text, s, title);
   if (!p) return null;
-  // Hinter Tabellen, Codeblöcken und Diagrammen stört ein Link: dann als eigener Punkt darunter
-  const withLinks = (line) => (!links ? '' : /^\s*(\||`{3}|~{3})/.test(line) ? '\n- ' + links : ' ' + links);
   if (s.art === 'ergaenzung') return { from: p.from, insert: '\n' + val + withLinks(val.split('\n').at(-1)) };
   const b = blocks(text).find((x) => x.title === title);
   const start = text.lastIndexOf('\n', p.from - 1) + 1;
@@ -111,12 +163,12 @@ export function createVLCheck(ui, opts) {
   let res = null;            // Antwort dazu
   let memo = { entschieden: {}, verworfen: [], gesehen: null };
   let watch = null;
-  let active = null;         // id des aufgeklappten Vorschlags
+  let active = null;         // Prüfmodus: id der Änderung, die gerade dran ist (null = aus, im Text ist dann nichts zu sehen)
   let closed = false;
   let timer = 0;
   let writing = Promise.resolve();
   const unsaved = new Set(); // seit dem letzten Speichern angenommen
-  const edits = new Map();   // id → angepasster Text (bleibt beim Zuklappen erhalten)
+  const foot = h('div', { class: 'vlc-foot', role: 'group', 'aria-label': 'Änderungen durchgehen' });
 
   /* ----- Dateien ----- */
 
@@ -142,7 +194,13 @@ export function createVLCheck(ui, opts) {
 
   /* ----- Stand ----- */
 
-  const open = () => (res?.status === 'fertig' ? res.vorschlaege.filter((s) => !memo.entschieden[s.id]) : []);
+  const undecided = () => (res?.status === 'fertig' ? res.vorschlaege.filter((s) => !memo.entschieden[s.id]) : []);
+  const open = () => undecided().filter((s) => s.art === 'korrektur' || s.art === 'ergaenzung');
+  const fragen = () => undecided().filter((s) => s.art === 'frage');
+  /** Offene Belege mit ihrer Stelle: [{ s, at }]; was nirgends mehr passt, fällt weg. */
+  const belege = (text = cm?.value ?? '') => undecided().filter((s) => s.art === 'beleg')
+    .map((s) => ({ s, at: belegSpot(text, s, opts.titleNow(s.frage)) })).filter((b) => b.at != null);
+  const summary = () => [open().length && plural(open().length, 'Änderung', 'Änderungen'), fragen().length && plural(fragen().length, 'neue Frage', 'neue Fragen'), belege().length && plural(belege().length, 'Beleg', 'Belege')].filter(Boolean).join(', ');
   const phase = () => {
     if (!req || memo.gesehen === req.id) return 'aus';
     if (!res || res.id !== req.id) return 'angefragt';
@@ -158,7 +216,7 @@ export function createVLCheck(ui, opts) {
     if (res && res.id !== req?.id) res = null;
     const now = phase();
     if (before !== JSON.stringify([req?.id, res?.id, res?.status])) {
-      if (before !== '[null,null,null]' && now === 'fertig') ui.toast(open().length ? `Claude ist fertig: ${plural(open().length, 'Vorschlag', 'Vorschläge')}` : 'Claude ist fertig: nichts zu ändern ✓', 4000);
+      if (before !== '[null,null,null]' && now === 'fertig') ui.toast(`Claude ist fertig: ${summary() || 'nichts gefunden ✓'}`, 4000);
       refresh();
     } else if (now === 'angefragt' || now === 'arbeitet') paintBar();
     if (now === 'angefragt' || now === 'arbeitet') timer = setTimeout(poll, POLL);
@@ -166,7 +224,9 @@ export function createVLCheck(ui, opts) {
 
   /** Neu zeichnen: Leiste und Markierungen im Text. */
   function refresh() {
+    if (active && !open().some((s) => s.id === active)) active = null;
     paintBar();
+    paintFoot();
     cm?.view.dispatch({ effects: bump.of(null) });
   }
 
@@ -189,16 +249,29 @@ export function createVLCheck(ui, opts) {
         : h('span', {}, 'Angefragt, aber der Checker läuft noch nicht. Im Terminal starten:'), link('Abbrechen', cancel), waiting ? null : startHint()];
     } else if (p === 'arbeitet') {
       const min = Math.floor((Date.now() - res.at) / 60000);
-      parts = [h('span', {}, `Claude prüft den Mitschrieb${min ? ` seit ${min} min` : ''} … Du kannst weiterschreiben.` + (Date.now() - res.at > STUCK ? ' Das dauert ungewöhnlich lange – läuft die Claude-Sitzung noch? Sonst neu starten:' : '')), link('Abbrechen', cancel), Date.now() - res.at > STUCK ? startHint() : null];
+      parts = [h('span', {}, `Claude arbeitet (${taskNames(req.aufgaben)})${min ? ` seit ${min} min` : ''} … Du kannst weiterschreiben.` + (Date.now() - res.at > STUCK ? ' Das dauert ungewöhnlich lange – läuft die Claude-Sitzung noch? Sonst neu starten:' : '')), link('Abbrechen', cancel), Date.now() - res.at > STUCK ? startHint() : null];
     } else if (p === 'fehler') {
-      parts = [h('span', { class: 'vlc-err' }, 'Claude konnte nicht prüfen: ' + (res.text || 'unbekannter Fehler')), link('Nochmal', start), hide];
+      parts = [h('span', { class: 'vlc-err' }, 'Claude ist gescheitert: ' + (res.text || 'unbekannter Fehler')), link('Nochmal', () => start(tasksOf(req.aufgaben))), hide];
     } else if (p === 'fertig') {
       const n = (art) => list.filter((s) => s.art === art).length;
       parts = list.length ? [
-        h('strong', {}, plural(list.length, 'Vorschlag', 'Vorschläge')),
-        h('span', { class: 'muted' }, [n('korrektur') && plural(n('korrektur'), 'Korrektur', 'Korrekturen'), n('ergaenzung') && plural(n('ergaenzung'), 'Ergänzung', 'Ergänzungen'), n('frage') && plural(n('frage'), 'neue Frage', 'neue Fragen')].filter(Boolean).join(' · ')),
-        h('button', { type: 'button', class: 'btn small', onclick: () => show(active ? next(active) : ordered()[0].id) }, active ? 'Nächster' : 'Durchgehen'),
-      ] : [h('span', {}, res.vorschlaege.length ? 'Alle Vorschläge durchgesehen ✓' : 'Claude hat nichts zu ändern gefunden ✓'), hide];
+        h('strong', {}, plural(list.length, 'Änderung', 'Änderungen')),
+        h('span', { class: 'muted' }, [n('korrektur') && plural(n('korrektur'), 'Korrektur', 'Korrekturen'), n('ergaenzung') && plural(n('ergaenzung'), 'Ergänzung', 'Ergänzungen')].filter(Boolean).join(' · ')),
+        h('button', { type: 'button', class: 'btn small', onclick: () => show(active ? null : ordered()[0].id) }, active ? 'Beenden (Esc)' : '▶ Durchgehen'),
+      ] : [];
+      const neu = fragen();
+      if (neu.length) {
+        parts.push(h('div', { class: 'vlc-belege' }, h('strong', {}, plural(neu.length, 'neue Frage', 'neue Fragen')), h('span', { class: 'muted' }, 'lila unter dem Text'),
+          h('button', { type: 'button', class: 'btn small', onclick: () => { show(null); cm.view.dom.querySelector('.vlc-neu')?.scrollIntoView({ block: 'center', behavior: 'smooth' }); } }, 'Ansehen')));
+      }
+      const found = belege();
+      if (found.length) {
+        parts.push(h('div', { class: 'vlc-belege' }, h('strong', {}, plural(found.length, 'Beleg', 'Belege')),
+          h('span', { class: 'muted' }, 'als Vorschau im Text – antippen öffnet die Folie'),
+          h('button', { type: 'button', class: 'btn small', onclick: insertBelege }, found.length > 1 ? 'Alle einfügen' : 'Einfügen'),
+          link('Verwerfen', () => { for (const { s } of found) memo.entschieden[s.id] = 'verworfen'; saveMemo(); refresh(); })));
+      }
+      if (!parts.length) parts = [h('span', {}, res.vorschlaege.length ? 'Alles durchgesehen ✓' : 'Claude hat nichts gefunden ✓'), hide];
     }
     bar.hidden = !parts;
     // Solange nur gewartet wird, nicht bei jedem Nachsehen neu zeichnen (sonst ginge eine Markierung im Befehl verloren)
@@ -210,11 +283,13 @@ export function createVLCheck(ui, opts) {
 
   /* ----- Anfrage ----- */
 
-  async function start() {
+  /** Fragt die Aufgaben an (Kennungen aus TASKS); wartet noch eine Anfrage, kommen sie dort dazu. */
+  async function start(aufgaben) {
     const p = phase();
-    if (p === 'angefragt' || p === 'arbeitet') { ui.toast('Die Prüfung läuft schon.'); return; }
+    if (p === 'arbeitet') { ui.toast('Claude arbeitet schon an dieser VL – danach geht die nächste Anfrage.', 3500); return; }
+    if (p === 'angefragt') aufgaben = TASKS.map((t) => t.id).filter((id) => aufgaben.includes(id) || tasksOf(req.aufgaben).includes(id));
     if (day == null) { ui.toast('Nur VLs mit Datum lassen sich prüfen.', 3500); return; }
-    if (open().length && !confirm(`${plural(open().length, 'offener Vorschlag verfällt', 'offene Vorschläge verfallen')}. Trotzdem neu prüfen?`)) return;
+    if (summary() && !confirm(`Noch offen: ${summary()}. Das verfällt bei einer neuen Anfrage. Trotzdem?`)) return;
     if (!(await opts.save())) return;
     try {
       const loaded = deck.slides.length ? await loadFiles(deck) : { trees: [] };
@@ -222,11 +297,11 @@ export function createVLCheck(ui, opts) {
       const files = [...loaded.trees.flatMap(allFiles), ...linkedFiles(deck)].filter((f) => daysOf(deck, f).includes(day));
       const pdfs = files.filter((f) => f.kind === 'pdf');
       if (closed) return;
-      if (!pdfs.length && !confirm('Dieser VL ist keine PDF zugeordnet (▥ → ⊕ oder in den Mitschrieb ziehen).\n\nOhne Folien kann Claude nur mit Allgemeinwissen prüfen. Trotzdem?')) return;
+      if (!pdfs.length && !confirm('Dieser VL ist keine PDF zugeordnet (▥ → ⊕ oder in den Mitschrieb ziehen).\n\nOhne Folien kann Claude nur mit Allgemeinwissen prüfen und keine Belege finden. Trotzdem?')) return;
       const items = opts.items();
       const own = new Set(items.map((it) => it.title));
       req = {
-        v: 1, id: String(Date.now()), at: Date.now(), deck: deck.name, tag: dayToIso(day), titel: deck.titles.get(day) || '',
+        v: 1, id: String(Date.now()), at: Date.now(), deck: deck.name, tag: dayToIso(day), aufgaben, titel: deck.titles.get(day) || '',
         notizen: items.map((it) => ({ frage: it.title, antwort: it.body, status: opts.state(it.title) })),
         andere: groupByDay(core.list(), deck).flatMap((g) => g.notes.map((n) => n.title)).filter((t) => !own.has(t)),
         dateien: pdfs.sort((a, b) => isSlides(b) - isSlides(a)).map((f) => ({ parts: f.parts, folien: isSlides(f) })),
@@ -238,7 +313,7 @@ export function createVLCheck(ui, opts) {
       await saveMemo();
       await write(`anfrage-${key}.json`, req);
       const other = files.length - pdfs.length;
-      ui.toast(`Angefragt mit ${plural(pdfs.length, 'PDF', 'PDFs')}` + (other ? ` (${plural(other, 'andere Datei', 'andere Dateien')} kann Claude hier nicht lesen)` : ''), 3500);
+      ui.toast(`Angefragt: ${taskNames(aufgaben)} mit ${plural(pdfs.length, 'PDF', 'PDFs')}` + (other ? ` (${plural(other, 'andere Datei', 'andere Dateien')} kann Claude hier nicht lesen)` : ''), 3500);
       refresh();
       poll();
     } catch (err) {
@@ -252,98 +327,179 @@ export function createVLCheck(ui, opts) {
     refresh();
   }
 
+  /** Einträge fürs ✦-Menü: Aufgaben anhaken, einmal anfragen. */
+  function menu(close) {
+    let last = null;
+    try { last = JSON.parse(localStorage.getItem(TASK_KEY)); } catch { /* egal */ }
+    if (!Array.isArray(last)) last = ['pruefen'];
+    const boxes = TASKS.map((t) => { const box = h('input', { type: 'checkbox', value: t.id, onchange: () => sync() }); box.checked = last.includes(t.id); return box; });
+    const chosen = () => boxes.filter((b) => b.checked).map((b) => b.value);
+    const go = h('button', { type: 'button', class: 'btn small', onclick: () => {
+      const ids = chosen();
+      try { localStorage.setItem(TASK_KEY, JSON.stringify(ids)); } catch { /* egal */ }
+      close();
+      start(ids);
+    } }, 'Anfragen');
+    const sync = () => { go.disabled = !chosen().length; };
+    sync();
+    return [h('div', { class: 'qmenu-label' }, 'Claude Code – mit den Dateien dieser VL'),
+      ...TASKS.map((t, i) => h('label', { class: 'qmenu-item vlc-task' }, boxes[i], h('span', {}, t.label, h('small', {}, t.hint)))),
+      h('div', { class: 'qmenu-row vlc-go' }, go), h('div', { class: 'qmenu-sep' })];
+  }
+
   /* ----- Entscheiden ----- */
 
-  /** Offene Vorschläge in der Reihenfolge im Text; neue Fragen und nicht mehr gefundene Stellen am Ende. */
+  /** Alle Belege auf einmal ans Ende ihrer Stichpunkte (ein Schritt fürs Rückgängigmachen). */
+  function insertBelege() {
+    const found = belege();
+    for (const { s } of found) { memo.entschieden[s.id] = 'angenommen'; unsaved.add(s.id); }
+    saveMemo();
+    cm.view.dispatch({ changes: found.map(({ s, at }) => ({ from: at, insert: ' ' + s.quellen.map(pageLink).join(' ') })), userEvent: 'input' });
+    refresh();
+    ui.toast(`${plural(found.length, 'Beleg', 'Belege')} eingefügt – Speichern nicht vergessen`, 3500);
+  }
+
+  function dropBeleg(s) {
+    memo.entschieden[s.id] = 'verworfen';
+    memo.verworfen.push({ art: 'beleg', frage: s.frage, zeile: s.zeile, seiten: s.quellen.map((q) => `${q.parts.at(-1)} p.${q.seite}`) });
+    saveMemo();
+    refresh();
+  }
+
+  /** Offene Änderungen in der Reihenfolge im Text, nicht mehr gefundene Stellen am Ende. */
   function ordered(text = cm.value) {
-    return open().map((s, i) => ({ s, i, at: s.art === 'frage' ? Infinity : locate(text, s, opts.titleNow(s.frage))?.from ?? Infinity }))
+    return open().map((s, i) => ({ s, i, at: locate(text, s, opts.titleNow(s.frage))?.from ?? Infinity }))
       .sort((a, b) => (a.at === b.at ? a.i - b.i : a.at - b.at)).map((x) => x.s);
   }
-  const next = (id) => { const l = ordered(); const i = l.findIndex((s) => s.id === id); return l.length > 1 ? l[(i + 1) % l.length].id : id; };
+  const next = (id, step = 1) => { const l = ordered(); const i = l.findIndex((s) => s.id === id); return l.length > 1 ? l[(i + step + l.length) % l.length].id : id; };
 
+  /** Prüfmodus auf Änderung `id` stellen (null = beenden). */
   function show(id) {
     active = id;
     refresh();
-    if (id) requestAnimationFrame(() => cm?.view.dom.querySelector('.vlc-card')?.scrollIntoView({ block: 'center', behavior: 'smooth' }));
+    if (!active) return;
+    cm.view.contentDOM.blur(); // Enter & Co. gelten jetzt dem Vorschlag, nicht dem Text
+    const s = open().find((x) => x.id === active);
+    const at = locate(cm.value, s, opts.titleNow(s.frage));
+    if (at) cm.view.dispatch({ effects: EditorView.scrollIntoView(at.from, { y: 'center' }) });
   }
 
-  /** `after`: Vorschlag danach – beim Annehmen vor der Änderung bestimmt, denn danach ist die Stelle nicht mehr zu finden. */
-  function decide(s, what, after = next(s.id)) {
+  const doneToast = () => { if (!undecided().length) ui.toast(unsaved.size ? 'Alles durchgesehen – Speichern nicht vergessen' : 'Alles durchgesehen', 3500); };
+
+  function mark(s, what) {
     memo.entschieden[s.id] = what;
-    edits.delete(s.id);
     if (what === 'angenommen') unsaved.add(s.id);
     else memo.verworfen.push({ art: s.art, frage: s.frage, ...(s.alt ? { alt: s.alt } : {}), neu: s.neu });
     saveMemo();
-    show(after !== s.id ? after : null);
-    if (!open().length) ui.toast(unsaved.size ? 'Alle Vorschläge durchgesehen – Speichern nicht vergessen' : 'Alle Vorschläge durchgesehen', 3500);
   }
 
-  function accept(s, value, title, withLink) {
-    if (!value.trim()) { ui.toast('Der Text ist leer – zum Ablehnen „Verwerfen“.'); return; }
-    const text = cm.value;
-    if (s.art === 'frage') {
-      const q = parseQuestion(title + '?');
-      if (!q || q.title !== title) { ui.toast('Das ist keine gültige Frage (eine Zeile, „?“ nur am Ende)', 4000); return; }
-      if (blocks(text).some((b) => b.title.toLowerCase() === title.toLowerCase())) { ui.toast('Diese Frage gibt es in der VL schon', 4000); return; }
+  /** Aktuelle Änderung annehmen oder verwerfen, dann weiter zur nächsten. */
+  function decide(yes) {
+    const s = open().find((x) => x.id === active);
+    if (!s) return;
+    const after = next(s.id); // vor der Änderung bestimmen, danach ist die Stelle nicht mehr zu finden
+    if (yes) {
+      // Link nur bei neuem Inhalt; bei Korrekturen reicht er unten in der Leiste
+      const change = changeFor(cm.value, s, s.neu, s.art === 'ergaenzung' ? s.quellen.map(pageLink).join(' ') : '', opts.titleNow(s.frage));
+      if (!change) { ui.toast('Die Stelle wurde inzwischen geändert – bitte von Hand übernehmen.', 4000); return; }
+      cm.view.dispatch({ changes: change, userEvent: 'input' });
     }
-    const links = withLink ? s.quellen.map((q) => slideLink(q.parts, q.seite, q.wort)).join(' ') : '';
-    const change = changeFor(text, s, value, links, s.art === 'frage' ? title : opts.titleNow(s.frage));
-    if (!change) { ui.toast('Die Stelle wurde inzwischen geändert – bitte von Hand übernehmen.', 4000); return; }
-    const after = next(s.id);
-    cm.view.dispatch({ changes: change, userEvent: 'input' });
-    decide(s, 'angenommen', after);
+    mark(s, yes ? 'angenommen' : 'verworfen');
+    show(after !== s.id ? after : null);
+    doneToast();
   }
+
+  /** Neue Frage übernehmen (ans Ende des Mitschriebs) oder verwerfen. */
+  function decideFrage(s, yes) {
+    if (yes) {
+      if (blocks(cm.value).some((b) => b.title.toLowerCase() === s.frage.toLowerCase())) { ui.toast('Diese Frage gibt es in der VL schon', 4000); return; }
+      cm.view.dispatch({ changes: changeFor(cm.value, s, s.neu, s.quellen.map((q) => ({ md: pageLink(q), zeile: q.zeile }))), userEvent: 'input' });
+    }
+    mark(s, yes ? 'angenommen' : 'verworfen');
+    refresh();
+    doneToast();
+  }
+
+  const onKey = (e) => {
+    if (!active || e.metaKey || e.ctrlKey || e.altKey || e.isComposing) return;
+    if (e.target.closest?.('input, textarea, select, [contenteditable="true"], .slides, .qmenu')) return;
+    const run = { Enter: () => decide(true), Backspace: () => decide(false), ArrowRight: () => show(next(active)), ArrowLeft: () => show(next(active, -1)), Escape: () => show(null) }[e.key];
+    if (!run) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (!e.repeat) run();
+  };
+  document.addEventListener('keydown', onKey, true);
 
   /* ----- Anzeige ----- */
 
-  function card(s, stale) {
+  /** Leiste unten im Prüfmodus: Begründung, Folie, Entscheidung. */
+  function paintFoot() {
+    document.body.classList.toggle('vlc-pruefen', !!active);
+    if (!active) { foot.remove(); return; }
     const list = ordered();
-    const draft = edits.get(s.id) || {};
-    const title = s.art === 'frage' ? h('input', { type: 'text', class: 'vlc-title', value: draft.title ?? s.frage + '?', 'aria-label': 'Frage' }) : null;
-    const input = h('textarea', { class: 'vlc-new', rows: '1', 'aria-label': 'Vorschlag (anpassbar)' });
-    input.value = draft.value ?? s.neu;
-    // Link in den Mitschrieb nur bei neuem Inhalt; bei Korrekturen reicht er hier in der Karte
-    const linkBox = h('input', { type: 'checkbox', onchange: () => keep() });
-    linkBox.checked = draft.link ?? s.art !== 'korrektur';
-    const fit = () => { input.style.height = 'auto'; input.style.height = input.scrollHeight + 2 + 'px'; };
-    const keep = () => { edits.set(s.id, { value: input.value, title: title?.value, link: linkBox.checked }); fit(); };
-    input.addEventListener('input', keep);
-    title?.addEventListener('input', keep);
-    requestAnimationFrame(fit);
-    const yes = () => accept(s, input.value, title?.value.trim().replace(/\?+$/, '').trim(), s.quellen.length > 0 && linkBox.checked);
-    const no = () => decide(s, 'verworfen');
-    const el = h('div', { class: 'vlc-card vlc-' + s.art, role: 'group', 'aria-label': LABEL[s.art], onkeydown: (e) => {
-      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); show(null); }
-      if (e.altKey && e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); if (!stale) yes(); }
-      if (e.altKey && e.key === 'Backspace') { e.preventDefault(); e.stopPropagation(); no(); }
-    } },
-    h('div', { class: 'vlc-head' }, h('strong', {}, `${ICON[s.art]} ${LABEL[s.art]}`), h('span', { class: 'muted' }, `${list.findIndex((x) => x.id === s.id) + 1} von ${list.length}`),
-      h('button', { type: 'button', class: 'icon-btn', title: 'Zuklappen (Esc)', 'aria-label': 'Zuklappen', onclick: () => show(null) }, '×')),
-    stale ? h('p', { class: 'vlc-err' }, `Die Stelle in „${s.frage}?“ hast du inzwischen geändert – der Vorschlag lässt sich nur noch von Hand übernehmen.`) : null,
-    s.alt ? h('div', { class: 'vlc-old' }, s.alt) : null, title, input,
-    h('p', { class: 'vlc-why' }, s.grund),
-    h('div', { class: 'vlc-src' }, ...s.quellen.map((q) => {
-      const [, page, href] = /^\[(.*?)\]\((.*)\)$/.exec(slideLink(q.parts, q.seite, q.wort));
-      return h('button', { type: 'button', class: 'link accent', title: 'Folie daneben öffnen', onclick: () => openSlideLink(href) }, `▥ ${page} · ${fileLabel(q.parts.at(-1))}`);
-    }), s.wissen ? h('span', { class: 'vlc-know' }, 'Allgemeinwissen – steht nicht in deinen Dateien') : null),
-    h('div', { class: 'vlc-row' },
-      h('button', { type: 'button', class: 'btn small vlc-yes', disabled: stale, title: 'Alt+Enter', onclick: yes }, '✓ Annehmen'),
-      h('button', { type: 'button', class: 'btn small vlc-no', title: 'Alt+Rücktaste – wird nicht noch einmal vorgeschlagen', onclick: no }, '✗ Verwerfen'),
-      s.quellen.length && !stale ? h('label', { class: 'vlc-link' }, linkBox, 'Folien-Link mit einfügen') : null,
-      list.length > 1 ? link('Später', () => show(next(s.id))) : null));
-    return el;
+    const i = list.findIndex((x) => x.id === active);
+    const s = list[i];
+    const stale = !locate(cm.value, s, opts.titleNow(s.frage));
+    const btn = (label, title, onclick, cls = '', disabled = false) => h('button', { type: 'button', class: cls, title, disabled, onclick }, label);
+    foot.replaceChildren(
+      h('span', { class: 'vlc-pos' }, `${i + 1} / ${list.length}`),
+      h('div', { class: 'vlc-why' }, h('span', {}, s.grund), h('small', {}, `${LABEL[s.art]}${s.quellen.length ? ' · ' : ''}`,
+        ...s.quellen.map((q) => btn(`${q.wort} ${q.seite}`, `${fileLabel(q.parts.at(-1))} daneben öffnen`, () => openSlideLink(/\((ILIAS.*)\)$/.exec(pageLink(q))[1]), 'vlc-src')),
+        s.wissen ? ' · Allgemeinwissen, steht nicht in deinen Dateien' : ''),
+      stale ? h('small', { class: 'vlc-stale' }, `Die Stelle in „${s.frage}?“ hast du inzwischen geändert. Vorschlag: ${s.neu}`) : null),
+      h('div', { class: 'vlc-btns' },
+        btn('←', 'Vorheriger (Pfeil links)', () => show(next(active, -1)), '', list.length < 2),
+        btn('Ablehnen ⌫', 'Wird nicht noch einmal vorgeschlagen', () => decide(false)),
+        btn('Annehmen ⏎', '', () => decide(true), 'vlc-ja', stale),
+        btn('→', 'Nächster (Pfeil rechts)', () => show(next(active)), '', list.length < 2)));
+    if (!foot.isConnected) document.body.append(foot);
   }
 
-  class Item extends WidgetType {
-    constructor(s, open_, stale, block) { super(); Object.assign(this, { s, open: open_, stale, block }); }
-    eq(o) { return o.s === this.s && o.open === this.open && o.stale === this.stale; }
+  /** Vorgeschlagener Text im Prüfmodus, grün hinter bzw. unter der Stelle. */
+  class Neu extends WidgetType {
+    constructor(s) { super(); this.s = s; }
+    eq(o) { return o.s === this.s; }
+    toDOM() {
+      const { s } = this;
+      return s.art === 'korrektur' ? h('span', { class: 'vlc-plus' }, s.neu)
+        : h('div', { class: 'vlc-plus-line' }, h('span', { class: 'vlc-plus' }, s.neu.replace(/^(\s*)[-*+] /gm, '$1• ')));
+    }
+  }
+
+  /** Alle neuen Fragen unter dem Text, wie normale Fragen, aber lila; hinter jeder ✓ und ×. */
+  class Fragen extends WidgetType {
+    constructor(list) { super(); this.list = list; this.ids = list.map((s) => s.id).join(); }
+    eq(o) { return o.ids === this.ids; }
     ignoreEvent() { return true; }
     toDOM() {
-      if (this.open) return card(this.s, this.stale);
+      return h('div', { class: 'vlc-neu' }, ...this.list.map((s) => {
+        const lines = s.neu.trimEnd().split('\n');
+        const code = /^\s*(`{3}|~{3}|\|)/m.test(s.neu);
+        for (const q of code ? [] : s.quellen) {
+          const i = lines[q.zeile - 1]?.trim() ? q.zeile - 1 : lines.length - 1;
+          lines[i] += ' ' + pageLink(q);
+        }
+        return h('section', {},
+          h('div', { class: 'vlc-q', title: s.grund }, h('span', {}, s.frage + '?'),
+            h('button', { type: 'button', class: 'vlc-ok', title: 'Übernehmen', 'aria-label': `Frage übernehmen: ${s.frage}`, onclick: () => decideFrage(s, true) }, '✓'),
+            h('button', { type: 'button', class: 'vlc-no', title: 'Verwerfen – wird nicht noch einmal vorgeschlagen', 'aria-label': `Frage verwerfen: ${s.frage}`, onclick: () => decideFrage(s, false) }, '×'),
+            s.wissen ? h('small', {}, 'Allgemeinwissen') : null),
+          renderMarkdown(lines.join('\n')));
+      }));
+    }
+  }
+
+  class Beleg extends WidgetType {
+    constructor(s) { super(); this.s = s; }
+    eq(o) { return o.s === this.s; }
+    ignoreEvent() { return true; }
+    toDOM() {
       const { s } = this;
-      const label = !this.block ? `${ICON[s.art]} ${LABEL[s.art]}` : this.stale ? `${ICON[s.art]} ${LABEL[s.art]} (Stelle geändert): ${s.frage}?` : `${ICON[s.art]} ${s.frage}?`;
-      const btn = h('button', { type: 'button', class: 'vlc-chip', title: s.grund, onmousedown: (e) => e.preventDefault(), onclick: () => show(s.id) }, label);
-      return this.block ? h('div', { class: 'vlc-line' }, btn) : btn;
+      const hold = (e) => e.preventDefault(); // Cursor bleibt, wo er ist
+      return h('span', { class: 'vlc-beleg' }, ...s.quellen.map((q) => h('button', { type: 'button', class: 'vlc-page', onmousedown: hold,
+        title: `${fileLabel(q.parts.at(-1))} · ${q.wort} ${q.seite}`, onclick: () => openSlideLink(/\((ILIAS.*)\)$/.exec(pageLink(q))[1]) }, `(p.${q.seite})`)),
+      h('button', { type: 'button', class: 'vlc-x', title: 'Diesen Beleg verwerfen', 'aria-label': 'Beleg verwerfen', onmousedown: hold, onclick: () => dropBeleg(s) }, '×'));
     }
   }
 
@@ -351,17 +507,22 @@ export function createVLCheck(ui, opts) {
     const text = state.doc.toString();
     const out = [];
     if (phase() !== 'fertig') return Decoration.none;
-    let side = 10;
-    for (const s of open()) {
-      const at = s.art === 'frage' ? null : locate(text, s, opts.titleNow(s.frage));
-      const on = s.id === active;
-      if (!at) { // neue Fragen und geänderte Stellen: unter dem Text
-        out.push(Decoration.widget({ widget: new Item(s, on, s.art !== 'frage', true), block: true, side: side++ }).range(text.length));
-        continue;
+    for (const { s, at } of belege(text)) out.push(Decoration.widget({ widget: new Beleg(s), side: 1 }).range(at));
+    const neu = fragen();
+    if (neu.length) out.push(Decoration.widget({ widget: new Fragen(neu), block: true, side: 10 }).range(text.length));
+    const s = active && open().find((x) => x.id === active);
+    const title = s && opts.titleNow(s.frage);
+    const at = s && locate(text, s, title);
+    if (at) {
+      // hell bleiben die Frage und die Zeile(n) der Stelle, der Rest tritt zurück (CSS)
+      const now = Decoration.line({ class: 'vlc-now' });
+      out.push(now.range(state.doc.lineAt(Math.max(0, blocks(text).find((b) => b.title === title).from - 1)).from));
+      for (let l = state.doc.lineAt(at.from); ; l = state.doc.line(l.number + 1)) {
+        out.push(now.range(l.from));
+        if (l.to >= at.to) break;
       }
-      if (at.to > at.from) out.push(Decoration.mark({ class: 'vlc-mark' + (on ? ' on' : '') }).range(at.from, at.to));
-      const end = lineEnd(text, at.to);
-      out.push(Decoration.widget({ widget: new Item(s, on, false, on), block: on, side: on ? 5 : 1 }).range(end));
+      if (at.to > at.from) out.push(Decoration.mark({ class: 'vlc-minus' }).range(at.from, at.to));
+      out.push(Decoration.widget({ widget: new Neu(s), block: s.art === 'ergaenzung', side: s.art === 'ergaenzung' ? 2 : 0 }).range(at.to));
     }
     return Decoration.set(out, true);
   }
@@ -378,7 +539,9 @@ export function createVLCheck(ui, opts) {
   })();
 
   return {
-    extension: field, bar, start,
+    extension: field, bar, menu,
+    /** Prüfmodus beenden (jemand schreibt im Text). */
+    stop() { if (active) show(null); },
     attach(editor) { cm = editor; refresh(); },
     /** Nach dem Speichern: Angenommenes steht in den Notizen. */
     saved() { unsaved.clear(); },
@@ -388,6 +551,6 @@ export function createVLCheck(ui, opts) {
       for (const id of unsaved) delete memo.entschieden[id];
       saveMemo();
     },
-    destroy() { closed = true; clearTimeout(timer); cm = null; },
+    destroy() { closed = true; clearTimeout(timer); document.removeEventListener('keydown', onKey, true); active = null; paintFoot(); cm = null; },
   };
 }
