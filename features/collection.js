@@ -24,7 +24,7 @@ import { isStreamsConfig } from './streamsdoc.js';
 import { PROMPTS_PATH } from './prompts.js';
 
 const DRAFT_KEY = 'collection-draft';
-const STATE_LABEL = { open: 'offen', ready: 'bereit', skip: 'nicht abfragen' };
+const STATE_LABEL = { open: 'offen', ready: 'bereit', skip: 'nicht abfragen', attention: 'überarbeiten' };
 const COLORS = 6;
 
 let view = null; // siehe openCollection
@@ -400,6 +400,12 @@ function open(ui, paths, keepOrder, proposal) {
       e ? h('div', { class: 'qmenu-label' }, e.path ? `${e.id} · ${e.path}` : 'Neue Frage') : null,
       item('🔗 Link kopieren', () => copyQuestionLink(ui, title), `[[${title}]] in die Zwischenablage`),
       e ? item('🏷 Tags / VL ändern', () => editTags(line, rect)) : null,
+      e && deckOf(e.tags, ds) ? item(v.states.get(e.id) === 'attention' ? '🟢 Überarbeitet – wieder bereit' : '🔴 Muss überarbeitet werden', () => {
+        v.states.set(e.id, v.states.get(e.id) === 'attention' ? 'ready' : 'attention');
+        storeDraft();
+        v.cm.refresh();
+        update();
+      }, 'Rot: wird im Review übersprungen, bis die Frage wieder bereit (grün) ist (beim Speichern)') : null,
       e?.path && srState(e.text) ? item('⟲ Neu lernen', async () => {
         try {
           let after;

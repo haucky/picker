@@ -270,6 +270,9 @@ function showMedia(file, kind, parts, head) {
   rememberLast();
 }
 
+const MAX_CANVAS = 16e6; // Pixel pro Seite (iOS zeichnet darüber nichts mehr)
+const MAX_ZOOM = 5;
+
 let pdfjsP = null;
 /** pdf.js erst laden, wenn das erste PDF geöffnet wird. */
 function loadPdfjs() {
@@ -328,7 +331,8 @@ async function showPdf(file, parts, startPage, my, head, startMark) {
       const base = page.getViewport({ scale: 1 });
       p.el.style.aspectRatio = `${base.width} / ${base.height}`;
       const viewport = page.getViewport({ scale: p.el.clientWidth / base.width });
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      // stark vergrößert: höchstens so viele Pixel, wie Handys als Canvas schaffen
+      const dpr = Math.min(window.devicePixelRatio || 1, 2, Math.sqrt(MAX_CANVAS / (viewport.width * viewport.height)));
       const canvas = h('canvas', { width: Math.round(viewport.width * dpr), height: Math.round(viewport.height * dpr) });
       p.task = page.render({ canvas, canvasContext: canvas.getContext('2d'), viewport, transform: dpr === 1 ? null : [dpr, 0, 0, dpr, 0, 0] });
       await p.task.promise;
@@ -367,6 +371,8 @@ async function showPdf(file, parts, startPage, my, head, startMark) {
       size.disconnect();
       clearTimeout(timer);
       body.removeEventListener('scroll', onScroll);
+      for (const [ev, fn] of GESTURES) body.removeEventListener(ev, fn);
+      body.classList.remove('pdf');
       pages.forEach(clear);
       task.destroy();
     },
@@ -400,16 +406,53 @@ async function showPdf(file, parts, startPage, my, head, startMark) {
   // andere Breite (Ziehen, Zoom): Stelle halten und nach kurzer Pause scharf nachzeichnen
   let timer = 0;
   let lastWidth = 0;
+  const sharpen = () => { clearTimeout(timer); timer = setTimeout(() => pages.filter((p) => p.near).forEach(draw), 200); };
   const relayout = () => {
     const w = holder.clientWidth;
     if (!w || w === lastWidth) return;
     if (lastWidth) me.goTo(me.page);
     lastWidth = w;
-    clearTimeout(timer);
-    timer = setTimeout(() => pages.filter((p) => p.near).forEach(draw), 200);
+    sharpen();
   };
   const size = new ResizeObserver(relayout);
-  const setZoom = (z) => { zoom = Math.max(0.5, Math.min(3, z)); holder.style.width = zoom * 100 + '%'; };
+  const setZoom = (z) => { zoom = Math.max(0.5, Math.min(MAX_ZOOM, z)); holder.style.width = zoom * 100 + '%'; };
+
+  /* Zwei Finger (Touch) bzw. Pinch am Trackpad: nur das PDF vergrößern, nicht die ganze App; danach scharf nachzeichnen */
+  /** Stelle unter dem Punkt (Fensterkoordinaten): Seite und Anteil darauf. */
+  const spotAt = (x, y) => {
+    const p = pages.find((q) => q.el.getBoundingClientRect().bottom >= y) || pages.at(-1);
+    const r = p.el.getBoundingClientRect();
+    return { el: p.el, fx: (x - r.left) / r.width, fy: (y - r.top) / r.height };
+  };
+  /** Auf `z` vergrößern und die Stelle `spot` unter dem Punkt halten. */
+  const zoomAt = (z, spot, x, y) => {
+    setZoom(Math.max(1, z));
+    const r = spot.el.getBoundingClientRect();
+    body.scrollLeft += r.left + spot.fx * r.width - x;
+    body.scrollTop += r.top + spot.fy * r.height - y;
+    lastWidth = holder.clientWidth; // relayout soll nicht zur Seite springen
+    dropPick();
+    sharpen();
+  };
+  let pinch = null; // { dist, zoom, spot }
+  const fingers = (e) => {
+    const [a, b] = e.touches;
+    return { x: (a.clientX + b.clientX) / 2, y: (a.clientY + b.clientY) / 2, dist: Math.max(1, Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY)) };
+  };
+  const onTouch = (e) => {
+    if (e.touches.length !== 2 || areaOn) { pinch = null; return; }
+    if (e.cancelable) e.preventDefault();
+    const f = fingers(e);
+    if (e.type === 'touchmove' && pinch) zoomAt(pinch.zoom * f.dist / pinch.dist, pinch.spot, f.x, f.y);
+    else pinch = { dist: f.dist, zoom, spot: spotAt(f.x, f.y) };
+  };
+  const onWheel = (e) => {
+    if (!e.ctrlKey) return; // Pinch am Trackpad kommt als Strg+Mausrad an
+    e.preventDefault();
+    zoomAt(zoom * Math.exp(-e.deltaY * (e.deltaMode ? 0.05 : 0.01)), spotAt(e.clientX, e.clientY), e.clientX, e.clientY);
+  };
+  const noGesture = (e) => e.preventDefault(); // Safari
+  const GESTURES = [['touchstart', onTouch], ['touchmove', onTouch], ['touchend', onTouch], ['touchcancel', onTouch], ['wheel', onWheel], ['gesturestart', noGesture]];
 
   input.addEventListener('focus', () => input.select());
   input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); input.blur(); } });
@@ -506,6 +549,8 @@ async function showPdf(file, parts, startPage, my, head, startMark) {
   body.replaceChildren(holder, pickBar);
   body.scrollTop = 0;
   body.addEventListener('scroll', onScroll, { passive: true });
+  for (const [ev, fn] of GESTURES) body.addEventListener(ev, fn, { passive: false });
+  body.classList.add('pdf');
   for (const p of pages) seen.observe(p.el);
   size.observe(holder);
   if (startPage) me.goTo(startPage, true, startMark);

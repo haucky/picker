@@ -45,6 +45,25 @@ export function affectedNotes(core, path, oldTitle, newTitle) {
 }
 
 /**
+ * Links auf `oldTitle` in allen anderen Notizen anpassen (nach dem Umbenennen). Offene Editoren erfahren es über
+ * `note:renamed` und ziehen ihren Text nach. Gibt { relinked, failed: [Meldungen] } zurück.
+ */
+export async function relinkNotes(core, path, oldTitle, newTitle, { step = (fn) => fn() } = {}) {
+  const failed = [];
+  let relinked = 0;
+  for (const n of affectedNotes(core, path, oldTitle, newTitle)) {
+    try {
+      await step(() => core.update(n.path, (t) => relink(t, oldTitle, newTitle)));
+      relinked++;
+      document.dispatchEvent(new CustomEvent('note:renamed', { detail: { path: n.path, oldTitle, newTitle } }));
+    } catch (err) {
+      failed.push(`${n.title}: ${err.message}`);
+    }
+  }
+  return { relinked, failed };
+}
+
+/**
  * Benennt um: neue Datei mit dem aktuellen Inhalt, alte entfernen, dann Links anpassen. Nur Groß-/Kleinschreibung
  * geändert (dieselbe Datei auf Mac/Windows): erst entfernen, dann anlegen – schlägt das fehl, kommt die alte zurück.
  * Gibt { path, relinked, failed: [Meldungen] } zurück; wirft, wenn die Notiz selbst nicht umbenannt werden konnte.
@@ -63,15 +82,5 @@ export async function renameNote(core, path, check, { step = (fn) => fn() } = {}
     await step(() => core.create(check.path, text));
     await step(() => core.remove(path));
   }
-  const failed = [];
-  let relinked = 0;
-  for (const n of affectedNotes(core, check.path, check.oldTitle, check.title)) {
-    try {
-      await step(() => core.update(n.path, (t) => relink(t, check.oldTitle, check.title)));
-      relinked++;
-    } catch (err) {
-      failed.push(`${n.title}: ${err.message}`);
-    }
-  }
-  return { path: check.path, relinked, failed };
+  return { path: check.path, ...(await relinkNotes(core, check.path, check.oldTitle, check.title, { step })) };
 }

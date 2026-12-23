@@ -228,7 +228,7 @@
   <p>Schreibt Picker selbst – du musst sie nicht anfassen, aber gut zu wissen, was sie bedeuten:</p>
   <div class="tbl"><table>
     <tr><th>Feld</th><th>Bedeutung</th></tr>
-    <tr><td><code>review-state</code></td><td class="wrap-ok"><code>ready</code> (bereit), <code>skip</code> (nicht abfragen), <code>open</code>; ohne Feld = offen</td></tr>
+    <tr><td><code>review-state</code></td><td class="wrap-ok"><code>ready</code> (bereit), <code>skip</code> (nicht abfragen), <code>attention</code> (rot, überarbeiten), <code>open</code>; ohne Feld = offen</td></tr>
     <tr><td><code>study-order</code></td><td class="wrap-ok">Reihenfolge innerhalb der VL</td></tr>
     <tr><td><code>fsrs-due</code>, <code>fsrs-stability</code>, <code>fsrs-difficulty</code>, <code>fsrs-last</code>, <code>fsrs-reps</code>, <code>fsrs-lapses</code></td><td class="wrap-ok">Lernstand (wann fällig, wie stabil, wie schwer)</td></tr>
     <tr><td><code>fsrs-log</code></td><td class="wrap-ok">Verlauf aller Bewertungen (Datum + Note 1–4, 0 = neu lernen) – fürs Modell-Training</td></tr>
@@ -278,7 +278,7 @@
 
   <h3 id="faecher">Fächer und VLs</h3>
   <ul>
-    <li><b>Übersicht:</b> jedes Fach mit offenen Todos, Zahl der VLs/Fragen und einem Balken für den Review-Status (gelb offen, grün bereit, grau nicht abfragen). Alles bereit → leicht grün mit hüpfendem ✦.</li>
+    <li><b>Übersicht:</b> jedes Fach mit offenen Todos, Zahl der VLs/Fragen und einem Balken für den Review-Status (rot überarbeiten, grün bereit, gelb offen, grau nicht abfragen). Alles bereit → leicht grün mit hüpfendem ✦.</li>
     <li><b>+ Neues Fach</b> (Name + Tag) und <b>Review.md bearbeiten</b> stehen oben.</li>
     <li><b>Rechtsklick auf ein Fach</b> (Handy: lang drücken): Klausurdatum und Lern-Parameter setzen – siehe <a href="#stapel-parameter">Stapel-Parameter</a>. <span class="new">NEU</span></li>
     <li><b>Fach antippen:</b> <i>+ Neue VL heute</i> (optional mit Titel, z. B. „Chapter 1 + 2“), offene Todos des Fachs, alle VLs.</li>
@@ -288,7 +288,7 @@
   <h3 id="vl-editor">Der VL-Editor</h3>
   <p>Fragen sind blau/lila hinterlegt, Todos orange, Fehler rot – du siehst beim Tippen sofort, was als Frage gilt. Syntax: siehe <a href="#spickzettel">Spickzettel</a>.</p>
   <div class="grid">
-    <div class="card"><h4>Review-Status</h4><p>Punkt vor der Frage antippen: <b>offen</b> (○) → <b>bereit</b> (grün) → <b>nicht abfragen</b> (grau). Bereite Fragen sind gegen versehentliches Umschreiben gesperrt.</p></div>
+    <div class="card"><h4>Review-Status</h4><p>Punkt vor der Frage antippen: <b>offen</b> (○) → <b>bereit</b> (grün) → <b>nicht abfragen</b> (grau). <b>Rot</b> = überarbeiten: kommt nicht ins Review, antippen macht sie wieder bereit. Bereite Fragen sind gegen versehentliches Umschreiben gesperrt.</p></div>
     <div class="card"><h4>Menü an der Frage</h4><p>Punkt lang drücken / Rechtsklick: KI-Aktionen, ◇ Diagramm, Umbenennen (mit Lernstand), 🔗 Link kopieren, ♾ Fürs Leben, ⟲ Neu lernen, 🎙 Zur Stelle im Transkript.</p></div>
     <div class="card"><h4>Frage gibt es schon</h4><p>Orange unterkringelt mit <b>!</b>: antippen zeigt die vorhandene im Nebenfenster → <i>Zusammenführen</i>, <i>… und hierher holen</i> oder <i>Link einfügen</i>.</p></div>
     <div class="card"><h4>Ähnliche Fragen</h4><p><b>≈</b> = dieselbe Frage anders formuliert (KI-geprüft), <b>↔ N</b> = verwandte Fragen zum Nachschlagen.</p></div>
@@ -327,7 +327,7 @@
 
   <h3 id="folien">Folien neben dem Mitschrieb <span class="new">NEU</span></h3>
   <ul>
-    <li><b>▥</b> oben im VL-Editor öffnet rechts (Handy: unten) die Dateien aus dem Folien-Ordner des Fachs – was zum Datum der VL passt, steht oben. Beim nächsten Mal geht gleich die zuletzt offene Datei wieder auf.</li>
+    <li><b>▥</b> oben im VL-Editor öffnet rechts (Handy: unten) die Dateien aus dem Folien-Ordner des Fachs – was zum Datum der VL passt, steht oben. Beim nächsten Mal geht gleich die zuletzt offene Datei wieder auf. Zwei Finger vergrößern nur das PDF.</li>
     <li><b>Link auf eine genaue Stelle:</b> Text auf der Folie markieren (bei Bildern und Scans mit <b>▭</b> einen Bereich aufziehen), dann <b>+ Mitschrieb</b> oder <b>🔗 Link zur Stelle</b>. Öffnest du den Link, leuchtet die Stelle gelb. Die Datei selbst bleibt unverändert, die Markierung steckt nur im Link.</li>
     <li><b>+ Mitschrieb</b> fügt einen Link zur aktuellen Folie an der Cursor-Position ein, <b>🔗</b> kopiert ihn nur. Ein Klick auf den Link (auch im Review) öffnet genau diese Folie. Im Editor bleibt er immer kurz, die lange Adresse klappt nicht auf; beim Kopieren ist sie trotzdem dabei. Linktext ändern: Rechtsklick auf den Link, oder Cursor daneben und <b>Strg/Cmd+K</b> (Handy: 🔗).</li>
     <li><b>Im Finder zeigen:</b> Rechtsklick auf eine Datei oder einen Ordner (Computer, über Obsidian mit dem Plugin „Picker Changelog“ ab 1.2). Danach liest die App die Liste neu.</li>
@@ -369,6 +369,8 @@
     <tr><td>Leicht ⋯ (neue Karte)</td><td>lang drücken / Rechtsklick</td><td class="wrap-ok">„Kenne ich schon“: ersten Abstand wählen – 4, 8, 14, 20, 30 oder 60 Tage. Verfälscht beim Training nicht den Startwert von „Leicht“.</td></tr>
     <tr><td>↶ Rückgängig</td><td><kbd>U</kbd></td><td class="wrap-ok">Letzte Bewertung zurücknehmen</td></tr>
     <tr><td>↷ Überspringen</td><td></td><td class="wrap-ok">Karte unverändert lassen</td></tr>
+    <tr><td>♾ Fürs Leben</td><td></td><td class="wrap-ok">Setzt <code>#keep</code> sofort; bis zur Klausur goldener Rand</td></tr>
+    <tr><td>🔴 Überarbeiten</td><td></td><td class="wrap-ok">Karte ist schlecht, gerade keine Zeit: wird übersprungen, bis sie in Study wieder grün ist</td></tr>
     <tr><td>⊘ Aussortieren</td><td></td><td class="wrap-ok">Status „nicht abfragen“ (z. B. Orga-Fragen)</td></tr>
     <tr><td>⟲ Neu lernen</td><td></td><td class="wrap-ok">Lernstand zurücksetzen (z. B. nach großer Überarbeitung)</td></tr>
   </table></div>
@@ -378,7 +380,7 @@
     <li><b>👁 Ruhe-Modus</b> (oben neben ✦, an/aus): keine Farben, echtes Schwarz – auf dem OLED-Handy sind die schwarzen Pixel aus. Emojis und Bilder werden grau, Unterschiede zeigt die Form (Nochmal gestrichelt, Gut heller umrandet, Ringe dick/dünn, Markierungen unterstrichen). Gilt nur während einer Review-Sitzung, alles andere funktioniert wie gewohnt. Die App merkt sich die Einstellung.</li>
     <li><b>Geschafft:</b> sind beide Ringe voll, fliegt der Ring in die Mitte, Konfetti, dann die Bilanz: Karten, neu, % gewusst, Tage gesichert, 🎯/🤔-Trefferquote der neuen Karten und <b>„Das konntest du heute nicht“</b> (antippen öffnet die Karte). Wer vorher aufhört, bekommt keine Bilanz. Die Trefferquote wird nirgends gespeichert.</li>
     <li><b>✍️ Antwort notieren</b> hängt eine datierte eigene Antwort an. <b>✎</b> neben der Frage benennt um (Lernstand und Links bleiben).</li>
-    <li>Links auf der Rückseite öffnen sich im Nebenfenster; <b>Verwandte Fragen</b> stehen eingeklappt unter der Antwort.</li>
+    <li>Links auf der Rückseite öffnen sich im Nebenfenster; <b>↩ Verlinkt in</b> zeigt unter der Antwort, welche Notizen auf die Karte verweisen; <b>Verwandte Fragen</b> stehen eingeklappt darunter.</li>
     <li><b>Frage antippen</b> oder (Computer) <b>Doppelklick auf die Rückseite</b> öffnet die Karte zum Bearbeiten.</li>
   </ul>
 
@@ -413,10 +415,10 @@
 
   <h3 id="klausur">Klausur &amp; ♾ Fürs Leben</h3>
   <div class="grid">
-    <div class="card"><h4>🎓 Bis zur Klausur</h4><p>Ziel: am Klausurtag sitzt jede Karte mit mindestens „Am Klausurtag %“. Reicht der nächste Abstand darüber hinaus, ist die Karte <b>abgegolten</b>; sonst kommt sie am Tag vor der Klausur noch einmal.</p></div>
+    <div class="card"><h4>🎓 Bis zur Klausur</h4><p>Ziel: am Klausurtag sitzt jede Karte mit mindestens „Am Klausurtag %“. Reicht der nächste Abstand darüber hinaus, ist die Karte <b>abgegolten</b>; sonst kommt sie in den letzten fünf Tagen davor noch einmal, verteilt auf die leeren Tage. Unter dem Stapel steht, ob die neuen Karten bis dahin reichen; die <b>Vorschau 30 Tage</b> zeigt die Last je Tag.</p></div>
     <div class="card"><h4>Auf der Karte</h4><p>🧠 = jetzt, 🎓 = am Klausurtag. Ist es das <b>letzte Mal vor der Klausur</b>, siehst du das vorher – mit den Schaltern <i>🔁 kurz vor der Klausur nochmal</i> und <i>♾ fürs Leben</i>.</p></div>
     <div class="card"><h4>Nach der Klausur</h4><p>Der Stapel wird grau. Karten mit <code>#keep</code> laufen in „Alle“ weiter, die übrigen sind pausiert (Lernstand bleibt).</p></div>
-    <div class="card"><h4>♾ #keep setzen</h4><p>VL-Editor: Rechtsklick auf die Frage → ♾ Fürs Leben (Zeile wird lila). Im Review über den Schalter, oder von Hand.</p></div>
+    <div class="card"><h4>♾ #keep setzen</h4><p>VL-Editor: Rechtsklick auf die Frage → ♾ Fürs Leben (Zeile wird lila). Im Review jederzeit über ♾ unter der Karte, oder von Hand.</p></div>
   </div>
   <p>Die Übersicht zeigt „🎓 10.02.2027 (in 57 T)“ und warnt, wenn das Tageslimit nicht reicht, um bis dahin alle neuen Karten einzuführen.</p>
 

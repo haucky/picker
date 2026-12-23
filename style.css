@@ -282,6 +282,27 @@ mark { background: var(--mark); color: inherit; border-radius: 3px; }
 .deck-counts .new { color: var(--accent); }
 .deck-row { display: flex; align-items: center; gap: 8px; border-bottom: 1px solid var(--line); }
 .deck-row .deck { border-bottom: 0; }
+/* Vorschau: Wiederholungen und neue Karten der nächsten Tage (Farben wie in der Stapelliste) */
+.fc-box { margin-top: 16px; }
+.fc-box > summary { cursor: pointer; min-height: 36px; display: flex; align-items: center; list-style: none; }
+.fc-box > summary::-webkit-details-marker { display: none; }
+.fc-box > summary::before { content: "▸"; width: 1em; color: var(--muted); }
+.fc-box[open] > summary::before { content: "▾"; }
+.fc-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: .8rem; color: var(--text-2); }
+.fc-legend i { display: inline-block; width: 10px; height: 10px; margin-right: 5px; border-radius: 3px; }
+.fc-legend .fc-max { margin-left: auto; color: var(--muted); }
+.fc-due { background: var(--orange); }
+.fc-new { background: var(--accent); }
+.fc-bars { display: flex; margin-top: 4px; }
+.fc-day { flex: 1 1 0; min-width: 0; padding: 0 1px; border: 0; background: none; display: flex; flex-direction: column; align-items: stretch; cursor: default; }
+.fc-day:hover .fc-col, .fc-day:focus-visible .fc-col { background: var(--surface); }
+.fc-exam { height: 20px; font-size: .75rem; line-height: 20px; text-align: center; white-space: nowrap; }
+.fc-col { height: 110px; display: flex; flex-direction: column; justify-content: flex-end; gap: 2px; border-bottom: 1px solid var(--line); }
+.fc-col > span { flex: 0 1 auto; min-height: 2px; max-width: 24px; width: 100%; margin: 0 auto; }
+.fc-col > span:first-child { border-radius: 4px 4px 0 0; }
+.fc-label { height: 18px; width: 0; font-size: .7rem; line-height: 18px; color: var(--muted); white-space: nowrap; }
+.fc-note { margin: 4px 0 0; font-size: .78rem; color: var(--muted); }
+.fc-info { min-height: 1.5em; font-size: .85rem; color: var(--text); }
 .deck-more { flex: 0 0 auto; }
 .review-limits { display: flex; flex-wrap: wrap; gap: 8px 20px; color: var(--muted); font-size: .85rem; }
 .limit-field { display: flex; align-items: center; gap: 8px; }
@@ -320,7 +341,11 @@ mark { background: var(--mark); color: inherit; border-radius: 3px; }
 .card-deck { display: table; margin: 10px auto -2px; text-align: center; color: var(--accent); font-weight: 600; font-size: .85rem; letter-spacing: .02em;
   padding: 3px 12px; border-radius: 999px; background: color-mix(in srgb, var(--accent) 12%, transparent); overflow-wrap: anywhere; }
 .card-path { color: var(--muted); font-size: .75rem; text-align: center; overflow-wrap: anywhere; margin-top: -8px; }
-.review-session > .link.accent { align-self: center; }
+.card-frame { display: flex; flex-direction: column; gap: 12px; }
+.card-frame > .link.accent { align-self: center; }
+/* ♾ #keep, Klausur steht noch bevor */
+.card-frame.gold { border: 2px solid color-mix(in srgb, #d4a017 70%, transparent); border-radius: 16px; padding: 4px 12px 12px; margin: 0 -8px; box-shadow: 0 0 14px color-mix(in srgb, #d4a017 22%, transparent); }
+.keep-btn.on { color: #b8860b; font-weight: 600; }
 .btn.reveal { margin-top: 8px; }
 .card-back { border-top: 1px solid var(--line); padding-top: 4px; }
 .answers { border: 1px solid var(--line); border-radius: 12px; padding: 0 12px; }
@@ -758,14 +783,18 @@ img.img-big { max-width: 100%; }
 }
 .md-editor .cm-dot::before { content: ""; position: absolute; inset: -9px; } /* größere Tippfläche */
 .md-editor .cm-dot.ready { border-color: var(--green); background: var(--green); }
+.md-editor .cm-dot.attention { border-color: var(--red); background: var(--red); }
 .md-editor .cm-dot.skip { border-color: var(--muted); background: var(--muted); }
 .md-editor .cm-q-ready { background: rgba(133, 153, 0, .13); }
 .md-editor .cm-q-skip { background: rgba(147, 161, 161, .16); }
+.md-editor .cm-q-attention { background: rgba(220, 50, 47, .20); }
 .md-editor .cm-q-keep { background: rgba(108, 113, 196, .24); }
 .md-editor .cm-q-skip .cm-q { color: var(--muted); }
 .state-info { display: inline-flex; align-items: center; gap: 6px; }
+.state-att-count { color: var(--red); font-weight: 600; font-size: .8rem; }
 .state-open-count { color: var(--yellow); font-weight: 600; font-size: .8rem; }
 .state-bar { display: inline-flex; width: 72px; height: 7px; border-radius: 4px; overflow: hidden; background: var(--line); }
+.state-seg.attention { background: var(--red); min-width: 6px; } /* auch eine einzelne soll auffallen */
 .state-seg.ready { background: var(--ready); }
 .state-seg.open { background: var(--yellow); }
 .state-seg.skip { background: var(--muted); }
@@ -866,6 +895,7 @@ img.img-big { max-width: 100%; }
 }
 .rel-item:hover, .rel-item:active { background: var(--bg); }
 .rel-title { overflow-wrap: anywhere; }
+.rel-line { color: var(--text-2, var(--muted)); font-size: .82rem; overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
 .rel-meta { color: var(--muted); font-size: .75rem; }
 .answers.related .rel-list { display: flex; flex-direction: column; padding-bottom: 6px; }
 .answers.related .rel-item:hover { background: var(--surface); }
@@ -1504,6 +1534,7 @@ body.has-taskbar:not(.tb-auto) .slides { bottom: calc(44px + env(safe-area-inset
 .slides-num { width: 3em; padding: 4px; margin-right: 4px; text-align: right; font: inherit; color: var(--text); background: var(--surface); border: 1px solid var(--line); border-radius: 6px; }
 .slides-insert.btn.small { min-height: 34px; padding: 0 10px; font-size: .82rem; white-space: nowrap; }
 .slides-body { position: relative; flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 8px 12px; outline: none; }
+.slides-body.pdf { touch-action: pan-x pan-y; } /* Pinch macht slides.js: nur das PDF, nicht die ganze App */
 .slides-msg { padding: 16px 4px; color: var(--muted); }
 .slides-err { color: var(--red); overflow-wrap: anywhere; }
 .slides-tree { margin: 16px 0 4px; font-size: .85rem; color: var(--muted); }

@@ -1,5 +1,6 @@
 // Feature: Vorlesungen durcharbeiten. Stapel aus Review.md → VLs (Datum) → alle TILs einer VL als ein
 // Fließtext-Dokument („Frage?“-Zeile + Inhalt). Speichern ändert, legt an und verschiebt in den Papierkorb.
+import { relink, relinkNotes } from './rename.js';
 import { h, stableView, copyQuestionLink } from './dom.js';
 import { createQuestionEditor, createIssues, questionLines, popMenu, closeMenu } from './qeditor.js';
 import { createConflicts } from './conflicts.js';
@@ -83,7 +84,7 @@ function todoBadge(n) {
   return n ? h('span', { class: 'todo-badge' }, plural(n, 'Todo', 'Todos')) : null;
 }
 
-const STATE_LABEL = { open: 'offen', ready: 'bereit', skip: 'nicht abfragen' };
+const STATE_LABEL = { open: 'offen', ready: 'bereit', skip: 'nicht abfragen', attention: 'überarbeiten' };
 
 /** Kleiner Stern, der wie eine Fee herumhüpft und Sternenstaub verliert (eigener Takt je Eintrag). */
 let fairySeed = 0;
@@ -97,17 +98,18 @@ function fairy() {
     ...dust, h('span', { class: 'fairy-star', style: `animation-delay: ${delay(5)}` }, '✦'));
 }
 
-/** Keine offenen Fragen mehr (alle bereit oder nicht abfragen)? Dann wird der Eintrag hervorgehoben. */
-const allSet = (notes) => notes.length > 0 && countStates(notes).open === 0;
+/** Keine offenen oder roten Fragen mehr (alle bereit oder nicht abfragen)? Dann wird der Eintrag hervorgehoben. */
+const allSet = (notes) => notes.length > 0 && countStates(notes).open === 0 && countStates(notes).attention === 0;
 
-/** Review-Status der Fragen: schmaler Balken (offen/bereit/nicht abfragen) plus „N offen“ bzw. ✦. */
+/** Review-Status der Fragen: schmaler Balken (rot/bereit/offen/nicht abfragen) plus „N rot“, „N offen“ bzw. ✦. */
 function stateBar(deck, notes) {
   if (!notes.length) return null;
   const c = countStates(notes);
-  const title = `${c.open} offen · ${c.ready} bereit · ${c.skip} nicht abfragen`;
+  const title = `${c.open} offen · ${c.ready} bereit · ${c.skip} nicht abfragen` + (c.attention ? ` · ${c.attention} überarbeiten (rot)` : '');
   return h('span', { class: 'state-info', title },
-    c.open ? h('span', { class: 'state-open-count' }, `${c.open} offen`) : fairy(),
-    h('span', { class: 'state-bar' }, ...['ready', 'open', 'skip'].filter((k) => c[k])
+    c.attention ? h('span', { class: 'state-att-count' }, `${c.attention} rot`) : null,
+    c.open ? h('span', { class: 'state-open-count' }, `${c.open} offen`) : c.attention ? null : fairy(),
+    h('span', { class: 'state-bar' }, ...['attention', 'ready', 'open', 'skip'].filter((k) => c[k])
       .map((k) => h('span', { class: 'state-seg ' + k, style: `flex-grow: ${c[k]}` }))));
 }
 
@@ -686,12 +688,23 @@ function cycleState(line) {
 function stateDot(q, line) {
   if (!ed) return [];
   const st = stateOf(q.title);
-  const keep = st !== 'skip' && isKeep(q.tags);
+  const keep = (st === 'open' || st === 'ready') && isKeep(q.tags);
   const out = [{ line, dot: { class: st, title: `Review: ${STATE_LABEL[st]}${keep ? ' · ♾ fürs Leben (#keep)' : ''} – antippen zum Ändern, lang drücken bzw. Rechtsklick für mehr`,
     onClick: cycleState, onMenu: openQuestionMenu } }];
   if (keep) out.push({ line, class: 'cm-q-keep' }); // fürs Leben: lila statt grün
   else if (st !== 'open') out.push({ line, class: 'cm-q-' + st });
   return out;
+}
+
+/** Rot („überarbeiten“) setzen bzw. wieder auf bereit; gespeichert wird mit dem Dokument. */
+function toggleAttention(title) {
+  if (!ed) return;
+  const on = stateOf(title) !== 'attention';
+  ed.states.set(title, on ? 'attention' : 'ready');
+  storeDraft();
+  ed.cm.refresh();
+  update();
+  ui.toast(on ? '🔴 Überarbeiten – kommt nicht ins Review, bis sie wieder grün ist (beim Speichern)' : 'Wieder bereit (beim Speichern)', 3000);
 }
 
 /** #keep (fürs Leben) an der Frage in Zeile `line` setzen bzw. entfernen; gespeichert wird mit dem Dokument. */
@@ -953,6 +966,8 @@ function openQuestionMenu(line, rect) {
       writtenAt(title, orig) && hasTranscript() ? item('🎙 Zur Stelle im Transkript', () => { closeMenu(); jumpToTranscript(new Date(writtenAt(title, orig)).getTime()); },
         { title: `Getippt um ${writtenAt(title, orig).slice(11, 16)} – Transkript an dieser Stelle aufklappen` }) : null,
       (() => { const k = keepItem(line); return k ? item(k.label, () => { closeMenu(); k.run(); }, { title: k.title }) : null; })(),
+      item(stateOf(title) === 'attention' ? '🟢 Überarbeitet – wieder bereit' : '🔴 Muss überarbeitet werden', () => { closeMenu(); toggleAttention(title); },
+        { title: 'Rot: wird im Review übersprungen, bis die Frage wieder bereit (grün) ist. Der Lernstand bleibt.' }),
       orig && srState(orig.text) ? item('⟲ Neu lernen', () => { closeMenu(); relearn(orig); },
         { title: 'Lernstand zurücksetzen – kommt im Review wieder als neue Karte (sofort gespeichert)' }) : null,
       item('✎ Umbenennen', showRename));
@@ -1189,14 +1204,25 @@ async function save() {
         fail.push(`${c.title}: ${err.message}`);
       }
     }
+    // [[Links]] auf umbenannte Fragen in allen Notizen; die dieser VL zieht onRelinked() im Editor nach
+    const relinks = [];
+    let relinked = 0;
+    if (!fail.length) ed0.base = text;
+    for (const m of moves) {
+      if (!ed0.originals.some((o) => o.path === m.path)) continue; // Umbenennen hat nicht geklappt
+      const res = await relinkNotes(core, m.path, m.oldTitle, m.title, { step });
+      relinked += res.relinked;
+      relinks.push(...res.failed);
+    }
+    if (relinks.length) alert('Diese Notizen verlinken noch auf den alten Namen:\n\n' + relinks.join('\n'));
     const summary = [
       done.updated && `${done.updated} geändert`, done.created && `${done.created} neu`, done.moved && `${done.moved} umbenannt`,
       done.deleted && `${done.deleted} gelöscht`, done.merged && `${done.merged} zusammengeführt`,
+      relinked && `Links in ${plural(relinked, 'Notiz', 'Notizen')} angepasst`,
     ].filter(Boolean).join(', ');
     if (fail.length) {
       alert('Nicht alles wurde gespeichert' + (summary ? ` (${summary})` : '') + ':\n\n' + fail.join('\n'));
     } else {
-      ed0.base = text;
       ed0.statesBase = states;
       ed0.check?.saved(); // braucht die Umbenennungen noch
       ed0.renames = new Map();
@@ -1224,6 +1250,23 @@ async function save() {
     update();
   }
 }
+
+/** Eine Notiz der offenen VL hat angepasste [[Links]] bekommen (Umbenennen hier, im Nebenfenster …): Editor nachziehen. */
+function onRelinked({ detail: { path, oldTitle, newTitle } }) {
+  const o = ed?.originals.find((x) => x.path === path);
+  if (!o || !ed.cm) return;
+  o.text = relink(o.text, oldTitle, newTitle);
+  ed.base = relink(ed.base, oldTitle, newTitle);
+  const old = ed.cm.value;
+  const next = relink(old, oldTitle, newTitle);
+  if (next === old) return;
+  // Zeile für Zeile, damit Cursor und Markierungen bleiben (relink ändert nie die Zeilenzahl)
+  const now = next.split('\n');
+  let pos = 0;
+  const changes = old.split('\n').flatMap((l, i) => { const from = pos; pos += l.length + 1; return l === now[i] ? [] : [{ from, to: from + l.length, insert: now[i] }]; });
+  ed.cm.view.dispatch({ changes });
+}
+document.addEventListener('note:renamed', onRelinked);
 
 /* ---------- Modul ---------- */
 

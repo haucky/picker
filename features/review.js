@@ -8,7 +8,7 @@ import {
   formatInterval, setReviewed, seedDay, splitAnswers, appendAnswer, cardBody, today, isConfig,
   setReviewState, expectedItems, fixedInterval, reviewedDay, setFixedInterval, markDone, addInterval,
   formatFixed, formatIntervalShort, sameInterval, intervalTag, dayToGerman, setCardBack, resetLearning,
-  reviewSettings, setReviewSetting, recall, setKeep, parseRetention, reviewLog, dayToIso, FIRST_EASY_DAYS,
+  reviewSettings, setReviewSetting, recall, setKeep, isKeep, forecast, inDeck, reviewState, parseRetention, reviewLog, dayToIso, FIRST_EASY_DAYS,
 } from './srs.js';
 import { studyOrder, dayOfNote } from './studydoc.js';
 import { openReviewAI, sheetOpen } from './reviewai.js';
@@ -18,7 +18,7 @@ import { openCollection } from './collection.js';
 import { bindDeckMenu } from './deckmenu.js';
 import { setWeights, WEIGHTS } from './fsrs.js';
 import { buildDataset, countReviews, train, chain, WEIGHT_INFO, WEIGHT_GROUPS, MIN_REVIEWS, GOOD_REVIEWS } from './fsrstrain.js';
-import { relatedRows } from './related.js';
+import { relatedRows, backlinks, backlinkRows } from './related.js';
 import { openPeek, closePeek } from './peek.js';
 import { checkTitle, affectedNotes, renameNote } from './rename.js';
 import { createSteps, withTimeout } from './backup.js';
@@ -208,12 +208,19 @@ function renderOverview() {
     }
     // reicht das Tageslimit, um bis zur Klausur alle neuen Karten einzuführen?
     let warn = null;
+    let pace = null;
     if (e.deck && e.deck.exam != null) {
-      const left = cardsFor(e.key, cards).filter((c) => c.isNew).length;
+      // offene Fragen zählen mit: Sie müssen auch noch gelernt werden, sobald sie bereit sind
+      const ready = cardsFor(e.key, cards).filter((c) => c.isNew).length;
+      const open = core.list().filter((n) => inDeck(n, e.deck) && !isConfig(n.path) && ['open', 'attention'].includes(reviewState(n.text)) && !fixedInterval(n.tags) && !srState(n.text)).length;
+      const left = ready + open;
       const per = e.deck.newPerDay ?? st.newPerDay;
       const days = e.deck.exam - day;
-      if (left && per && Math.ceil(left / per) > days - 1) warn = `⚠ ${left} neue übrig: bei ${per}/Tag ${Math.ceil(left / per)} Tage, Klausur in ${days}`;
-      else if (left && !per) warn = `⚠ ${left} neue übrig, aber 0 neue/Tag`;
+      const what = `${left} neue übrig` + (open ? ` (${open === left ? 'alle' : open} noch nicht bereit)` : '');
+      const room = Math.max(1, days - 1);
+      if (left && !per) warn = `⚠ ${what}, aber 0 neue/Tag`;
+      else if (left && Math.ceil(left / per) > room) warn = `⚠ ${what}: bei ${per}/Tag ${Math.ceil(left / per)} Tage, Klausur in ${days} → ${Math.ceil(left / room)}/Tag nötig`;
+      else if (left) pace = `${what}: bei ${per}/Tag fertig am ${dayToGerman(day + Math.ceil(left / per) - 1).slice(0, 6)}`;
     }
     const row = h('li', { class: 'deck-row' }, h('button', {
       type: 'button', class: 'deck' + (empty ? ' done' : ''), disabled: empty,
@@ -222,7 +229,7 @@ function renderOverview() {
     h('div', { class: 'deck-main' },
       h('div', { class: 'deck-title' }, e.title),
       e.sub ? h('div', { class: 'deck-sub' }, e.sub) : null,
-      warn ? h('div', { class: 'deck-warn' }, warn) : null),
+      warn ? h('div', { class: 'deck-warn' }, warn) : pace ? h('div', { class: 'deck-sub' }, pace) : null),
     h('div', { class: 'deck-counts' },
       empty ? h('span', { class: 'muted' }, tomorrow ? `morgen ${tomorrow}` : '✓') : null,
       due ? h('span', { class: 'due' }, `${due} fällig`) : null,
@@ -233,6 +240,7 @@ function renderOverview() {
     return e.deck ? bindDeckMenu(row, ui, e.deck) : row;
   })));
 
+  if (cards.some((c) => c.kind === 'sr')) children.push(forecastBox(cards, ds, day, st));
   if (cfg) children.push(limitFields(cfg, st, fixedCount), modelBox(cfg, st));
 
   const unseeded = cards.filter((c) => c.unseeded);
@@ -258,6 +266,37 @@ function renderOverview() {
   }
 
   overviewView.show(children);
+}
+
+const FORECAST_DAYS = 30;
+const FORECAST_KEY = 'review-vorschau'; // localStorage: aufgeklappt
+
+/** Aufklappbare Vorschau: Balken je Tag, Wiederholungen und neue Karten gestapelt, 🎓 = Klausur; Antippen/Überfahren nennt die Zahlen. */
+function forecastBox(cards, ds, day, st) {
+  const list = forecast(cards, ds, day, FORECAST_DAYS, (d) => d.newPerDay ?? st.newPerDay);
+  const max = Math.max(1, ...list.map((o) => o.due + o.fresh));
+  const wd = (d) => new Date(d * 864e5).toLocaleDateString('de-DE', { weekday: 'short', timeZone: 'UTC' }).replace('.', '');
+  const name = (o) => (o.day === day ? 'heute' : `${wd(o.day)} ${dayToGerman(o.day).slice(0, 6)}`);
+  const text = (o) => `${name(o)}: ${o.due} ${o.due === 1 ? 'Wiederholung' : 'Wiederholungen'}, ${o.fresh} neue` + (o.exams.length ? ` · 🎓 ${o.exams.join(', ')}` : '');
+  const peak = list.reduce((a, o) => (o.due + o.fresh > a.due + a.fresh ? o : a));
+  const rest = `Vollster Tag – ${text(peak)}`;
+  const info = h('div', { class: 'fc-info', 'aria-live': 'polite' }, rest);
+  const say = (o) => { info.textContent = o ? text(o) : rest; };
+  const bars = h('div', { class: 'fc-bars', onpointerleave: () => say(null) }, ...list.map((o, i) => h('button', {
+    type: 'button', class: 'fc-day', 'aria-label': text(o), onpointerenter: () => say(o), onfocus: () => say(o), onclick: () => say(o),
+  },
+  h('span', { class: 'fc-exam' }, o.exams.length ? '🎓' : ''),
+  h('span', { class: 'fc-col' },
+    o.fresh ? h('span', { class: 'fc-new', style: `height: ${(o.fresh / max) * 100}%` }) : null,
+    o.due ? h('span', { class: 'fc-due', style: `height: ${(o.due / max) * 100}%` }) : null),
+  h('span', { class: 'fc-label' }, i % 7 === 0 ? (i ? dayToGerman(o.day).slice(0, 6) : 'heute') : ''))));
+  const box = h('details', { class: 'fc-box', open: localStorage.getItem(FORECAST_KEY) === '1' },
+    h('summary', {}, h('strong', {}, `Vorschau ${FORECAST_DAYS} Tage`)),
+    h('div', { class: 'fc-legend' }, h('span', {}, h('i', { class: 'fc-due' }), 'Wiederholungen'), h('span', {}, h('i', { class: 'fc-new' }), 'neue Karten'), h('span', { class: 'fc-max' }, `höchstens ${max} am Tag`)),
+    bars, info,
+    h('p', { class: 'fc-note' }, 'Jede Karte zählt nur mit ihrem nächsten Termin. Durch neue und schwierige Karten kommen weitere Wiederholungen dazu, offene Fragen sind nicht dabei.'));
+  box.addEventListener('toggle', () => { try { localStorage.setItem(FORECAST_KEY, box.open ? '1' : '0'); } catch { /* egal */ } });
+  return box;
 }
 
 /** Felder „Neue Karten pro Tag“ und „Feste Intervalle pro Tag“ – schreiben in die Frontmatter von Review.md. */
@@ -893,7 +932,7 @@ function renderCard() {
         h('summary', {}, `Deine Antworten (${count})`),
         renderMarkdown(answers.replace(/^::(\d{2}\.\d{2}\.\d{4})::\s*$/gm, '#### $1'), ctx)));
     }
-    after.push(relatedBox(note));
+    after.push(backlinkBox(note), relatedBox(note));
     after.push(ratingRow(card, note));
     if (stepped && !session.revealed) {
       const blocks = makeSteps(backEl);
@@ -908,8 +947,9 @@ function renderCard() {
       }
     } else parts.push(...after);
   }
-  parts.push(actions(card));
-  sessionEl.replaceChildren(...parts.filter(Boolean));
+  // alles außer Kopfzeile und Knöpfen im Rahmen: golden, solange eine #keep-Karte ihre Klausur noch vor sich hat
+  const frame = h('div', { class: 'card-frame' + (card.keep && examAhead(card) ? ' gold' : '') }, ...parts.slice(1).filter(Boolean));
+  sessionEl.replaceChildren(header, frame, actions(card));
   saveState();
   // Bilder der aktuellen und der nächsten Karte schon suchen, bevor die Rückseite aufgedeckt wird
   prefetchImages(card.path);
@@ -1086,6 +1126,15 @@ function relatedBox(note) {
   return box;
 }
 
+/** Backlinks: Notizen, die auf diese Karte verweisen (aufgeklappt unter der Rückseite). Antippen öffnet sie im Nebenfenster. */
+function backlinkBox(note) {
+  const list = backlinks(core, note).filter(({ note: n }) => !isConfig(n.path));
+  if (!list.length) return null;
+  const ds = decks();
+  return h('details', { class: 'answers related backlinks', open: true }, h('summary', {}, `↩ Verlinkt in (${list.length})`),
+    h('div', { class: 'rel-list' }, ...backlinkRows(list, (n) => ds.some((d) => inDeck(n, d)), (n) => openPeek(ui, n, { label: 'Verlinkt hierher' }))));
+}
+
 /** Antwortfeld; mit `expected` (#n/N) zählt ein kleiner Zähler die Stichpunkte (eine Zeile = ein Punkt). */
 function answerBox(note, expected) {
   const ta = h('textarea', { class: 'answer-input', rows: 4, placeholder: expected ? `${expected} Punkte – einer pro Zeile` : 'Was weißt du noch?', 'aria-label': 'Antwort' });
@@ -1164,14 +1213,13 @@ function ratingRow(card, note) {
   const msg = last.length === 3 ? '🎓 Egal wie du bewertest: das letzte Mal vor der Klausur'
     : `🎓 ${names.join(' oder ')}: das letzte Mal vor der Klausur (${dayToGerman(exam.day)})`;
   const chip = (on, text, title, onclick) => h('button', { type: 'button', class: 'chip' + (on ? ' on' : ''), 'aria-pressed': String(on), title, onclick }, text);
-  if (session.keepToggle == null) session.keepToggle = card.keep;
   return h('div', { class: 'exam-box' },
     h('div', { class: 'exam-msg' }, msg),
     h('div', { class: 'exam-chips' },
       chip(session.beforeExam, '🔁 kurz vor der Klausur nochmal', 'Die Karte kommt am Tag vor der Klausur noch einmal, egal wie du bewertest',
         () => { session.beforeExam = !session.beforeExam; renderCard(); }),
-      chip(session.keepToggle, '♾ fürs Leben', 'Tag #keep: läuft nach der Klausur weiter (die übrigen Karten des Stapels pausieren)',
-        () => { session.keepToggle = !session.keepToggle; renderCard(); })),
+      chip(card.keep, '♾ fürs Leben', 'Tag #keep: läuft nach der Klausur weiter (die übrigen Karten des Stapels pausieren)',
+        toggleKeep)),
     buttons);
 }
 
@@ -1240,6 +1288,10 @@ function actions(card) {
     card ? h('button', { type: 'button', class: 'link', onclick: skip }, '↷ Überspringen') : null,
     card && card.kind === 'sr' && !card.isNew ? h('button', { type: 'button', class: 'link', onclick: relearn,
       title: 'Lernstand zurücksetzen – die Karte kommt in der nächsten Sitzung wieder als neue (z. B. nach großer Überarbeitung)' }, '⟲ Neu lernen') : null,
+    card && card.kind === 'sr' && (card.keep || examAhead(card)) ? h('button', { type: 'button', class: 'link keep-btn' + (card.keep ? ' on' : ''), 'aria-pressed': String(!!card.keep), onclick: toggleKeep,
+      title: 'Tag #keep: läuft nach der Klausur weiter (die übrigen Karten des Stapels pausieren). Bis zur Klausur mit goldenem Rand.' }, card.keep ? '♾ Fürs Leben ✓' : '♾ Fürs Leben') : null,
+    card ? h('button', { type: 'button', class: 'link', onclick: needsAttention,
+      title: 'Karte ist schlecht, jetzt keine Zeit: rot markieren. Sie wird übersprungen, bis sie in Study wieder bereit (grün) ist. Der Lernstand bleibt.' }, '🔴 Überarbeiten') : null,
     card ? h('button', { type: 'button', class: 'link', onclick: retire, title: card.kind === 'sr'
       ? 'Review-Status „nicht abfragen“ (wieder änderbar im Study-Editor)'
       : 'Review-Status „nicht abfragen“ – Intervall-Tags bleiben stehen (zurück: Zeile review-state: skip in der Frontmatter löschen)' }, '⊘ Aussortieren') : null,
@@ -1259,7 +1311,6 @@ function advance() {
   session.editingInterval = false;
   session.renaming = false;
   session.beforeExam = false;
-  session.keepToggle = null;
   session.step = 0;
   session.conf = null;
   session.allShownAt = 0;
@@ -1285,7 +1336,6 @@ function write(response, iv, firstDays) {
     fn = (text) => markDone(text, iv || fixedInterval(parseTags(text)) || card.interval, day);
   } else {
     const opts = { ...cardOpts(card, day), beforeExam: !!session.beforeExam, firstDays };
-    const keep = session.keepToggle;
     const before = srState(core.get(card.path)?.text || '');
     const preview = nextState(before, response, day, opts);
     // Anzeige: Erinnerung am Klausurtag bzw. in 30 Tagen, vorher → nachher
@@ -1300,12 +1350,7 @@ function write(response, iv, firstDays) {
     else if (stat.conf === 'guess' && ok) popNote('😮 Mehr gewusst als gedacht!', 'pleasant');
     examLast = preview.examLast;
     if (examLast) session.examDone++;
-    const keepChange = keep != null && keep !== card.keep;
-    fn = (text) => {
-      const out = writeState(text, nextState(srState(text), response, day, { ...opts, dueDates: dueDateCounts(core.list(), day, card.path) }), day);
-      return keepChange ? setKeep(out, keep) : out;
-    };
-    if (keepChange) card.keep = keep;
+    fn = (text) => writeState(text, nextState(srState(text), response, day, { ...opts, dueDates: dueDateCounts(core.list(), day, card.path) }), day);
   }
   stat.title = core.get(card.path)?.title ?? card.path;
   const entry = { path: card.path, index: session.index, rated: true, examLast, stat };
@@ -1400,6 +1445,43 @@ function retire() {
   advance();
 }
 
+/** Karte ist schlecht, soll aber später überarbeitet werden: Status attention (rot), Lernstand bleibt; rückgängig machbar. */
+function needsAttention() {
+  const card = current();
+  if (!card || busy) return;
+  const entry = { path: card.path, index: session.index, rated: false, revealed: session.revealed };
+  session.history.push(entry);
+  // Kopien aus „Nochmal“ weiter hinten nicht mehr zeigen
+  session.queue = session.queue.filter((c, i) => i <= session.index || c.path !== card.path);
+  queueWrite(entry, (text) => setReviewState(text, 'attention'), core.get(card.path)?.title ?? card.path);
+  ui.toast('🔴 Markiert – übersprungen, bis sie wieder grün ist');
+  advance();
+}
+
+/** Liegt für einen Stapel der Karte noch eine Klausur vor uns (auch heute)? */
+const examAhead = (card) => card.decks.some((i) => decks()[i]?.exam != null && decks()[i].exam >= today());
+
+/** ♾ #keep gleich umschalten (nicht erst mit der Bewertung); die Karte bleibt stehen und bekommt den goldenen Rand. */
+function toggleKeep() {
+  const card = current();
+  if (!card || busy || card.kind !== 'sr') return;
+  const on = !card.keep;
+  const entry = { path: card.path, index: session.index, rated: false, revealed: session.revealed };
+  session.history.push(entry);
+  setCardKeep(card.path, on);
+  queueWrite(entry, (text) => setKeep(text, on), core.get(card.path)?.title ?? card.path);
+  ui.toast(on ? '♾ Fürs Leben – läuft nach der Klausur weiter' : 'Nicht mehr fürs Leben – pausiert nach der Klausur');
+  if (!session.answering) { renderCard(); return; }
+  // Antwortfeld offen: nicht neu zeichnen, sonst ginge der getippte Text verloren
+  sessionEl.querySelector('.card-frame')?.classList.toggle('gold', on && examAhead(card));
+  const b = sessionEl.querySelector('.keep-btn');
+  if (b) { b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); b.textContent = on ? '♾ Fürs Leben ✓' : '♾ Fürs Leben'; }
+}
+
+function setCardKeep(path, on) {
+  for (const c of session.queue) if (c.path === path) c.keep = on;
+}
+
 async function undo() {
   const last = session.history.at(-1);
   if (!last || busy) return;
@@ -1423,7 +1505,8 @@ async function undo() {
       if (last.examLast) session.examDone--;
       unqueue(last);
       session.index = last.index;
-      session.revealed = last.rated;
+      if (core.get(last.path)) setCardKeep(last.path, isKeep(core.get(last.path).tags));
+      session.revealed = last.revealed ?? last.rated;
       session.answering = session.editingInterval = session.renaming = false;
       renderCard();
       return;
@@ -1445,6 +1528,7 @@ async function undo() {
       session.editingInterval = false;
       session.renaming = false;
       const card = current();
+      setCardKeep(last.path, isKeep(parseTags(last.before)));
       if (card && card.kind === 'fixed') refreshFixed(card, last.before);
       renderCard();
     }

@@ -5,6 +5,7 @@
 import { parseTags } from '../core.js';
 import { h } from './dom.js';
 import { createEditor } from './editor.js';
+import { relinkNotes } from './rename.js';
 import { splitNote, normBody, setContent, setTagLine, tagLineTags, titleProblem, contextOf } from './studydoc.js';
 
 const wide = matchMedia('(min-width: 900px)');
@@ -132,7 +133,9 @@ export function openPeek(ui, note, opts = {}) {
       } else if (text !== current) {
         await core.update(note.path, text);
       }
-      ui.toast(renamed ? `Gespeichert ✓ – umbenannt in „${next}?“` : 'Gespeichert ✓');
+      const links = renamed ? await relinkNotes(core, path, note.title, next) : null;
+      ui.toast(!renamed ? 'Gespeichert ✓' : `Gespeichert ✓ – umbenannt in „${next}?“` + (links.relinked ? `, ${links.relinked} ${links.relinked === 1 ? 'Notiz' : 'Notizen'} mit Links angepasst` : '')
+        + (links.failed.length ? ` (${links.failed.length} nicht: ${links.failed[0]})` : ''), renamed ? 4000 : undefined);
       // offen lassen, mit dem gespeicherten Stand (z. B. um weiter Inhalte rüberzuholen)
       const saved = core.get(path);
       teardown();

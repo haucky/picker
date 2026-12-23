@@ -8,7 +8,7 @@ import { h, stableView } from './dom.js';
 import { todoItems, dayOfNote, PRIO_IMPORTANT, PRIO_LABEL } from './studydoc.js';
 import {
   parseDecks, inDeck, isConfig, dayToGerman, today, fixedInterval, reviewedDay, addInterval, formatFixed,
-  appendAnswer, setReviewed, reviewState,
+  appendAnswer, setReviewed, reviewState, isParked,
 } from './srs.js';
 import { entryParts } from './streamsdoc.js';
 import { renderMarkdown } from './markdown.js';
@@ -64,7 +64,7 @@ function pinnedNotes(day) {
   for (const n of core.list()) {
     if (!n.tagsLower.some((t) => t === PIN || t.startsWith(PIN + '/'))) continue;
     const recent = n.tagsLower.includes(PIN_RECENT);
-    const iv = reviewState(n.text) === 'skip' ? null : fixedInterval(n.tags); // aussortiert: kein Review mehr
+    const iv = isParked(reviewState(n.text)) ? null : fixedInterval(n.tags); // aussortiert oder rot: kein Review
     let fixed = null;
     if (iv) {
       const last = reviewedDay(n.tags);

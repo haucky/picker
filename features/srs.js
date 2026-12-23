@@ -123,7 +123,8 @@ export function resetLearning(text, day = today()) {
  * opts: { retention (Ziel-Erinnerung, 0.95), exam: { day, retention } (Klausur dieses Stapels, noch nicht vorbei),
  *   beforeExam (trotzdem kurz vor der Klausur nochmal), dueDates (Lastausgleich) }.
  * Klausur: Liegt die nächste Wiederholung hinter der Klausur und wüsste man die Karte am Klausurtag nicht mehr
- * mit exam.retention (oder beforeExam), kommt sie am Tag vor der Klausur noch einmal.
+ * mit exam.retention, kommt sie in den letzten EXAM_SPREAD Tagen davor noch einmal: am Tag mit den wenigsten Karten, an dem
+ * sie danach (mit „Gut“) sicher genug sitzt. Mit beforeExam immer am Tag vor der Klausur.
  * Gibt { due, last, stability, difficulty, reps, lapses, examLast (vor der Klausur nicht mehr), examRecall } zurück.
  */
 /** Erste Abstände zur Auswahl bei „Leicht“ auf einer neuen Karte (lang drücken / Rechtsklick). */
@@ -137,6 +138,18 @@ export function stabilityFor(days, retention) {
     if (retrievability(days, mid) < retention) lo = mid; else hi = mid;
   }
   return hi;
+}
+
+export const EXAM_SPREAD = 5;
+
+/** Tage bis zur letzten Wiederholung vor der Klausur (in `toExam` Tagen), bei gleich vielen Karten der spätere Tag. */
+function lastBeforeExam(mem, toExam, retention, dueDates) {
+  let best = Math.max(1, toExam - 1);
+  for (let ivl = best - 1; ivl >= Math.max(1, toExam - EXAM_SPREAD); ivl--) {
+    if (retrievability(toExam - ivl, step(mem, ivl, GRADE.good).stability) < retention) break; // noch früher erst recht nicht
+    if ((dueDates?.[ivl] || 0) < (dueDates?.[best] || 0)) best = ivl;
+  }
+  return best;
 }
 
 export function nextState(st, response, day, opts = {}) {
@@ -154,7 +167,8 @@ export function nextState(st, response, day, opts = {}) {
     const toExam = exam.day - day;
     if (ivl >= toExam) {
       const r = retrievability(toExam, mem.stability);
-      if (opts.beforeExam || r < exam.retention) ivl = Math.max(1, toExam - 1); // so spät wie möglich: Tag davor
+      if (opts.beforeExam) ivl = Math.max(1, toExam - 1); // ausdrücklich gewünscht: Tag davor
+      else if (r < exam.retention) ivl = lastBeforeExam(mem, toExam, exam.retention, opts.dueDates);
       else examLast = true;
       if (!examLast) { if (opts.dueDates) opts.dueDates[ivl] = (opts.dueDates[ivl] || 0) + 1; } else ivl = balance(ivl, opts.dueDates);
     } else ivl = balance(ivl, opts.dueDates, Math.max(1, toExam - 1));
@@ -211,6 +225,32 @@ export function dueDateCounts(notes, day, exceptPath) {
     const k = st.due - day;
     out[k] = (out[k] || 0) + 1;
   }
+  return out;
+}
+
+/**
+ * Vorschau ab `day` für `days` Tage: [{ day, due (Wiederholungen, je Karte nur der nächste Termin; Überfälliges heute),
+ * fresh (neue Karten nach Tageslimit), exams: [Stapel] }]. `perDay(deck)` = neue Karten pro Tag.
+ */
+export function forecast(cards, decks, day, days, perDay) {
+  const out = Array.from({ length: days }, (_, i) => ({ day: day + i, due: 0, fresh: 0, exams: decks.filter((d) => d.exam === day + i).map((d) => d.name) }));
+  const over = (c, d) => !c.keep && c.decks.every((i) => decks[i].exam != null && decks[i].exam < d); // dann pausiert
+  const left = decks.map(() => 0);
+  for (const c of cards) {
+    if (c.kind !== 'sr' || c.paused) continue;
+    if (c.isNew) { left[c.decks[0]]++; continue; }
+    const at = Math.max(c.due, day);
+    if (at < day + days && !over(c, at)) out[at - day].due++;
+  }
+  decks.forEach((d, i) => {
+    const started = cards.filter((c) => c.kind === 'sr' && c.startedToday && c.decks[0] === i).length;
+    for (const o of out) {
+      if (d.exam != null && o.day >= d.exam) break;
+      const n = Math.min(left[i], Math.max(0, perDay(d) - (o.day === day ? started : 0)));
+      o.fresh += n;
+      left[i] -= n;
+    }
+  });
   return out;
 }
 
@@ -570,9 +610,12 @@ export function inDeck(note, deck) {
 
 /* ---------- Review-Status ---------- */
 
-// Pro Frage: open (unbearbeitet, Standard), ready (wird abgefragt), skip (nicht abfragen, z. B. Orga-Fragen).
+// Pro Frage: open (unbearbeitet, Standard), ready (wird abgefragt), skip (nicht abfragen, z. B. Orga-Fragen),
+// attention (rot: die Karte ist schlecht und muss überarbeitet werden – bis dahin nicht abfragen, Lernstand bleibt).
 export const STATE_FIELD = 'review-state';
-export const STATES = ['open', 'ready', 'skip'];
+export const STATES = ['open', 'ready', 'skip', 'attention'];
+/** Kommt eine Karte mit diesem Status in keinem Review vor (auch nicht mit festem Intervall)? */
+export const isParked = (state) => state === 'skip' || state === 'attention';
 
 /** Status ohne Feld: Notizen mit SR-Stand wurden schon wiederholt und gelten als ready, sonst open. */
 const implicitState = (text) => (srState(text) ? 'ready' : 'open');
@@ -589,11 +632,12 @@ export function setReviewState(text, state) {
   return reviewState(without) === state ? without : setFrontmatterFields(text, { [STATE_FIELD]: state });
 }
 
-export const nextReviewState = (state) => STATES[(STATES.indexOf(state) + 1) % STATES.length];
+/** Antippen des Punkts: offen → bereit → nicht abfragen → offen; rot → bereit (überarbeitet). */
+export const nextReviewState = (state) => ({ open: 'ready', ready: 'skip', skip: 'open', attention: 'ready' }[state]);
 
-/** { open, ready, skip } über Notizen. */
+/** { open, ready, skip, attention } über Notizen. */
 export function countStates(notes) {
-  const out = { open: 0, ready: 0, skip: 0 };
+  const out = { open: 0, ready: 0, skip: 0, attention: 0 };
   for (const n of notes) out[reviewState(n.text)]++;
   return out;
 }
@@ -605,7 +649,7 @@ export const isConfig = (path) => path.toLowerCase() === CONFIG_PATH.toLowerCase
 /**
  * Alle Karten am Tag `day`. Feste Intervalle haben Vorrang: eine Notiz mit #review/<intervall>
  * ist nie zusätzlich eine SR-Karte. Aus den Stapeln zählen nur Notizen mit Review-Status ready;
- * Notizen mit Status skip (aussortiert) kommen gar nicht vor – auch nicht mit festem Intervall.
+ * Notizen mit Status skip (aussortiert) oder attention (überarbeiten) kommen gar nicht vor – auch nicht mit festem Intervall.
  * Karte: { path, kind: 'sr'|'fixed', decks: [Index], isNew, due, overdue, interval, unseeded,
  *   startedToday (sr: heute zum ersten Mal bewertet), doneToday (fest: heute erledigt), keep (#keep),
  *   paused (Klausur vorbei, nicht #keep), recall (sr: Erinnerung heute 0–1, null bei neuen) }
@@ -616,7 +660,7 @@ export function buildCards(notes, decks, day) {
     if (isConfig(n.path)) continue;
     const iv = fixedInterval(n.tags);
     if (iv) {
-      if (reviewState(n.text) === 'skip') continue;
+      if (isParked(reviewState(n.text))) continue;
       const last = reviewedDay(n.tags);
       const due = last == null ? day : addInterval(last, iv);
       cards.push({ path: n.path, kind: 'fixed', decks: [], interval: iv, isNew: false,

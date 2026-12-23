@@ -399,7 +399,6 @@ export function createVLCheck(ui, opts) {
       return q ? pageLink({ parts: q.parts, seite: +seite, wort: q.worte[seite - 1] }) : all;
     });
     const weg = () => {
-      if (!confirm('Rückmeldung von Claude zu dieser VL löschen? Die Vorschläge bleiben.')) return;
       memo.notizWeg = text;
       saveMemo();
       paintNote();
