@@ -1706,3 +1706,30 @@ body.vlc-fragen.slides-open .study-edit .md-editor { padding-left: 58px; } /* ne
 .slides-pick { position: absolute; z-index: 3; display: flex; gap: 6px; padding: 5px; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 4px 16px rgba(0, 0, 0, .3); }
 .slides-pick[hidden] { display: none; }
 .slides-pick .btn.small { min-height: 32px; padding: 0 10px; font-size: .82rem; white-space: nowrap; }
+
+/* ---------- 🎁 Belohnung nach dem Review: Meditation (#meditation) ---------- */
+.reward { margin: 18px auto 6px; padding: 14px 16px; max-width: 420px; border: 1px solid var(--line); border-radius: 16px; text-align: center; }
+.reward-head { font-size: .8rem; font-weight: 700; letter-spacing: .03em; color: var(--muted); }
+.reward-q { display: block; width: 100%; margin: 6px 0 10px; background: none; border: 0; font-size: 1.05rem; font-weight: 600; color: var(--text); line-height: 1.35; }
+.reward-row { display: flex; gap: 14px; align-items: center; justify-content: center; }
+.meditation { position: fixed; inset: 0; z-index: 200; background: #000; color: #b0b0b0; display: flex; overflow-y: auto;
+  padding: calc(env(safe-area-inset-top) + 24px) 22px calc(env(safe-area-inset-bottom) + 24px); animation: med-in 1.2s ease-out; }
+@keyframes med-in { from { opacity: 0; } }
+.med-stage { margin: auto; width: 100%; max-width: 560px; display: flex; flex-direction: column; align-items: center; gap: 22px; }
+.med-text { transition: opacity 4s ease; width: 100%; }
+.med-text.faded { opacity: 0; transition-duration: 6s; }
+.med-q { text-align: center; font-size: 1.25rem; font-weight: 600; color: #c8c8c8; margin: 0 0 12px; line-height: 1.35; }
+.med-text .md { color: #9a9a9a; font-size: 1.02rem; line-height: 1.6; }
+.med-text .md strong, .med-text .md b { color: #c8c8c8; }
+.med-ring { position: relative; width: 132px; height: 132px; flex: none; }
+.med-ring svg { position: absolute; inset: 0; width: 100%; height: 100%; transform: rotate(-90deg); }
+.med-track { fill: none; stroke: #161616; stroke-width: 1.6; }
+.med-arc { fill: none; stroke: #8a8a8a; stroke-width: 1.6; stroke-linecap: round; }
+.med-info { position: absolute; inset: 0; display: grid; place-items: center; font: 600 .95rem system-ui, sans-serif; color: #5a5a5a; font-variant-numeric: tabular-nums; }
+.med-info[data-rounds]:not([data-rounds=""])::after { content: attr(data-rounds); position: absolute; bottom: 34px; font-size: .68rem; font-weight: 500; color: #444; }
+.med-end { background: none; border: 0; color: #444; font-size: .85rem; padding: 8px 14px; }
+.med-sum { color: #707070; margin: 0; }
+.med-answer { width: 100%; background: #000; color: #b0b0b0; border: 1px solid #262626; border-radius: 12px; padding: 10px 12px; font: inherit; resize: vertical; outline: none; }
+.med-btns { display: flex; gap: 18px; align-items: center; justify-content: center; width: 100%; }
+.med-btns .btn { width: auto; padding: 0 28px; background: #000; border-color: #444; color: #c8c8c8; }
+.med-btns .link { color: #606060; }

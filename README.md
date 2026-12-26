@@ -219,6 +219,16 @@ Notizen ohne diese Felder sind „neu“. Karten mit altem Stand des Obsidian-Pl
 - **Erledigt mit Auswahl:** Unter „✅ Erledigt – wieder:“ stehen täglich, wöchentlich, 1/2/3 Monate und jährlich (jeweils mit dem nächsten Datum); das bisherige Intervall ist hervorgehoben (ist es ein anderes, z. B. 2 Wochen, steht es zusätzlich vorne). Antippen setzt `#reviewed/…` auf heute und den `#review/…`-Tag auf das gewählte Intervall (für 1 Tag/Woche/Monat/Jahr als `daily`/`weekly`/`monthly`/`yearly`, sonst z. B. `3m`).
 - **Intervall ändern, ohne zu erledigen:** Auf der Karte das Intervall (📅 monatlich ✎) antippen: Chips für 1 T, 1/2 W, 1/2/3/6 M, 1/2 J oder frei „alle N Tage/Wochen/Monate/Jahre“. Ersetzt sofort den `#review/…`-Tag; beides ist rückgängig machbar. Im Editor kann man den Tag natürlich auch direkt ändern.
 
+**Reihenfolge einer Sitzung (Einstimmen → Lernen → Ausklingen):** zuerst Karten mit `#review/first` (z. B. „Wofür bist du heute dankbar?“ oder Lernstrategie-Karten), dann fällige Lernkarten (am längsten überfällige oben), dann neue Karten, ganz am Schluss die festen Intervalle. `#review/first` ändert nur die Reihenfolge: allein gilt es als täglich, mit zusätzlichem `#review/weekly` o. ä. gilt dieses Intervall; es geht auch bei normalen Stapelkarten. `#review/first`-Karten zählen nicht zum Tageslimit der festen Intervalle. „Nochmal“-Wiederholungen, „+5 weitere“ und beim Aufteilen entstandene Karten werden vor die noch offenen festen Intervalle einsortiert.
+
+**🎁 Belohnung:** Ist eine Sitzung geschafft (beide Ringe voll), steht unter der Bilanz eine Meditation – eine Notiz mit `#meditation` (irgendwo im Vault, kein Stapel nötig). Zuerst kommen nie gemachte, dann die am längsten nicht gemachten; „↻ andere“ nimmt die nächste. Höchstens einmal am Tag: Hat eine `#meditation`-Notiz schon `#reviewed/` von heute, gibt es keine mehr (gilt über Sync auf allen Geräten). Die erste Zeile der Antwort setzt den Timer: `- Dauer: 120 s` (auch `2 min`; ohne Zeile 120 s), sie wird nicht angezeigt.
+```
+Was lehrt dich der ästhetische Blick? #meditation
+- Dauer: 120 s
+- Wenn du einen Schritt zurücktrittst …
+```
+Die Meditation ist schwarz und ruhig: ein leiser Gong zum Anfang, ein dünner Ring zeigt die Runde, am Ende jeder Runde ein Gong, dann läuft die Zeit von vorn – endlos. Nach dem ersten Gong verblasst der Text (antippen zeigt ihn 8 s), der Bildschirm bleibt wach. **Beenden** zeigt „3 Runden · 6 Min“ und ein Feld „Was hast du bemerkt?“; **Fertig** setzt `#reviewed/` auf heute und hängt die Antwort (falls vorhanden) wie gewohnt als `::TT.MM.JJJJ::` an, **Verwerfen** speichert nichts (dann gibt es heute noch eine).
+
 **Tageslimits:** Fällige Karten kommen immer alle dran. **Neue Karten** nur bis zum Limit pro Tag (Standard 5), **feste Intervalle** höchstens 5 am Tag (die am längsten überfälligen zuerst; der Rest wartet bis morgen). Beides steht als Feld unten in der Review-Übersicht und landet in der Frontmatter von `Review.md`; pro Stapel überschreibt `- new: 10` das Limit, und der Name des Eintrags „Feste Intervalle“ lässt sich ändern:
 
 ```markdown

@@ -189,6 +189,8 @@
   <div class="tbl"><table>
     <tr><th>Tag</th><th>Wirkung</th></tr>
     <tr><td><code>#date/2026/10/14</code></td><td class="wrap-ok">Datum der VL bzw. des Diary-Eintrags. Fach-Tag + Datum = eine VL.</td></tr>
+    <tr><td><code>#review/first</code></td><td class="wrap-ok">Kommt am Anfang jeder Sitzung (allein: täglich). Feste Intervalle kommen sonst ganz am Schluss.</td></tr>
+    <tr><td><code>#meditation</code></td><td class="wrap-ok">🎁 Belohnung nach dem Review (einmal am Tag). Erste Zeile <code>- Dauer: 120 s</code> = Timer mit Gong.</td></tr>
     <tr><td><code>#review/weekly</code></td><td class="wrap-ok">Festes Intervall: <code>daily</code>, <code>weekly</code>, <code>monthly</code>, <code>yearly</code> oder frei <code>3d</code>, <code>2w</code>, <code>3m</code>, <code>2y</code>.</td></tr>
     <tr><td><code>#reviewed/2026/12/15</code></td><td class="wrap-ok">Wann eine Karte mit festem Intervall zuletzt erledigt wurde.</td></tr>
     <tr><td><code>#pinned</code></td><td class="wrap-ok">Auf Home angepinnt. Varianten: <code>#pinned/recent-answer</code> (neueste Antwort zeigen), <code>#pinned/always</code> (mit festem Intervall: auch an nicht fälligen Tagen zeigen).</td></tr>
@@ -378,6 +380,8 @@
     <li>Über jeder Karte steht der <b>Stapel</b>, aus dem sie kommt; darunter 🧠 wie sicher du sie jetzt weißt.</li>
     <li><b>Zwei Ringe oben rechts:</b> außen (blau) die Wiederholungen, innen (grün) die neuen Karten. <b>🧠 +X</b> daneben = Tage Gedächtnis, die du in dieser Sitzung dazugewonnen hast; nach jeder Bewertung blinkt kurz „+X Tage gesichert“, beim Überschreiten von 3 Monaten, 1 Jahr, 2 Jahren ein Meilenstein. Bei den letzten 3 Karten: 🏁 Endspurt.</li>
     <li><b>👁 Ruhe-Modus</b> (oben neben ✦, an/aus): keine Farben, echtes Schwarz – auf dem OLED-Handy sind die schwarzen Pixel aus. Emojis und Bilder werden grau, Unterschiede zeigt die Form (Nochmal gestrichelt, Gut heller umrandet, Ringe dick/dünn, Markierungen unterstrichen). Gilt nur während einer Review-Sitzung, alles andere funktioniert wie gewohnt. Die App merkt sich die Einstellung.</li>
+    <li><b>Reihenfolge:</b> erst <code>#review/first</code> (einstimmen), dann fällige und neue Lernkarten, zum Ausklingen die festen Intervalle.</li>
+    <li><b>🎁 Belohnung:</b> unter der Bilanz eine Meditation aus deinen <code>#meditation</code>-Notizen, höchstens einmal am Tag. Gong zum Anfang, dann nach jeder Runde (Zeile <code>- Dauer: 120 s</code>), endlos; der Text verblasst nach dem ersten Gong (antippen zeigt ihn). Beenden → „Was hast du bemerkt?“ → Fertig setzt <code>#reviewed/</code> auf heute und hängt die Antwort an.</li>
     <li><b>Geschafft:</b> sind beide Ringe voll, fliegt der Ring in die Mitte, Konfetti, dann die Bilanz: Karten, neu, % gewusst, Tage gesichert, 🎯/🤔-Trefferquote der neuen Karten und <b>„Das konntest du heute nicht“</b> (antippen öffnet die Karte). Wer vorher aufhört, bekommt keine Bilanz. Die Trefferquote wird nirgends gespeichert.</li>
     <li><b>✍️ Antwort notieren</b> hängt eine datierte eigene Antwort an. <b>✎</b> neben der Frage benennt um (Lernstand und Links bleiben).</li>
     <li>Links auf der Rückseite öffnen sich im Nebenfenster; <b>↩ Verlinkt in</b> zeigt unter der Antwort, welche Notizen auf die Karte verweisen; <b>Verwandte Fragen</b> stehen eingeklappt darunter.</li>

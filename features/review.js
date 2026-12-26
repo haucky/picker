@@ -23,6 +23,7 @@ import { openPeek, closePeek } from './peek.js';
 import { checkTitle, affectedNotes, renameNote } from './rename.js';
 import { createSteps, withTimeout } from './backup.js';
 import { applyTheme } from './theme.js';
+import { meditationQueue, openMeditation } from './meditation.js';
 
 const RESPONSE_LABEL = { again: 'Nochmal', hard: 'Schwer', good: 'Gut', easy: 'Leicht' };
 const MORE = 5; // „+5 weitere“
@@ -110,14 +111,15 @@ function plan(key, cards, ds = decks()) {
   const more = extras();
   const left = ds.map((d, i) => Math.max(0, (d.newPerDay ?? st.newPerDay) + (more[extraKey(i, ds)] || 0)
     - cards.filter((c) => c.kind === 'sr' && c.startedToday && c.decks.includes(i)).length));
-  let fixedLeft = Math.max(0, st.fixedPerDay + (more[FIXED] || 0) - cards.filter((c) => c.kind === 'fixed' && c.doneToday).length);
+  let fixedLeft = Math.max(0, st.fixedPerDay + (more[FIXED] || 0) - cards.filter((c) => c.kind === 'fixed' && !c.first && c.doneToday).length);
   let bonus = key === ALL ? more[ALL] || 0 : 0; // „+5“ bei „Alle“: für alles, was über den Limits liegt
   const queue = [];
   let waiting = 0;
   for (const c of queueOf(cardsFor(key, cards).filter((c) => !c.paused), ds)) {
     if (c.kind === 'sr' && !c.isNew) { queue.push(c); continue; }
     let ok;
-    if (c.kind === 'fixed') { ok = fixedLeft > 0; if (ok) fixedLeft--; } else {
+    if (c.kind === 'fixed' && c.first) ok = true; // #review/first zählt nicht zum Tageslimit
+    else if (c.kind === 'fixed') { ok = fixedLeft > 0; if (ok) fixedLeft--; } else {
       ok = (key === ALL ? c.decks : [key]).some((i) => left[i] > 0);
       if (ok) for (const i of c.decks) left[i] = Math.max(0, left[i] - 1);
     }
@@ -136,8 +138,8 @@ function cardsFor(key, cards) {
 const isDue = (c) => !c.isNew && c.overdue >= 0;
 
 /**
- * Fällige zuerst (am längsten überfällig oben), danach neue Karten: älteste Notiz (VL) zuerst,
- * innerhalb eines Datums in der Reihenfolge aus dem Study-Editor (study-order).
+ * Bogen einer Sitzung: #review/first (einstimmen) → fällige Lernkarten (am längsten überfällig oben) → neue Karten
+ * (älteste Notiz/VL zuerst, innerhalb eines Datums wie im Study-Editor) → feste Intervalle zum Ausklingen.
  */
 function queueOf(cards, ds = []) {
   const time = (c) => { const n = core.get(c.path); return n ? n.date ?? n.mtime : 0; };
@@ -153,8 +155,19 @@ function queueOf(cards, ds = []) {
       || (a.k === 'random' ? a.x - b.x : (a.k === 'date-desc' ? b.t - a.t : a.t - b.t) || (a.o - b.o || 0))
       || a.c.path.localeCompare(b.c.path, 'de'))
     .map((x) => x.c);
-  return [...due, ...fresh];
+  const all = [...due, ...fresh];
+  const firsts = all.filter((c) => c.first);
+  const rest = all.filter((c) => !c.first);
+  return [...firsts, ...rest.filter((c) => c.kind !== 'fixed'), ...rest.filter((c) => c.kind === 'fixed')];
 }
+
+/** Karten nachträglich in die Sitzung: vor die noch offenen festen Intervalle, damit die am Schluss bleiben. */
+function enqueue(...cards) {
+  let k = session.queue.length;
+  while (k > session.index + 1 && isTail(session.queue[k - 1])) k--;
+  session.queue.splice(k, 0, ...cards);
+}
+const isTail = (c) => c.kind === 'fixed' && !c.first && !c.practice;
 
 /** Gleichmäßig verteilte Zahl aus einem Text (FNV-1a) – feste „Zufalls“-Reihenfolge pro Tag. */
 function mix(str) {
@@ -533,7 +546,7 @@ async function more() {
   const have = new Set(session.queue.map((c) => c.path));
   const add = plan(session.key, buildCards(core.list(), decks(), today())).queue.filter((c) => !have.has(c.path));
   if (!add.length) { ui.toast('Keine weiteren Karten'); renderCard(); return; }
-  session.queue.push(...add);
+  enqueue(...add);
   renderCard();
 }
 
@@ -787,10 +800,32 @@ function summaryEl(waiting) {
     session.examDone ? h('p', { class: 'hint exam-done' }, `🎓 ${session.examDone} Karte${session.examDone === 1 ? '' : 'n'} bis zur Klausur abgeschlossen`) : null,
     missed.length ? h('div', { class: 'sum-missed' }, h('h3', {}, 'Das konntest du heute nicht'),
       h('ul', {}, ...missed.map((e) => h('li', {}, h('button', { type: 'button', class: 'link', onclick: () => ui.openNote(e.path) }, e.stat.title + '?'))))) : null,
+    rewardEl(),
     waiting ? h('p', { class: 'hint' }, `${waiting} neue warten noch.`) : null,
     waiting ? h('button', { type: 'button', class: 'btn', onclick: more }, `+${MORE} weitere lernen`) : null,
     h('button', { type: 'button', class: waiting ? 'link' : 'btn', onclick: leave }, 'Zurück zur Übersicht'));
   return { el: h('div', { class: 'review-summary' }, ring, body), ring, counters: tiles };
+}
+
+/** 🎁 Belohnung unter der Bilanz: eine #meditation-Karte (höchstens einmal am Tag), „↻ andere“ nimmt die nächste. */
+function rewardEl() {
+  const list = meditationQueue(core.list(), today());
+  if (!list.length) return null;
+  let i = 0;
+  const box = h('div', { class: 'reward' });
+  const draw = () => {
+    const n = list[i % list.length];
+    box.replaceChildren(
+      h('div', { class: 'reward-head' }, '🎁 Deine Belohnung'),
+      h('button', { type: 'button', class: 'reward-q', onclick: () => start(n) }, n.title + '?'),
+      h('div', { class: 'reward-row' },
+        h('button', { type: 'button', class: 'btn small', onclick: () => start(n) }, '▶ Beginnen'),
+        list.length > 1 ? h('button', { type: 'button', class: 'link', onclick: () => { i++; draw(); } }, '↻ andere') : null));
+  };
+  const start = (n) => openMeditation(core.get(n.path) || n, { core, ctx: mdContext(n.path), toast: ui.toast,
+    onDone: (saved) => { if (saved) box.replaceChildren(h('div', { class: 'reward-head' }, '🎁 Belohnung genossen ✓')); } });
+  draw();
+  return box;
 }
 
 const reducedMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -1072,7 +1107,7 @@ async function splitInEditor(card, items, note) {
         session.queue.splice(i, 1);
         if (i < session.index) session.index--;
       }
-      session.queue.push(...buildCards(created.map((p) => core.get(p)).filter(Boolean), decks(), today()));
+      enqueue(...buildCards(created.map((p) => core.get(p)).filter(Boolean), decks(), today()));
       session.revealed = false;
       session.answering = false;
       session.renaming = false;
@@ -1373,7 +1408,7 @@ function again() {
   if (!entry) return;
   if (card.practice) session.history.push(entry);
   entry.requeued = copy;
-  session.queue.push(copy);
+  enqueue(copy);
   advance();
 }
 
@@ -1596,7 +1631,7 @@ export default {
     // Tastatur (Laptop): Leertaste = zeigen, N = Nochmal, 1/2/3 = Schwer/Gut/Leicht, Enter = Erledigt (bisheriges Intervall),
     // 1–7 = Erledigt mit Intervall aus der Auswahl, u = rückgängig
     document.addEventListener('keydown', (e) => {
-      if (!session || root.hidden || sessionEl.hidden || e.ctrlKey || e.metaKey || e.altKey || sheetOpen()) return;
+      if (!session || root.hidden || sessionEl.hidden || e.ctrlKey || e.metaKey || e.altKey || sheetOpen() || document.documentElement.classList.contains('meditating')) return;
       if (/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName) || document.activeElement?.isContentEditable) return; // z. B. im Nebenfenster
       if (document.querySelector('aside.peek') || document.body.classList.contains('collection-open')) return; // Nebenfenster oder Fragen-Editor offen
       if (!document.getElementById('view-editor').hidden) return;

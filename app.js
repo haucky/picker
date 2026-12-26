@@ -273,7 +273,7 @@ async function init() {
     const a = document.activeElement;
     if (a && (/^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) || a.isContentEditable || a.closest?.('.fwin, .finder, .taskbar'))) return;
     if (el.app.hidden || !el.viewEditor.hidden || document.body.classList.contains('study-editing') ||
-      document.body.classList.contains('collection-open') || document.querySelector('aside.peek, .qmenu, .ai-sheet, .ai-dialog')) return;
+      document.body.classList.contains('collection-open') || document.querySelector('aside.peek, .qmenu, .ai-sheet, .ai-dialog, .meditation')) return;
     e.preventDefault();
     const ids = FEATURES.map((f) => f.id);
     const i = Math.max(0, ids.indexOf(activeTab));

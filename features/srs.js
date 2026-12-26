@@ -654,16 +654,21 @@ export const isConfig = (path) => path.toLowerCase() === CONFIG_PATH.toLowerCase
  *   startedToday (sr: heute zum ersten Mal bewertet), doneToday (fest: heute erledigt), keep (#keep),
  *   paused (Klausur vorbei, nicht #keep), recall (sr: Erinnerung heute 0–1, null bei neuen) }
  */
+/** #review/first: Karte kommt am Anfang der Sitzung (z. B. „Wofür bist du heute dankbar?“). */
+export const isFirst = (tags) => tags.some((t) => t.toLowerCase() === REVIEW_PREFIX + 'first');
+
 export function buildCards(notes, decks, day) {
   const cards = [];
   for (const n of notes) {
     if (isConfig(n.path)) continue;
-    const iv = fixedInterval(n.tags);
+    const first = isFirst(n.tags);
+    // nur #review/first ohne eigenes Intervall: täglich
+    const iv = fixedInterval(n.tags) || (first ? { n: 1, unit: 'd' } : null);
     if (iv) {
       if (isParked(reviewState(n.text))) continue;
       const last = reviewedDay(n.tags);
       const due = last == null ? day : addInterval(last, iv);
-      cards.push({ path: n.path, kind: 'fixed', decks: [], interval: iv, isNew: false,
+      cards.push({ path: n.path, kind: 'fixed', decks: [], interval: iv, isNew: false, first,
         unseeded: last == null, due, overdue: day - due, doneToday: last === day });
       continue;
     }
@@ -675,7 +680,7 @@ export function buildCards(notes, decks, day) {
     const keep = isKeep(n.tags);
     // Klausur aller Stapel der Karte vorbei und nicht fürs Leben: pausiert
     const paused = !keep && idx.every((i) => decks[i].exam != null && decks[i].exam < day);
-    cards.push({ path: n.path, kind: 'sr', decks: idx, isNew: !st, due: st ? st.due : null,
+    cards.push({ path: n.path, kind: 'sr', decks: idx, isNew: !st, first, due: st ? st.due : null,
       overdue: st ? day - st.due : 0, unseeded: false, keep, paused, recall: recall(st, day),
       startedToday: !!st && isoToDay(parseFrontmatter(n.text)[START_FIELD]) === day });
   }
