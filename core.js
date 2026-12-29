@@ -3,6 +3,7 @@
 
 const HIDDEN_DIRS = new Set(['.obsidian', '.trash', '.git', '.picker']);
 const SLIDES_DIR = 'ILIAS'; // Folien (oberste Ebene, siehe slidefiles.js): keine Notizen, beim Abgleich überspringen
+const KI_DIR = 'Picker/KI'; // Vorschläge von Claude (vlcheck.js): sichtbar, damit sie synchronisieren, aber keine Anhänge
 const READ_CONCURRENCY = 16;
 const CHANGE_LOG_DIR = '.picker';
 const CHANGE_LOG_FILE = 'changes.log';
@@ -843,7 +844,7 @@ async function listFiles(dir, prefix, out, all = false, onFound = null) {
   for await (const [name, handle] of dir.entries()) {
     const path = prefix ? `${prefix}/${name}` : name;
     if (handle.kind === 'directory') {
-      if (!HIDDEN_DIRS.has(name) && path !== SLIDES_DIR) subdirs.push(listFiles(handle, path, out, all, onFound));
+      if (!HIDDEN_DIRS.has(name) && path !== SLIDES_DIR && path !== KI_DIR) subdirs.push(listFiles(handle, path, out, all, onFound));
     } else if (all || name.toLowerCase().endsWith('.md')) {
       out.push({ path, name, handle });
       onFound?.(out.length);

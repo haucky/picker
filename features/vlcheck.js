@@ -1,9 +1,11 @@
-// Aufgaben für Claude Code im VL-Editor (nur Desktop; Befehl /vl-watch, scripts/vl-ki.mjs): Mitschrieb mit den Dateien der
-// VL vergleichen (Korrekturen, Ergänzungen, neue Fragen) und Belege suchen (Link auf die Folie hinter jedem Stichpunkt).
-// Eine Anfrage kann mehrere Aufgaben enthalten, dann liest Claude die Dateien nur einmal. Beide Seiten sprechen nur
-// über Dateien in .picker/ki/ (Obsidian zeigt und synchronisiert den Ordner nicht): anfrage-<key>.json und
-// gemerkt-<key>.json schreibt die App, antwort-<key>.json und watch.json das Skript. Die Vorschläge stehen nie in den
-// Notizen: Sie werden im Editor eingeblendet, und erst Annehmen ändert den Text (Speichern wie immer).
+// Aufgaben für Claude Code im VL-Editor (Befehl /vl-watch, scripts/vl-ki.mjs): Mitschrieb mit den Dateien der VL
+// vergleichen (Korrekturen, Ergänzungen, neue Fragen) und Belege suchen (Link auf die Folie hinter jedem Stichpunkt).
+// Anfragen nur am Computer; durchgehen und annehmen auch am Handy. Eine Anfrage kann mehrere Aufgaben enthalten, dann liest
+// Claude die Dateien nur einmal. Beide Seiten sprechen nur über Dateien in Picker/KI/ (sichtbar, damit Obsidian Sync sie
+// überträgt; dort „Andere Dateitypen synchronisieren“ an): anfrage-<key>.json und gemerkt-<key>@<gerät>.json (je Gerät eine,
+// damit sich gleichzeitige Entscheidungen nicht überschreiben) schreibt die App, antwort-<key>.json das Skript. Nur dessen
+// Lebenszeichen watch.json bleibt lokal in .picker/ki/. Die Vorschläge stehen nie in den Notizen: Sie werden im Editor
+// eingeblendet, und erst Annehmen ändert den Text (Speichern wie immer).
 import { EditorView, Decoration, WidgetType, StateField, StateEffect } from '../vendor/codemirror.js';
 import { h, openSlideLink } from './dom.js';
 import { renderMarkdown } from './markdown.js';
@@ -13,8 +15,11 @@ import { dayToIso } from './srs.js';
 import { slideLink, fileLabel } from './slides.js';
 import { loadFiles, allFiles, linkedFiles, daysOf, isSlides } from './slidefiles.js';
 
-const DIR = ['.picker', 'ki'];
+const DIR = ['Picker', 'KI'];       // synct mit (Obsidian Sync: andere Dateitypen)
+const OLD_DIR = ['.picker', 'ki'];   // früher lag alles hier; jetzt nur noch watch.json (lokal)
 const POLL = 2000;
+const SLOW_POLL = 20000;             // fertig: ab und zu nachsehen, was das andere Gerät entschieden hat
+const DEVICE_KEY = 'vlcheck-geraet'; // localStorage: Name dieses Geräts in gemerkt-<key>@<gerät>.json
 const WATCH_FRESH = 15000;           // so alt darf das Lebenszeichen des wartenden Skripts sein
 const STUCK = 20 * 60 * 1000;        // so lange „arbeitet“ → vermutlich hängt es
 const START = 'cd ~/CODE/picker && claude "/vl-watch"'; // startet die Claude-Seite im Terminal
@@ -45,6 +50,34 @@ const tasksOf = (ids) => (Array.isArray(ids) ? ids : ['pruefen']); // ältere An
 const taskNames = (ids) => TASKS.filter((t) => tasksOf(ids).includes(t.id)).map((t) => t.label).join(' + ') || 'nur Fragen und Zusatz';
 const bump = StateEffect.define();
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+
+/** Name dieses Geräts (Browsers) für die eigene Entscheidungsdatei; bleibt gleich. */
+function deviceName(desktop) {
+  try {
+    let d = localStorage.getItem(DEVICE_KEY);
+    if (!d) localStorage.setItem(DEVICE_KEY, d = `${desktop ? 'pc' : 'handy'}-${Math.random().toString(36).slice(2, 6)}`);
+    return d;
+  } catch { return desktop ? 'pc' : 'handy'; }
+}
+
+/**
+ * Entscheidungen der anderen Geräte dazunehmen (nur zur selben Anfrage; alte Dateien ohne `anfrage` zählen auch). Eigenes hat
+ * Vorrang; Verworfenes wird vereinigt.
+ */
+export function mergeMemos(own, others, reqId) {
+  const memo = { ...own, entschieden: { ...own.entschieden }, verworfen: [...(own.verworfen || [])], titel: { ...own.titel } };
+  const seen = new Set(memo.verworfen.map((v) => JSON.stringify(v)));
+  for (const o of others) {
+    if (!o) continue;
+    for (const v of o.verworfen || []) { const k = JSON.stringify(v); if (!seen.has(k)) { seen.add(k); memo.verworfen.push(v); } }
+    if (o.anfrage && o.anfrage !== reqId) continue;
+    for (const [id, what] of Object.entries(o.entschieden || {})) if (!(id in memo.entschieden)) memo.entschieden[id] = what;
+    for (const [a, b] of Object.entries(o.titel || {})) if (!(a in memo.titel)) memo.titel[a] = b;
+    if (reqId && o.gesehen === reqId) memo.gesehen = reqId;
+    if (o.notizWeg && !memo.notizWeg) memo.notizWeg = o.notizWeg;
+  }
+  return memo;
+}
 
 /** Schlüssel der VL in den Dateinamen (Fach + Datum). */
 export const checkKey = (deck, day) => `${deck.name.normalize('NFC').replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '')}_${dayToIso(day)}`;
@@ -214,7 +247,10 @@ export function createVLCheck(ui, opts) {
   let cm = null;
   let req = null;            // laufende bzw. letzte Anfrage
   let res = null;            // Antwort dazu
-  let memo = { entschieden: {}, verworfen: [], gesehen: null };
+  let memo = { anfrage: null, entschieden: {}, verworfen: [], gesehen: null };
+  const device = deviceName(ui.desktop);
+  const memoName = `gemerkt-${key}@${device}.json`;
+  let othersSig = '';
   let watch = null;
   let scope = null;          // nur die Vorschläge dieser Frage (Titel bei der Anfrage), null = alle
   let active = null;         // Prüfmodus: id der Änderung, die gerade dran ist (null = aus, im Text ist dann nichts zu sehen)
@@ -226,13 +262,38 @@ export function createVLCheck(ui, opts) {
 
   /* ----- Dateien ----- */
 
-  const dir = async (create = false) => {
+  const dir = async (create = false, path = DIR) => {
     let d = core.vault;
-    for (const name of DIR) d = await d.getDirectoryHandle(name, { create });
+    for (const name of path) d = await d.getDirectoryHandle(name, { create });
     return d;
   };
-  const read = async (name) => {
-    try { return JSON.parse(await (await (await (await dir()).getFileHandle(name)).getFile()).text()); } catch { return null; }
+  const readIn = async (path, name) => {
+    try { return JSON.parse(await (await (await (await dir(false, path)).getFileHandle(name)).getFile()).text()); } catch { return null; }
+  };
+  /** Datei aus Picker/KI/, sonst noch vom alten Ort (bis das Skript sie umgezogen hat). */
+  const read = async (name) => (await readIn(DIR, name)) ?? (ui.desktop ? await readIn(OLD_DIR, name) : null);
+  /** Entscheidungsdateien der anderen Geräte zu dieser VL (und die alte gemerkt-<key>.json). */
+  const readOthers = async () => {
+    const names = [];
+    for (const path of ui.desktop ? [DIR, OLD_DIR] : [DIR]) {
+      try {
+        for await (const [n] of (await dir(false, path)).entries()) {
+          const name = n.normalize('NFC');
+          if (name !== memoName && (name === `gemerkt-${key}.json` || (name.startsWith(`gemerkt-${key}@`) && name.endsWith('.json')))) names.push([path, n]);
+        }
+      } catch { /* Ordner fehlt */ }
+    }
+    return Promise.all(names.map(([path, n]) => readIn(path, n)));
+  };
+  /** Eigene Entscheidungen mit denen der anderen Geräte zusammenführen; true, wenn sich dadurch etwas geändert hat. */
+  const mergeOthers = async () => {
+    const others = await readOthers();
+    const sig = JSON.stringify(others);
+    if (sig === othersSig) return false;
+    othersSig = sig;
+    const before = JSON.stringify(memo);
+    memo = mergeMemos(memo, others, req?.id);
+    return JSON.stringify(memo) !== before;
   };
   const write = (name, data) => {
     const text = JSON.stringify(data, null, 1);
@@ -244,7 +305,7 @@ export function createVLCheck(ui, opts) {
     writing = run;
     return run;
   };
-  const saveMemo = () => write(`gemerkt-${key}.json`, memo).catch((err) => ui.toast('Entscheidung nicht gemerkt: ' + err.message, 4000));
+  const saveMemo = () => write(memoName, memo).catch((err) => ui.toast('Entscheidung nicht gemerkt: ' + err.message, 4000));
 
   /* ----- Stand ----- */
 
@@ -283,15 +344,23 @@ export function createVLCheck(ui, opts) {
     clearTimeout(timer);
     if (closed) return;
     const before = JSON.stringify([req?.id, res?.id, res?.status]);
-    [req, res, watch] = await Promise.all([read(`anfrage-${key}.json`), read(`antwort-${key}.json`), read('watch.json')]);
+    [req, res, watch] = await Promise.all([read(`anfrage-${key}.json`), read(`antwort-${key}.json`), ui.desktop ? readIn(OLD_DIR, 'watch.json') : null]);
     if (closed) return;
     if (res && res.id !== req?.id) res = null;
+    if (req && memo.anfrage !== req.id) { // neue Anfrage (auch von einem anderen Gerät): Entscheidungen zur alten gelten nicht mehr
+      if (memo.anfrage) { memo.entschieden = {}; memo.titel = {}; }
+      memo.anfrage = req.id;
+    }
+    const merged = await mergeOthers();
+    if (closed) return;
     const now = phase();
     if (before !== JSON.stringify([req?.id, res?.id, res?.status])) {
       if (before !== '[null,null,null]' && now === 'fertig') ui.toast(`Claude ist fertig: ${summary() || 'nichts gefunden ✓'}`, 4000);
       refresh();
-    } else if (now === 'angefragt' || now === 'arbeitet') paintBar();
+    } else if (merged) refresh();
+    else if (now === 'angefragt' || now === 'arbeitet') paintBar();
     if (now === 'angefragt' || now === 'arbeitet') timer = setTimeout(poll, POLL);
+    else if (now === 'fertig') timer = setTimeout(poll, SLOW_POLL);
   }
 
   /** Neu zeichnen: Leiste und Markierungen im Text. */
@@ -342,18 +411,20 @@ export function createVLCheck(ui, opts) {
     let parts = null;
     if (p === 'angefragt') {
       const waiting = watch && ((watch.status === 'wartet' && Date.now() - watch.at < WATCH_FRESH) || (watch.status === 'arbeitet' && Date.now() - watch.at < STUCK));
-      parts = [waiting ? h('span', {}, 'Wartet auf Claude …')
-        : h('span', {}, 'Angefragt, aber der Checker läuft noch nicht. Im Terminal starten:'), link('Abbrechen', cancel), waiting ? null : startHint()];
+      parts = !ui.desktop ? [h('span', {}, 'Angefragt – die Vorschläge kommen über Obsidian Sync, sobald Claude am Computer fertig ist.'), link('Abbrechen', cancel)]
+        : [waiting ? h('span', {}, 'Wartet auf Claude …')
+          : h('span', {}, 'Angefragt, aber der Checker läuft noch nicht. Im Terminal starten:'), link('Abbrechen', cancel), waiting ? null : startHint()];
     } else if (p === 'arbeitet') {
       const min = Math.floor((Date.now() - res.at) / 60000);
-      parts = [h('span', {}, `Claude arbeitet (${taskNames(req.aufgaben)})${min ? ` seit ${min} min` : ''} … Du kannst weiterschreiben.` + (Date.now() - res.at > STUCK ? ' Das dauert ungewöhnlich lange – läuft die Claude-Sitzung noch? Sonst neu starten:' : '')), link('Abbrechen', cancel), Date.now() - res.at > STUCK ? startHint() : null];
+      const stuck = Date.now() - res.at > STUCK;
+      parts = [h('span', {}, `Claude arbeitet (${taskNames(req.aufgaben)})${min ? ` seit ${min} min` : ''} … Du kannst weiterschreiben.` + (stuck ? ` Das dauert ungewöhnlich lange – läuft die Claude-Sitzung ${ui.desktop ? 'noch? Sonst neu starten:' : 'am Computer noch?'}` : '')), link('Abbrechen', cancel), stuck && ui.desktop ? startHint() : null];
     } else if (p === 'fehler') {
-      parts = [h('span', { class: 'vlc-err' }, 'Claude ist gescheitert: ' + (res.text || 'unbekannter Fehler')), link('Nochmal', () => start(tasksOf(req.aufgaben), req.wunsch)), hide];
+      parts = [h('span', { class: 'vlc-err' }, 'Claude ist gescheitert: ' + (res.text || 'unbekannter Fehler')), ui.desktop ? link('Nochmal', () => start(tasksOf(req.aufgaben), req.wunsch)) : null, hide];
     } else if (p === 'fertig') {
       parts = list.length ? [
         h('strong', {}, plural(list.length, 'Änderung', 'Änderungen')),
         h('span', { class: 'muted' }, kinds(list)),
-        h('button', { type: 'button', class: 'btn small', title: 'Alle Änderungen nacheinander. Oder einfach lesen: links neben jeder Frage steht, ob es Vorschläge dazu gibt', onclick: walk }, active ? 'Beenden (Esc)' : '▶ Durchgehen'),
+        h('button', { type: 'button', class: 'btn small', title: 'Alle Änderungen nacheinander. Oder einfach lesen: links neben jeder Frage steht, ob es Vorschläge dazu gibt', onclick: walk }, active ? (ui.desktop ? 'Beenden (Esc)' : 'Beenden') : '▶ Durchgehen'),
       ] : [];
       const tipp = typos();
       if (tipp.length) {
@@ -444,6 +515,7 @@ export function createVLCheck(ui, opts) {
       };
       res = null;
       active = null;
+      memo.anfrage = req.id;
       memo.entschieden = {};
       memo.titel = {};
       await saveMemo();
@@ -459,13 +531,14 @@ export function createVLCheck(ui, opts) {
   }
 
   async function cancel() {
-    try { await (await dir()).removeEntry(`anfrage-${key}.json`); } catch { /* schon weg */ }
+    for (const path of [DIR, OLD_DIR]) try { await (await dir(false, path)).removeEntry(`anfrage-${key}.json`); } catch { /* schon weg */ }
     req = res = null;
     refresh();
   }
 
   /** Einträge fürs ✦-Menü: Aufgaben anhaken, freier Zusatz (↺ = die letzten), einmal anfragen. */
   function menu(close) {
+    if (!ui.desktop) return []; // anfragen nur am Computer (dort läuft Claude Code)
     let last = null;
     try { last = JSON.parse(localStorage.getItem(TASK_KEY)); } catch { /* egal */ }
     if (!Array.isArray(last)) last = ['pruefen'];
@@ -737,8 +810,8 @@ export function createVLCheck(ui, opts) {
       stale ? h('small', { class: 'vlc-stale' }, `Die Stelle in „${s.frage}?“ hast du inzwischen geändert. Vorschlag: ${s.neu}`) : null),
       h('div', { class: 'vlc-btns' },
         btn('←', 'Vorheriger (Pfeil links)', () => show(next(active, -1)), '', list.length < 2),
-        btn('Ablehnen ⌫', 'Wird nicht noch einmal vorgeschlagen', () => decide(false)),
-        btn('Annehmen ⏎', 'Den grünen Text kannst du vorher anklicken und ändern', () => decide(true), 'vlc-ja', stale),
+        btn(ui.desktop ? 'Ablehnen ⌫' : 'Ablehnen', 'Wird nicht noch einmal vorgeschlagen', () => decide(false), 'vlc-nein'),
+        btn(ui.desktop ? 'Annehmen ⏎' : 'Annehmen', ui.desktop ? 'Den grünen Text kannst du vorher anklicken und ändern' : 'Den grünen Text kannst du vorher antippen und ändern', () => decide(true), 'vlc-ja', stale),
         btn('→', 'Nächster (Pfeil rechts)', () => show(next(active)), '', list.length < 2)));
     if (!foot.isConnected) document.body.append(foot);
   }
@@ -861,7 +934,7 @@ export function createVLCheck(ui, opts) {
   });
 
   (async () => {
-    memo = { ...memo, ...(await read(`gemerkt-${key}.json`)) };
+    memo = { ...memo, ...(await read(memoName)) };
     poll();
   })();
 

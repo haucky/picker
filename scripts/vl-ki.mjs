@@ -1,6 +1,8 @@
 #!/usr/bin/env node
 // Claude-Seite der VL-Prüfung (Befehl /vl-watch, PWA-Seite: features/vlcheck.js). Beide sprechen nur über Dateien in
-// <Vault>/.picker/ki/: anfrage-<key>.json schreibt die PWA, antwort-<key>.json und watch.json dieses Skript.
+// <Vault>/Picker/KI/: anfrage-<key>.json und gemerkt-<key>@<gerät>.json schreibt die PWA, antwort-<key>.json dieses Skript.
+// Der Ordner ist sichtbar, damit Obsidian Sync ihn aufs Handy bringt (dort lassen sich die Vorschläge durchgehen; in Obsidian
+// „Andere Dateitypen synchronisieren“ einschalten). Nur das Lebenszeichen watch.json bleibt lokal in <Vault>/.picker/ki/.
 //   warten [vault]            wartet auf eine Anfrage, legt sie in .vl-ki/<key>/ ab (auftrag.md, quellen/) und endet
 //   bild <key> <nr> <seite>   eine Seite der Quelle <nr> als PNG (für Folien, die vor allem aus Bildern bestehen)
 //   fertig <key>              prüft .vl-ki/<key>/vorschlaege.json und nachricht.md und schickt beides an die PWA
@@ -26,10 +28,38 @@ const [cmd, ...args] = process.argv.slice(2);
 
 const die = (msg) => { console.error(msg); process.exit(1); };
 const readJSON = (f) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return null; } };
-function writeJSON(f, data) { // über einen Zwischennamen: die PWA liest nie eine halbe Datei
+function writeJSON(f, data) { // über einen Zwischennamen (mit Punkt: synct nicht): die PWA liest nie eine halbe Datei
   fs.mkdirSync(path.dirname(f), { recursive: true });
-  fs.writeFileSync(f + '.tmp', JSON.stringify(data, null, 1));
-  fs.renameSync(f + '.tmp', f);
+  const tmp = path.join(path.dirname(f), '.' + path.basename(f) + '.tmp');
+  fs.writeFileSync(tmp, JSON.stringify(data, null, 1));
+  fs.renameSync(tmp, f);
+}
+const KI = ['Picker', 'KI'];          // synct (Anfragen, Antworten, Entscheidungen)
+const LOCAL = ['.picker', 'ki'];      // bleibt auf dem Rechner (watch.json); früher lag hier alles
+/** Ordner für Anfragen und Antworten; Dateien aus dem alten Ort ziehen einmal um. */
+function kiDir(vault) {
+  const ki = path.join(vault, ...KI);
+  const old = path.join(vault, ...LOCAL);
+  fs.mkdirSync(ki, { recursive: true });
+  if (fs.existsSync(old)) {
+    for (const n of fs.readdirSync(old)) {
+      if (!/^(anfrage|antwort|gemerkt)-.+\.json$/u.test(n)) continue;
+      const to = path.join(ki, n);
+      if (fs.existsSync(to)) fs.rmSync(path.join(old, n)); else fs.renameSync(path.join(old, n), to);
+    }
+  }
+  return ki;
+}
+/** Entscheidungen aller Geräte zu dieser Anfrage (je Gerät eine Datei gemerkt-<key>@<gerät>.json, früher gemerkt-<key>.json). */
+function decided(ki, key, reqId) {
+  const out = {};
+  for (const n of fs.readdirSync(ki)) {
+    const name = n.normalize('NFC');
+    if (name !== `gemerkt-${key}.json` && !(name.startsWith(`gemerkt-${key}@`) && name.endsWith('.json'))) continue;
+    const m = readJSON(path.join(ki, n));
+    if (m && (!m.anfrage || m.anfrage === reqId)) Object.assign(out, m.entschieden || {});
+  }
+  return out;
 }
 
 /** Vault: Argument, sonst der (offene) Obsidian-Vault mit einer Review.md. */
@@ -46,7 +76,7 @@ function job(key) {
   if (!key || !/^[\p{L}\p{N}_-]+$/u.test(key)) die('Schlüssel der VL fehlt oder ist ungültig');
   const dir = path.join(WORK, key);
   const meta = readJSON(path.join(dir, 'meta.json')) || die(`Kein Auftrag „${key}“`);
-  return { dir, meta, ki: path.join(meta.vault, '.picker/ki') };
+  return { dir, meta, ki: kiDir(meta.vault) };
 }
 
 const pdf = (...a) => execFileSync('osascript', ['-l', 'JavaScript', path.join(HERE, 'pdf-lesen.js'), ...a.map(String)], { encoding: 'utf8', maxBuffer: 1 << 28 });
@@ -107,8 +137,8 @@ function prepare(vault, ki, { key, req }) {
 
 function warten() {
   const vault = findVault(args[0]);
-  const ki = path.join(vault, '.picker/ki');
-  const watch = path.join(ki, 'watch.json');
+  const ki = kiDir(vault);
+  const watch = path.join(vault, ...LOCAL, 'watch.json');
   const other = readJSON(watch);
   if (other?.status === 'wartet' && Date.now() - other.at < 15000 && other.pid !== process.pid && alive(other.pid)) die('Es wartet schon eine andere Sitzung (/vl-watch läuft bereits).');
   const beat = (extra = {}) => writeJSON(watch, { pid: process.pid, status: 'wartet', at: Date.now(), ...extra });
@@ -301,7 +331,7 @@ function fertig() {
   const fest = new Map();
   const vorher = readJSON(path.join(ki, `antwort-${meta.key}.json`));
   if (vorher?.id === meta.req.id && Array.isArray(vorher.vorschlaege)) {
-    const entschieden = readJSON(path.join(ki, `gemerkt-${meta.key}.json`))?.entschieden || {};
+    const entschieden = decided(ki, meta.key, meta.req.id);
     const nr = (s) => +s.id.split('-')[1];
     const zu = new Set(vorher.vorschlaege.filter((s) => entschieden[s.id]).map(nr));
     for (const s of vorher.vorschlaege) if (zu.has(nr(s))) fest.set(nr(s), [...(fest.get(nr(s)) || []), s]);

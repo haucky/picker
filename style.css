@@ -1639,6 +1639,18 @@ body.slides-open .vlc-foot { flex-wrap: wrap; }
 /* klein unten in der Mitte: Durchgehen, ohne hochzuscrollen */
 .vlc-pill { position: fixed; z-index: 27; left: 0; right: 0; bottom: calc(16px + env(safe-area-inset-bottom)); margin: 0 auto; width: fit-content; padding: 6px 14px; border: 0; border-radius: 999px; background: #073642; color: #eee8d5; box-shadow: 0 3px 12px rgba(0, 0, 0, .22); font: inherit; font-size: .85rem; white-space: nowrap; cursor: pointer; }
 .vlc-pill:hover { background: #0a4555; }
+/* Handy: Prüfleiste als Blatt unten, große Knöpfe zum Daumen */
+@media (max-width: 640px) {
+  .vlc-foot { flex-wrap: wrap; gap: 8px 10px; bottom: 0; width: 100%; border-radius: 14px 14px 0 0; padding: 12px 14px calc(12px + env(safe-area-inset-bottom)); font-size: .95rem; }
+  .vlc-why { flex: 1 1 calc(100% - 60px); max-height: 32vh; overflow-y: auto; }
+  .vlc-btns { flex: 1 1 100%; }
+  .vlc-btns button { min-height: 46px; font-size: 1rem; border-radius: 10px; }
+  .vlc-btns .vlc-ja, .vlc-btns .vlc-nein { flex: 1 1 0; }
+  .vlc-btns button:first-child, .vlc-btns button:last-child { flex: 0 0 48px; padding: 0; }
+  .vlc-foot .vlc-src { display: inline-block; min-height: 32px; line-height: 32px; }
+  body.vlc-pruefen .study-edit { padding-bottom: 45vh; }
+  body.vlc-pruefen .toast { bottom: calc(190px + env(safe-area-inset-bottom)); }
+}
 @media (min-width: 900px) { body.slides-open .vlc-pill { right: var(--slides-w, 50vw); } }
 body.vlc-pill-on .toast { bottom: calc(64px + env(safe-area-inset-bottom)); }
 body.vlc-pruefen .toast { bottom: calc(120px + env(safe-area-inset-bottom)); }

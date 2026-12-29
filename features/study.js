@@ -528,8 +528,8 @@ function renderEditor(text) {
   const slides = h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Folien', title: 'Folien neben dem Mitschrieb (auf/zu)', onclick: toggleSlides }, '▥');
   setSlidesContext({ deck: ed.deck, day: ed.day, insert: insertSlideLink });
   ed.issuesBox = createIssues(jumpToLine);
-  // „Mitschrieb prüfen“ mit Claude Code (nur am Computer)
-  ed.check = ui.desktop && ed.day != null ? createVLCheck(ui, {
+  // „Mitschrieb prüfen“ mit Claude Code (anfragen am Computer, durchgehen auch am Handy)
+  ed.check = ed.day != null ? createVLCheck(ui, {
     deck: ed.deck, day: ed.day,
     items: () => parseDoc(ed.cm.value).items,
     state: (title) => stateOf(title),
