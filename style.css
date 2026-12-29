@@ -808,6 +808,8 @@ img.img-big { max-width: 100%; }
 /* Abgehakt (auch keine Todos und Vorschläge mehr): zart golden, ein goldenes ✦ flirrt über den ganzen Eintrag */
 .deck.finished { position: relative; background: linear-gradient(90deg, color-mix(in srgb, var(--yellow) 16%, transparent), color-mix(in srgb, var(--yellow) 4%, transparent)); }
 .gold-sky { position: absolute; inset: 0; container-type: size; overflow: hidden; pointer-events: none; }
+.swarming .gold-sky { visibility: hidden; } /* ausgebrochen, siehe swarm.js */
+.swarm { position: fixed; inset: 0; width: 100vw; height: 100dvh; z-index: 5; pointer-events: none; }
 .gold-fly { position: absolute; left: 0; top: 0; width: 16px; height: 16px; line-height: 16px; text-align: center; animation: gold-fly 11s ease-in-out infinite; }
 .gold-sky .fairy-star { color: #e0a800; font-size: 1.05rem; text-shadow: 0 0 6px #e0a800, 0 0 12px color-mix(in srgb, #e0a800 60%, transparent); animation: gold-flutter .55s ease-in-out infinite; }
 .gold-sky .fairy-dust { background: #e0a800; box-shadow: 0 0 4px #e0a800; }

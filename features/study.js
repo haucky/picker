@@ -13,6 +13,7 @@ import { bindDeckMenu } from './deckmenu.js';
 import { setSlidesContext, toggleSlides, refreshSlideList, openSlideFile, fileLabel } from './slides.js';
 import { acceptFiles, createFilesPanel, filesOfDay } from './slidefiles.js';
 import { createVLCheck, createSuggestions, describe } from './vlcheck.js';
+import { createSwarm } from './swarm.js';
 import {
   CONFIG_PATH, parseDecks, inDeck, isConfig, today, dayToGerman, reviewState, nextReviewState, countStates, setVLTitle,
   srState, resetLearning, addDeck, tagFromName, isKeep, dayToIso, isoToDay, isOff, switchOff, switchOn,
@@ -45,6 +46,7 @@ let kbdNav = false;     // ohne Filter erscheint die Markierung erst mit dem ers
 let deckPushed = false; // hat das geöffnete Fach einen eigenen Verlaufseintrag (openDeck)?
 let markDeck = null;    // nach Esc aus dem Editor: dieses Fach in der Übersicht markieren
 let matchCount = 0;
+let swarm;              // alle VLs des Fachs abgehakt: die goldenen ✦ schwirren frei herum
 let suggestions;         // offene Vorschläge von Claude je VL (Picker/KI/)
 let suggestionsAt = 0;  // wann zuletzt nachgesehen
 const SUGGEST_EVERY = 15000;
@@ -226,6 +228,13 @@ async function afterClose({ deck, day, wasDone }, written) {
   ui.toast(deck.exam != null && activeVLs(groups).every((x) => vlDone(deck, x)) ? `🏆 ${deck.name}: alles abgehakt! Ab jetzt nur noch Karten reviewen.` : `🏆 VL vom ${dayLabel(day)} abgehakt`, 5000);
 }
 
+/** Schwarm an, wenn jede VL des Fachs abgehakt oder ausgeschaltet ist: ab den Stellen, an denen die ✦ gerade fliegen. */
+function letSwarm(on) {
+  if (on) swarm.start([...listEl.querySelectorAll('.gold-fly')].map((el) => { const r = el.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; }));
+  else swarm.stop();
+  listEl.classList.toggle('swarming', swarm.running);
+}
+
 /* ---------- Übersicht: Stapel ---------- */
 
 const matches = (text) => !filter || text.toLowerCase().includes(filter.toLowerCase());
@@ -265,6 +274,7 @@ function renderList() {
   if (deckIndex != null && !ds[deckIndex]) deckIndex = null;
   if (deckIndex != null) { renderDeck(ds[deckIndex], notes); return; }
   filesPanel.hide();
+  letSwarm(false);
 
   const children = [h('header', { class: 'bar' }, h('h1', {}, 'Study'))];
   if (!core.notes.size) {
@@ -424,6 +434,7 @@ function renderDeck(deck, notes) {
   if (ahead) rows.splice(ahead, 0, h('li', { class: 'vl-now', title: 'Darüber: VLs in der Zukunft' }, 'heute'));
   children.push(h('ul', { class: 'decks' }, ...rows));
   listView.show(children);
+  if (!filter) letSwarm(on.length > 0 && on.every((g) => vlDone(deck, g))); // beim Filtern fliegen sie einfach weiter
   if (filter) filesPanel.hide(); else filesPanel.update(deck, groups.map((g) => g.day));
 }
 
@@ -584,6 +595,7 @@ async function openVL(deck, day, focus, btn) {
   if (restore) ed.conflicts.load(draft.conflicts);
   history.pushState({ study: 'edit' }, '');
   document.body.classList.add('study-editing');
+  letSwarm(false);
   listEl.hidden = true;
   filesPanel.hide();
   editEl.hidden = false;
@@ -1409,6 +1421,7 @@ export default {
     editEl = h('div', { class: 'study-edit', hidden: true });
     // nicht neu zeichnen, während eine VL geöffnet wird oder im Titel-Feld getippt wird
     listView = stableView(listEl, { hold: () => busy || (document.activeElement?.tagName === 'INPUT' && listEl.contains(document.activeElement)) });
+    swarm = createSwarm(root);
     const filesEl = h('div', { class: 'study-files', hidden: true });
     filesPanel = createFilesPanel(filesEl, openSlideFile, createVL);
     root.append(listEl, filesEl, editEl);
