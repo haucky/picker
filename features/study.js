@@ -105,13 +105,13 @@ function fairy() {
 const allSet = (notes) => notes.length > 0 && countStates(notes).open === 0 && countStates(notes).attention === 0;
 
 /** Review-Status der Fragen: schmaler Balken (rot/bereit/offen/nicht abfragen) plus „N rot“, „N offen“ bzw. ✦. */
-function stateBar(deck, notes) {
+function stateBar(deck, notes, done = false) {
   if (!notes.length) return null;
   const c = countStates(notes);
   const title = `${c.open} offen · ${c.ready} bereit · ${c.skip} nicht abfragen` + (c.attention ? ` · ${c.attention} überarbeiten (rot)` : '');
   return h('span', { class: 'state-info', title },
     c.attention ? h('span', { class: 'state-att-count' }, `${c.attention} rot`) : null,
-    c.open ? h('span', { class: 'state-open-count' }, `${c.open} offen`) : c.attention ? null : fairy(),
+    c.open ? h('span', { class: 'state-open-count' }, `${c.open} offen`) : c.attention || done ? null : fairy(),
     h('span', { class: 'state-bar' }, ...['attention', 'ready', 'open', 'skip'].filter((k) => c[k])
       .map((k) => h('span', { class: 'state-seg ' + k, style: `flex-grow: ${c[k]}` }))));
 }
@@ -153,15 +153,16 @@ const activeVLs = (groups) => groups.filter((g) => !isOff(g.notes));
 
 const countActive = (notes) => notes.filter((n) => reviewState(n.text) === 'ready').length;
 
-/** ⏻ einer VL: einschalten; ausschalten, bei schon aktiven Fragen erst nach der Wahl, was mit ihnen passiert. */
-function switchVL(deck, g, btn) {
-  const n = isOff(g.notes) ? 0 : countActive(g.notes);
-  if (!n) { toggleVL(deck, g); return; }
+/** Rechtsklick (Handy: lang drücken) auf eine VL: ein- bzw. ausschalten; bei schon aktiven Fragen mit der Wahl, was mit ihnen passiert. */
+function vlMenu(deck, g, e) {
+  if (!g.notes.length) return;
+  e.preventDefault();
+  const n = countActive(g.notes);
   const item = (label, keep) => h('button', { type: 'button', class: 'qmenu-item', role: 'menuitem', onclick: () => { closeMenu(); toggleVL(deck, g, keep); } }, label);
-  popMenu(btn.getBoundingClientRect(), (box) => box.replaceChildren(
-    h('div', { class: 'qmenu-label' }, `VL ausschalten – ${n === 1 ? '1 Frage ist' : n + ' Fragen sind'} schon aktiv`),
-    item(n === 1 ? 'Auch deaktivieren' : `Alle ${n} auch deaktivieren`, false),
-    item('Aktiv lassen (weiter im Review)', true)));
+  popMenu({ left: e.clientX, top: e.clientY, bottom: e.clientY }, (box) => box.replaceChildren(
+    h('div', { class: 'qmenu-label' }, dayLabel(g.day)),
+    ...(isOff(g.notes) ? [item('VL wieder einschalten', false)] : !n ? [item('VL ausschalten', false)]
+      : [item(`VL ausschalten, auch ${n === 1 ? 'die aktive Frage' : `die ${n} aktiven Fragen`}`, false), item(`VL ausschalten, ${n === 1 ? 'aktive Frage' : 'aktive Fragen'} im Review lassen`, true)])));
 }
 
 /** Ganze VL aus- bzw. einschalten: alle Fragen „nicht abfragen“ (mit `keepActive` ohne die bereiten) bzw. zurück auf ihren Status von vorher. */
@@ -194,7 +195,15 @@ function suggestBadge(deck, groups) {
   ];
 }
 
-const doneBadge = () => h('span', { class: 'done-badge', title: 'Keine offenen Fragen, Todos und Vorschläge mehr – nur noch reviewen' }, '🏆 abgehakt');
+/** Goldene Fee, die aufgeregt über den ganzen Eintrag flirrt (abgehakt); wie fairy() mit festem Takt je Eintrag. */
+function goldFairy() {
+  const n = ++fairySeed;
+  const delay = (max) => `${-(((n * 0.618034 * max) % max)).toFixed(2)}s`;
+  return h('span', { class: 'gold-sky', role: 'img', 'aria-label': 'abgehakt' },
+    h('span', { class: 'gold-fly', style: `animation-delay: ${delay(11)}` },
+      ...[[-9, 6], [8, 9], [-3, 12], [5, -8]].map(([dx, dy]) => h('span', { class: 'fairy-dust', style: `--dx: ${dx}px; --dy: ${dy}px; animation-delay: ${delay(2.5)}` })),
+      h('span', { class: 'fairy-star' }, '✦')));
+}
 
 /** Fortschritt eines Fachs oben in seiner VL-Liste: „5 von 13 VLs abgehakt“ mit Balken, am Ziel ein goldener Kasten. */
 function progressBox(done, total) {
@@ -281,17 +290,16 @@ function renderList() {
       const on = activeVLs(groups);
       const done = on.filter((g) => vlDone(d, g)).length;
       const complete = d.exam != null && done > 0 && done === on.length; // Fortschritt und Gold nur mit Klausur
-      return bindDeckMenu(h('li', { title: 'Rechtsklick: Klausur, neue Karten pro Tag …' }, h('button', { type: 'button', class: 'deck' + (examAhead(d) ? ' has-exam' : '') + (complete ? ' finished' : allSet(all) ? ' all-set' : '') + activeCls(k), onclick: () => openDeck(i) },
+      return bindDeckMenu(h('li', { title: 'Rechtsklick: Klausur, neue Karten pro Tag …' }, h('button', { type: 'button', class: 'deck' + (complete ? ' finished' : allSet(all) ? ' all-set' : '') + activeCls(k), onclick: () => openDeck(i) },
         h('div', { class: 'deck-main' },
           h('div', { class: 'deck-title' }, d.name),
           examBadge(d),
-          h('div', { class: 'deck-sub' }, '#' + d.tag + (d.exam != null && done && !complete ? ` · 🏆 ${done} von ${on.length}` : ''))),
+          h('div', { class: 'deck-sub' }, '#' + d.tag + (d.exam != null && done && !complete ? ` · ${done} von ${on.length} abgehakt` : ''))),
         h('div', { class: 'deck-counts' },
-          complete ? doneBadge() : null,
           todoBadge(countTodos(on.flatMap((g) => g.notes))),
           ...suggestBadge(d, on),
-          stateBar(d, all),
-          h('span', { class: 'muted' }, `${plural(groups.filter((g) => g.day != null).length, 'VL', 'VLs')} · ${plural(all.length, 'Frage', 'Fragen')}`)))), ui, d);
+          stateBar(d, all, complete),
+          h('span', { class: 'muted' }, `${plural(groups.filter((g) => g.day != null).length, 'VL', 'VLs')} · ${plural(all.length, 'Frage', 'Fragen')}`)), complete ? goldFairy() : null)), ui, d);
     })));
   }
   if (core.notes.size && !filter) children.push(newDeckOpen ? newDeckForm(ds) : h('div', { class: 'study-config' },
@@ -405,17 +413,14 @@ function renderDeck(deck, notes) {
   else if (!shown.length) children.push(h('p', { class: 'hint left' }, `Keine VL passt zu „${filter}“.`));
   // Balken „heute“: darüber liegen künftige VLs (nur, wenn es welche gibt)
   const ahead = shown.filter((g) => g.day != null && g.day > day).length;
-  const rows = shown.map((g, k) => h('li', { class: 'deck-row' + (isOff(g.notes) ? ' off' : '') },
+  const rows = shown.map((g, k) => h('li', { class: 'deck-row' + (isOff(g.notes) ? ' off' : ''), title: 'Rechtsklick: VL aus-/einschalten', oncontextmenu: (e) => vlMenu(deck, g, e) },
     h('button', { type: 'button', class: 'deck' + (isOff(g.notes) ? '' : vlDone(deck, g) ? ' finished' : allSet(g.notes) ? ' all-set' : '') + activeCls(k), onclick: (e) => openVL(deck, g.day, null, e.currentTarget) },
       h('div', { class: 'deck-main' },
         h('div', { class: 'deck-title' }, dayLabel(g.day),
           deck.titles.get(g.day) ? h('span', { class: 'vl-title' }, ' · ' + deck.titles.get(g.day)) : null),
         h('div', { class: 'deck-sub' }, plural(g.notes.length, 'Frage', 'Fragen'))),
       isOff(g.notes) ? h('div', { class: 'deck-counts' }, h('span', { class: 'ki-badge run' }, 'aus' + (countActive(g.notes) ? ` · ${countActive(g.notes)} aktiv` : '')))
-        : h('div', { class: 'deck-counts' }, vlDone(deck, g) ? doneBadge() : null, todoBadge(countTodos(g.notes)), ...suggestBadge(deck, [g]), stateBar(deck, g.notes))),
-    g.notes.length ? h('button', { type: 'button', class: 'icon-btn vl-switch', 'aria-pressed': String(!isOff(g.notes)), onclick: (e) => switchVL(deck, g, e.currentTarget),
-      'aria-label': isOff(g.notes) ? 'VL einschalten' : 'VL ausschalten',
-      title: isOff(g.notes) ? 'VL wieder einschalten (Fragen bekommen ihren Status von vorher)' : 'VL ausschalten, z. B. nicht klausurrelevant: Fragen grau, werden nicht abgefragt' }, '⏻') : null));
+        : h('div', { class: 'deck-counts' }, todoBadge(countTodos(g.notes)), ...suggestBadge(deck, [g]), stateBar(deck, g.notes, vlDone(deck, g))), vlDone(deck, g) ? goldFairy() : null)));
   if (ahead) rows.splice(ahead, 0, h('li', { class: 'vl-now', title: 'Darüber: VLs in der Zukunft' }, 'heute'));
   children.push(h('ul', { class: 'decks' }, ...rows));
   listView.show(children);

@@ -801,21 +801,37 @@ img.img-big { max-width: 100%; }
 
 /* Stapel/VL ohne offene Fragen: leicht grüner Hintergrund, ✦ als kleine Fee mit Sternenstaub */
 .deck.all-set { background: linear-gradient(90deg, color-mix(in srgb, var(--ready) 10%, transparent), transparent 75%); }
-.deck.has-exam { box-shadow: inset 3px 0 0 var(--violet); padding-left: 10px; }
-.exam-hint { color: var(--violet); font-size: .78rem; font-weight: 600; }
+.exam-hint { color: color-mix(in srgb, var(--violet) 45%, var(--muted)); font-size: .78rem; }
 /* Ausgeschaltete VL */
-.vl-switch { color: var(--muted); opacity: .6; flex: 0 0 auto; }
-.vl-switch:hover { opacity: 1; }
 .deck-row.off { background: color-mix(in srgb, var(--muted) 16%, transparent); }
 .deck-row.off .deck-title, .deck-row.off .vl-title { color: var(--muted); font-weight: 400; }
-/* Abgehakt (auch keine Todos und Vorschläge mehr): golden mit Pokal */
-.deck.finished { background: linear-gradient(90deg, color-mix(in srgb, var(--yellow) 22%, transparent), color-mix(in srgb, var(--yellow) 5%, transparent)); box-shadow: inset 3px 0 0 var(--yellow); border-radius: 8px; padding-left: 10px; }
-.done-badge {
-  padding: 1px 8px; border-radius: 10px; font-weight: 700; font-size: .8rem; color: var(--text);
-  background: linear-gradient(105deg, color-mix(in srgb, var(--yellow) 30%, transparent) 40%, color-mix(in srgb, var(--yellow) 75%, transparent) 50%, color-mix(in srgb, var(--yellow) 30%, transparent) 60%) 100% 0 / 300% 100%;
-  animation: gold-shine 6s ease-in-out infinite;
+/* Abgehakt (auch keine Todos und Vorschläge mehr): zart golden, ein goldenes ✦ flirrt über den ganzen Eintrag */
+.deck.finished { position: relative; background: linear-gradient(90deg, color-mix(in srgb, var(--yellow) 16%, transparent), color-mix(in srgb, var(--yellow) 4%, transparent)); }
+.gold-sky { position: absolute; inset: 0; container-type: size; overflow: hidden; pointer-events: none; }
+.gold-fly { position: absolute; left: 0; top: 0; width: 16px; height: 16px; line-height: 16px; text-align: center; animation: gold-fly 11s ease-in-out infinite; }
+.gold-sky .fairy-star { color: #e0a800; font-size: 1.05rem; text-shadow: 0 0 6px #e0a800, 0 0 12px color-mix(in srgb, #e0a800 60%, transparent); animation: gold-flutter .55s ease-in-out infinite; }
+.gold-sky .fairy-dust { background: #e0a800; box-shadow: 0 0 4px #e0a800; }
+@keyframes gold-fly {
+  0%, 100% { transform: translate(4cqw, 55cqh); }
+  7% { transform: translate(16cqw, 12cqh); }
+  13% { transform: translate(11cqw, 62cqh); }
+  21% { transform: translate(38cqw, 24cqh); }
+  27% { transform: translate(33cqw, 6cqh); }
+  35% { transform: translate(62cqw, 66cqh); }
+  41% { transform: translate(55cqw, 30cqh); }
+  50% { transform: translate(90cqw, 10cqh); }
+  56% { transform: translate(82cqw, 58cqh); }
+  63% { transform: translate(92cqw, 40cqh); }
+  72% { transform: translate(60cqw, 8cqh); }
+  78% { transform: translate(68cqw, 50cqh); }
+  87% { transform: translate(28cqw, 64cqh); }
+  93% { transform: translate(22cqw, 20cqh); }
 }
-@keyframes gold-shine { 0%, 60% { background-position: 100% 0; } 100% { background-position: 0 0; } }
+@keyframes gold-flutter {
+  0%, 100% { transform: translate(0, 0) rotate(-14deg) scale(.9); }
+  30% { transform: translate(2px, -3px) rotate(10deg) scale(1.15); }
+  65% { transform: translate(-2px, 1px) rotate(18deg) scale(1); }
+}
 .ki-badge { padding: 1px 8px; border-radius: 10px; font-weight: 600; font-size: .8rem; color: var(--violet); background: color-mix(in srgb, var(--violet) 14%, transparent); }
 .ki-badge.run { color: var(--muted); background: var(--surface); }
 .deck-progress { display: flex; align-items: center; gap: 12px; color: var(--muted); font-size: .85rem; white-space: nowrap; }
@@ -852,7 +868,8 @@ img.img-big { max-width: 100%; }
   100% { opacity: 0; transform: translate(var(--dx), var(--dy)) scale(0); }
 }
 @media (prefers-reduced-motion: reduce) {
-  .fairy-star, .fairy-dust, .done-badge { animation: none; }
+  .fairy-star, .fairy-dust, .gold-fly, .gold-sky .fairy-star { animation: none; }
+  .gold-fly { left: auto; right: 6px; top: 6px; }
 }
 
 /* VL wird geöffnet (Dateien werden eingelesen) */
