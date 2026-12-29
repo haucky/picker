@@ -243,10 +243,10 @@ function similarSection() {
     h('div', { class: 'btn-row' }, btn),
     h('p', { class: 'hint left' },
       'Am Computer mit lokalem Server (oben): berechnet für jede Frage (Dateiname) einen Vektor, speichert sie in ' +
-      `.picker/${EMBED_FILE} (danach nur Neues und Geändertes) und zeigt die ähnlichsten Fragenpaare. „Mit Sprachmodell ` +
+      `Picker/${EMBED_FILE} (danach nur Neues und Geändertes) und zeigt die ähnlichsten Fragenpaare. „Mit Sprachmodell ` +
       'prüfen“ lässt das schnelle Modell entscheiden, ob zwei Fragen wirklich dasselbe fragen. „Verwandt ab“: ab welcher ' +
       'Ähnlichkeit gespeicherte Fragen im VL-Editor (↔ N) und auf der Review-Rückseite als verwandt gezeigt werden (geht auch ' +
-      'ohne Server, z. B. am Handy). Einrichtung: README, „Ähnliche Fragen“.'),
+      'ohne Server; am Handy, sobald Obsidian Sync die Datei übertragen hat: „Andere Dateitypen synchronisieren“ einschalten). Einrichtung: README, „Ähnliche Fragen“.'),
     simBox,
   ];
 }

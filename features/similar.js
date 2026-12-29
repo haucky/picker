@@ -1,9 +1,10 @@
 // Ähnliche Fragen: Embeddings der Fragen (Dateinamen) über den lokalen Ollama-Server (llm.js: localUrl) berechnen,
-// in .picker/embeddings.json im Vault ablegen (synct mit) und ähnliche Fragen finden. Ob zwei ähnliche Fragen wirklich
+// in Picker/embeddings.json im Vault ablegen (synct mit „Andere Dateitypen synchronisieren“) und ähnliche Fragen finden.
+// Berechnen (embed) braucht Ollama, Lesen und Vergleichen gehen überall, auch am Handy. Ob zwei ähnliche Fragen wirklich
 // dasselbe fragen, entscheidet ein Sprachmodell (sameQuestion, Stufe „schnell“). Nur Logik; Oberfläche in Settings
 // (sync.js) und im Editor (conflicts.js).
 import { isConfig } from './srs.js';
-import { localUrl, localOn, chat } from './llm.js';
+import { localUrl, chat } from './llm.js';
 import { isStreamsConfig } from './streamsdoc.js';
 import { PROMPTS_PATH } from './prompts.js';
 
@@ -143,13 +144,8 @@ export async function similarPairs(store, { min = 0.8, limit = 200, onProgress =
 
 const dot = (a, b) => { let d = 0; for (let k = 0; k < a.length; k++) d += a[k] * b[k]; return Math.min(1, d / (127 * 127)); }; // Rundung (int8) kann knapp über 1 liegen
 
-/** Gespeicherten Stand für den Editor laden (nur mit eingeschaltetem lokalen Server); null, wenn es keinen gibt. */
+/** Gespeicherte Vektoren lesen (ohne Server): Stand mit `vecs` (Map Pfad → Vektor) oder null, wenn es (für dieses Modell) keine gibt. */
 export async function loadStore(core) {
-  return localOn() ? readVectors(core) : null;
-}
-
-/** Gespeicherte Vektoren lesen: Stand mit `vecs` (Map Pfad → Vektor) oder null, wenn es (für dieses Modell) keine gibt. */
-async function readVectors(core) {
   const store = parseStore(await core.readAppFile(FILE).catch(() => null), embedModel());
   if (!Object.keys(store.items).length) return null;
   store.vecs = new Map(Object.entries(store.items).map(([p, [, b64]]) => [p, unpack(b64)]));
@@ -173,7 +169,7 @@ const relatedCache = new Map(); // Pfad → [{ path, score }]
 export function vectors(core) {
   if (!shared || (sharedAt && Date.now() - sharedAt > 30000)) {
     sharedAt = 0;
-    shared = readVectors(core).catch(() => null).then((st) => { if (!st) sharedAt = Date.now(); return st; });
+    shared = loadStore(core).catch(() => null).then((st) => { if (!st) sharedAt = Date.now(); return st; });
   }
   return shared;
 }
@@ -185,7 +181,8 @@ export function resetVectors() { shared = null; sharedAt = 0; relatedCache.clear
 export async function relatedTo(core, path, { k = 5 } = {}) {
   if (relatedCache.has(path)) return relatedCache.get(path);
   const st = await vectors(core);
-  const vec = st?.vecs.get(path);
+  if (!st) return []; // nicht merken: die Datei kann noch per Sync ankommen
+  const vec = st.vecs.get(path);
   const out = vec ? nearest(st, vec, { min: relatedMin(), k, skip: (p) => p === path || !core.get(p) }) : [];
   relatedCache.set(path, out);
   return out;

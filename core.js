@@ -3,9 +3,10 @@
 
 const HIDDEN_DIRS = new Set(['.obsidian', '.trash', '.git', '.picker']);
 const SLIDES_DIR = 'ILIAS'; // Folien (oberste Ebene, siehe slidefiles.js): keine Notizen, beim Abgleich überspringen
-const KI_DIR = 'Picker/KI'; // Vorschläge von Claude (vlcheck.js): sichtbar, damit sie synchronisieren, aber keine Anhänge
+const APP_DIR = 'Picker';   // Dateien der App (Vorschläge von Claude, Embeddings): sichtbar, damit sie synchronisieren, aber keine Anhänge
 const READ_CONCURRENCY = 16;
 const CHANGE_LOG_DIR = '.picker';
+const OLD_APP_DIR = '.picker';                     // hier lagen die Embeddings früher (synct nicht)
 const CHANGE_LOG_FILE = 'changes.log';
 const LOG_OVERLAP = 60 * 1000;                     // Plugin schreibt gebündelt; Einträge können etwas später ankommen
 // Sicherheitsnetz für Änderungen, die nicht im Log stehen (siehe safetyCheck): ein getFile() je Notiz ist auf Android teuer
@@ -25,7 +26,7 @@ const DATE_TAG_RE = /^date\/(\d{4})[/-](\d{1,2})(?:[/-](\d{1,2}))?$/;
 
 /** .md-Datei außerhalb ausgeblendeter Ordner? */
 export function isNotePath(path) {
-  return path.toLowerCase().endsWith('.md') && !path.startsWith(SLIDES_DIR + '/') && !path.split('/').slice(0, -1).some((d) => HIDDEN_DIRS.has(d));
+  return path.toLowerCase().endsWith('.md') && !path.startsWith(SLIDES_DIR + '/') && !path.startsWith(APP_DIR + '/') && !path.split('/').slice(0, -1).some((d) => HIDDEN_DIRS.has(d));
 }
 
 /** Alle Tags einer Notiz ohne führendes '#', in Originalschreibweise, ohne Duplikate. */
@@ -742,22 +743,25 @@ export const core = {
     if (attachments.index) attachments.index.set(k, [...(attachments.index.get(k) || []), path]);
   },
 
-  /** App-Datei in .picker/ (z. B. Embeddings) als Text lesen; null, wenn es sie nicht gibt. */
+  /** App-Datei (z. B. Embeddings) als Text lesen: aus Picker/, sonst noch vom alten Ort .picker/; null, wenn es sie nicht gibt. */
   async readAppFile(name) {
-    try {
-      const dir = await this.vault.getDirectoryHandle(CHANGE_LOG_DIR);
-      return await (await (await dir.getFileHandle(name)).getFile()).text();
-    } catch (err) {
-      if (err.name === 'NotFoundError') return null;
-      throw err;
+    for (const d of [APP_DIR, OLD_APP_DIR]) {
+      try {
+        const dir = await this.vault.getDirectoryHandle(d);
+        return await (await (await dir.getFileHandle(name)).getFile()).text();
+      } catch (err) {
+        if (err.name !== 'NotFoundError') throw err;
+      }
     }
+    return null;
   },
 
-  /** App-Datei in .picker/ schreiben (Ordner und Datei werden bei Bedarf angelegt). */
+  /** App-Datei in Picker/ schreiben (Ordner und Datei werden bei Bedarf angelegt); danach die am alten Ort löschen. */
   async writeAppFile(name, text) {
     await this.requireAccess();
-    const dir = await this.vault.getDirectoryHandle(CHANGE_LOG_DIR, { create: true });
+    const dir = await this.vault.getDirectoryHandle(APP_DIR, { create: true });
     await write(await dir.getFileHandle(name, { create: true }), text);
+    try { await (await this.vault.getDirectoryHandle(OLD_APP_DIR)).removeEntry(name); } catch { /* gibt es dort nicht (mehr) */ }
   },
 
   /** Gibt es die Datei (beliebiger Typ)? */
@@ -844,7 +848,7 @@ async function listFiles(dir, prefix, out, all = false, onFound = null) {
   for await (const [name, handle] of dir.entries()) {
     const path = prefix ? `${prefix}/${name}` : name;
     if (handle.kind === 'directory') {
-      if (!HIDDEN_DIRS.has(name) && path !== SLIDES_DIR && path !== KI_DIR) subdirs.push(listFiles(handle, path, out, all, onFound));
+      if (!HIDDEN_DIRS.has(name) && path !== SLIDES_DIR && path !== APP_DIR) subdirs.push(listFiles(handle, path, out, all, onFound));
     } else if (all || name.toLowerCase().endsWith('.md')) {
       out.push({ path, name, handle });
       onFound?.(out.length);

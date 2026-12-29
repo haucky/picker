@@ -222,7 +222,8 @@
     <tr><td><code>Transkripte/</code></td><td class="wrap-ok">Live-Transkripte der Vorlesungen (<code>Stapel TT.MM.JJJJ.md</code>).</td></tr>
     <tr><td><code>ILIAS/</code></td><td class="wrap-ok">Folien und Literatur der Kurse – siehe <a href="#folien">Folien</a>.</td></tr>
     <tr><td><code>images/</code></td><td class="wrap-ok">Eingefügte Bilder (Screenshots, Ziehen).</td></tr>
-    <tr><td><code>.picker/</code></td><td class="wrap-ok">Technisches: Änderungs-Log des Obsidian-Plugins, Vektoren für ähnliche Fragen.</td></tr>
+    <tr><td><code>.picker/</code></td><td class="wrap-ok">Technisches, bleibt auf dem Gerät: Änderungs-Log des Obsidian-Plugins.</td></tr>
+    <tr><td><code>Picker/</code></td><td class="wrap-ok">Dateien der App, die mitsyncen: Vorschläge von Claude (<code>KI/</code>), Vektoren für ähnliche Fragen (<code>embeddings.json</code>).</td></tr>
     <tr><td><code>.trash/</code></td><td class="wrap-ok">Papierkorb – gelöschte Fragen landen hier (wie in Obsidian).</td></tr>
   </table></div>
 
@@ -511,7 +512,8 @@ exam-retention: 0.95      <span class="dim"># am Klausurtag</span>
   </table></div>
   <p><b>Stufen:</b> „Schnell“ für Korrektur und Vergleiche, „Gut“ für Erklärungen, Aufteilen, Diagramme. In Settings je Anbieter änderbar.</p>
   <h3 id="aehnliche">Ähnliche Fragen</h3>
-  <p><b>Settings → Ähnliche Fragen → Berechnen &amp; vergleichen</b> (braucht Ollama mit <code>qwen3-embedding:0.6b</code>). Danach erkennt der Editor Dubletten (<b>≈</b>) und zeigt verwandte Fragen (<b>↔</b>) – das Nachschlagen klappt dann auch am Handy.</p>
+  <p><b>Settings → Ähnliche Fragen → Berechnen &amp; vergleichen</b> (braucht Ollama mit <code>qwen3-embedding:0.6b</code>). Danach erkennt der Editor Dubletten (<b>≈</b>) und zeigt verwandte Fragen (<b>↔</b>) – das Nachschlagen klappt dann auch am Handy, ohne Server.</p>
+  <p><b>Am Handy:</b> Die Vektoren liegen in <code>Picker/embeddings.json</code> und kommen über Obsidian Sync, wenn dort <b>Andere Dateitypen synchronisieren</b> eingeschaltet ist (auf beiden Geräten; über 5 MB nur im Tarif Plus). Berechnet wird nur am Computer. Nach neuen Fragen dort ab und zu neu berechnen, sonst zeigen sie keine verwandten.</p>
 </section>
 
 <!-- ================================================================ -->
