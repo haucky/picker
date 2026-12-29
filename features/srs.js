@@ -644,6 +644,29 @@ export function countStates(notes) {
 
 export const isConfig = (path) => path.toLowerCase() === CONFIG_PATH.toLowerCase();
 
+/* ---------- Ganze VL ausschalten ---------- */
+
+const BEFORE_FIELD = 'review-state-vorher'; // Status vor dem Ausschalten, damit Einschalten ihn genau wiederherstellt
+
+const before = (text) => { const v = parseFrontmatter(text)[BEFORE_FIELD]; return STATES.includes(v) ? v : null; };
+
+/** Ausgeschaltete VL: alle Fragen „nicht abfragen“, und zwar über den Schalter (nur von Hand grau zählt nicht). */
+export const isOff = (notes) => notes.length > 0 && notes.every((n) => reviewState(n.text) === 'skip') && notes.some((n) => before(n.text));
+
+/** Frage ausschalten (nicht abfragen, Status gemerkt; Lernstand bleibt). */
+export function switchOff(text) {
+  const st = reviewState(text);
+  if (st === 'skip' && before(text)) return text;
+  return setFrontmatterFields(setReviewState(text, 'skip'), { [BEFORE_FIELD]: st });
+}
+
+/** Wieder einschalten: gemerkter Status (ohne gemerkten bleibt sie, wie sie ist). */
+export function switchOn(text) {
+  const st = before(text);
+  const clean = setFrontmatterFields(text, { [BEFORE_FIELD]: null });
+  return st && reviewState(text) === 'skip' ? setReviewState(clean, st) : clean;
+}
+
 /* ---------- Karten ---------- */
 
 /**

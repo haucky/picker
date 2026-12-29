@@ -12,10 +12,10 @@ import { keepBackup, getBackup, dropBackup, backupTime, createSteps } from './ba
 import { bindDeckMenu } from './deckmenu.js';
 import { setSlidesContext, toggleSlides, refreshSlideList, openSlideFile, fileLabel } from './slides.js';
 import { acceptFiles, createFilesPanel, filesOfDay } from './slidefiles.js';
-import { createVLCheck } from './vlcheck.js';
+import { createVLCheck, createSuggestions, describe } from './vlcheck.js';
 import {
   CONFIG_PATH, parseDecks, inDeck, isConfig, today, dayToGerman, reviewState, nextReviewState, countStates, setVLTitle,
-  srState, resetLearning, addDeck, tagFromName, isKeep, dayToIso, isoToDay,
+  srState, resetLearning, addDeck, tagFromName, isKeep, dayToIso, isoToDay, isOff, switchOff, switchOn,
 } from './srs.js';
 import {
   todos, todoItems, todoText, groupByDay, dayOfNote, PRIO_LABEL, buildDoc, parseDoc, planSave, roundtripIssues, baseTags, parseQuestion, parseDayLine,
@@ -45,6 +45,9 @@ let kbdNav = false;     // ohne Filter erscheint die Markierung erst mit dem ers
 let deckPushed = false; // hat das geöffnete Fach einen eigenen Verlaufseintrag (openDeck)?
 let markDeck = null;    // nach Esc aus dem Editor: dieses Fach in der Übersicht markieren
 let matchCount = 0;
+let suggestions;         // offene Vorschläge von Claude je VL (Picker/KI/)
+let suggestionsAt = 0;  // wann zuletzt nachgesehen
+const SUGGEST_EVERY = 15000;
 
 /* ---------- Daten ---------- */
 
@@ -113,6 +116,84 @@ function stateBar(deck, notes) {
       .map((k) => h('span', { class: 'state-seg ' + k, style: `flex-grow: ${c[k]}` }))));
 }
 
+/* ---------- Vorschläge von Claude und „abgehakt“ ---------- */
+
+/** Nachsehen, was in Picker/KI/ liegt (höchstens alle 15 s, mit `force` sofort); bei Neuem die Liste neu zeichnen. */
+async function loadSuggestions(force = false) {
+  if (!force && Date.now() - suggestionsAt < SUGGEST_EVERY) return;
+  suggestionsAt = Date.now();
+  const changed = await suggestions.load();
+  if (!suggestions.ready) suggestionsAt = 0; // noch kein Zugriff auf den Vault
+  if (changed && !ed && !root.hidden) listView.request(renderList);
+}
+
+/** Vorschläge zu einer VL (Gruppe aus groupByDay), null = noch nicht gelesen. */
+const suggestionsFor = (deck, g) => suggestions.get(deck, g.day, g.notes.map((n) => `${n.path}:${n.mtime}:${n.size}`).join('|'),
+  () => buildDoc(g.notes, baseTags(g.notes.map((n) => n.text), deck.tag, g.day)));
+
+/** VL abgehakt: alle Fragen bereit (oder „nicht abfragen“), kein Todo, kein offener Vorschlag und keine laufende Anfrage. */
+function vlDone(deck, g) {
+  if (!allSet(g.notes) || isOff(g.notes) || countTodos(g.notes)) return false;
+  const s = suggestionsFor(deck, g);
+  return !!s && !s.open.length && ['nie', 'aus', 'fertig'].includes(s.status);
+}
+
+/** VLs, die zählen (ohne ausgeschaltete). */
+const activeVLs = (groups) => groups.filter((g) => !isOff(g.notes));
+
+/** Ganze VL aus- bzw. einschalten: alle Fragen „nicht abfragen“ bzw. zurück auf ihren Status von vorher. */
+async function toggleVL(deck, g) {
+  if (busy) return;
+  if (loadDraft(draftKey(deck, g.day))) { ui.toast('In dieser VL ist noch ein ungespeicherter Entwurf – erst öffnen und speichern', 4000); return; }
+  const off = isOff(g.notes);
+  busy = true;
+  let failed = null;
+  for (const n of g.notes) {
+    try { await core.update(n.path, (text) => (off ? switchOn(text) : switchOff(text))); } catch (err) { failed = err; break; }
+  }
+  busy = false;
+  renderList();
+  listView.flush();
+  if (failed) ui.toast('Nicht alle Fragen geändert: ' + failed.message, 5000);
+  else ui.toast(`VL vom ${dayLabel(g.day)} ${off ? 'wieder eingeschaltet' : 'ausgeschaltet – ihre Fragen werden nicht abgefragt'}`, 3500);
+}
+
+const RUNNING = { angefragt: 'angefragt', arbeitet: 'arbeitet …', fehler: 'Fehler' };
+
+/** „✦ 12 Vorschläge“ (Tooltip: welche) bzw. ob Claude noch an einer Anfrage sitzt; für ein Fach die Summe seiner VLs. */
+function suggestBadge(deck, groups) {
+  const all = groups.map((g) => suggestionsFor(deck, g)).filter(Boolean);
+  const open = all.flatMap((s) => s.open);
+  const run = all.find((s) => RUNNING[s.status]);
+  return [
+    open.length ? h('span', { class: 'ki-badge', title: 'Noch nicht entschieden: ' + describe(open) }, '✦ ' + plural(open.length, 'Vorschlag', 'Vorschläge')) : null,
+    run ? h('span', { class: 'ki-badge run', title: 'Anfrage an Claude' }, '✦ ' + RUNNING[run.status]) : null,
+  ];
+}
+
+const doneBadge = () => h('span', { class: 'done-badge', title: 'Keine offenen Fragen, Todos und Vorschläge mehr – nur noch reviewen' }, '🏆 abgehakt');
+
+/** Fortschritt eines Fachs oben in seiner VL-Liste: „5 von 13 VLs abgehakt“ mit Balken, am Ziel ein goldener Kasten. */
+function progressBox(done, total) {
+  if (total && done === total) {
+    return h('div', { class: 'deck-trophy' }, h('span', { class: 'trophy', 'aria-hidden': 'true' }, '🏆'),
+      h('div', {}, h('strong', {}, 'Alles abgehakt!'), h('div', { class: 'deck-sub' }, 'Keine offenen Fragen, Todos und Vorschläge – ab jetzt nur noch Karten reviewen.')));
+  }
+  return h('div', { class: 'deck-progress' }, h('span', {}, `${done} von ${plural(total, 'VL', 'VLs')} abgehakt`),
+    h('span', { class: 'progress-bar' }, h('span', { style: `width: ${(100 * done) / total}%` })));
+}
+
+/** Nach dem Schließen einer VL: Vorschläge neu lesen und feiern, wenn sie (oder das ganze Fach) gerade fertig geworden ist. */
+async function afterClose({ deck, day, wasDone }, written) {
+  await Promise.resolve(written).catch(() => {});
+  await loadSuggestions(true);
+  if (wasDone !== false) return;
+  const groups = groupByDay(core.list(), deck);
+  const g = groups.find((x) => x.day === day);
+  if (!g || !vlDone(deck, g)) return;
+  ui.toast(activeVLs(groups).every((x) => vlDone(deck, x)) ? `🏆 ${deck.name}: alles abgehakt! Ab jetzt nur noch Karten reviewen.` : `🏆 VL vom ${dayLabel(day)} abgehakt`, 5000);
+}
+
 /* ---------- Übersicht: Stapel ---------- */
 
 const matches = (text) => !filter || text.toLowerCase().includes(filter.toLowerCase());
@@ -146,6 +227,7 @@ function renderList() {
   if (ed) return;
   firstMatch = null;
   fairySeed = 0;
+  loadSuggestions();
   const ds = decks();
   const notes = core.list();
   if (deckIndex != null && !ds[deckIndex]) deckIndex = null;
@@ -171,12 +253,17 @@ function renderList() {
     children.push(h('ul', { class: 'decks' }, ...shown.map(({ d, i }, k) => {
       const groups = groupByDay(notes, d);
       const all = groups.flatMap((g) => g.notes);
-      return bindDeckMenu(h('li', { title: 'Rechtsklick: Klausur, neue Karten pro Tag …' }, h('button', { type: 'button', class: 'deck' + (allSet(all) ? ' all-set' : '') + activeCls(k), onclick: () => openDeck(i) },
+      const on = activeVLs(groups);
+      const done = on.filter((g) => vlDone(d, g)).length;
+      const complete = done > 0 && done === on.length;
+      return bindDeckMenu(h('li', { title: 'Rechtsklick: Klausur, neue Karten pro Tag …' }, h('button', { type: 'button', class: 'deck' + (complete ? ' finished' : allSet(all) ? ' all-set' : '') + activeCls(k), onclick: () => openDeck(i) },
         h('div', { class: 'deck-main' },
           h('div', { class: 'deck-title' }, d.name),
-          h('div', { class: 'deck-sub' }, '#' + d.tag)),
+          h('div', { class: 'deck-sub' }, '#' + d.tag + (done && !complete ? ` · 🏆 ${done} von ${on.length}` : ''))),
         h('div', { class: 'deck-counts' },
-          todoBadge(countTodos(all)),
+          complete ? doneBadge() : null,
+          todoBadge(countTodos(on.flatMap((g) => g.notes))),
+          ...suggestBadge(d, on),
           stateBar(d, all),
           h('span', { class: 'muted' }, `${plural(groups.filter((g) => g.day != null).length, 'VL', 'VLs')} · ${plural(all.length, 'Frage', 'Fragen')}`)))), ui, d);
     })));
@@ -266,9 +353,11 @@ function renderDeck(deck, notes) {
     children.push(h('div', { class: 'vl-new' }, btn, titleIn));
   }
   children.push(pastVL(deck, groups));
+  const on = activeVLs(groups);
+  if (suggestions.ready && on.length && !filter) children.push(progressBox(on.filter((g) => vlDone(deck, g)).length, on.length));
 
   const open = [];
-  for (const g of groups) {
+  for (const g of on) {
     for (const n of g.notes) for (const { text: t, prio } of todoItems(n.text)) open.push({ g, n, t, prio });
   }
   open.sort((a, b) => b.prio - a.prio); // wichtigste zuerst, sonst wie bisher (stabil)
@@ -290,13 +379,17 @@ function renderDeck(deck, notes) {
   else if (!shown.length) children.push(h('p', { class: 'hint left' }, `Keine VL passt zu „${filter}“.`));
   // Balken „heute“: darüber liegen künftige VLs (nur, wenn es welche gibt)
   const ahead = shown.filter((g) => g.day != null && g.day > day).length;
-  const rows = shown.map((g, k) => h('li', {},
-    h('button', { type: 'button', class: 'deck' + (allSet(g.notes) ? ' all-set' : '') + activeCls(k), onclick: (e) => openVL(deck, g.day, null, e.currentTarget) },
+  const rows = shown.map((g, k) => h('li', { class: 'deck-row' + (isOff(g.notes) ? ' off' : '') },
+    h('button', { type: 'button', class: 'deck' + (isOff(g.notes) ? '' : vlDone(deck, g) ? ' finished' : allSet(g.notes) ? ' all-set' : '') + activeCls(k), onclick: (e) => openVL(deck, g.day, null, e.currentTarget) },
       h('div', { class: 'deck-main' },
         h('div', { class: 'deck-title' }, dayLabel(g.day),
           deck.titles.get(g.day) ? h('span', { class: 'vl-title' }, ' · ' + deck.titles.get(g.day)) : null),
         h('div', { class: 'deck-sub' }, plural(g.notes.length, 'Frage', 'Fragen'))),
-      h('div', { class: 'deck-counts' }, todoBadge(countTodos(g.notes)), stateBar(deck, g.notes)))));
+      isOff(g.notes) ? h('div', { class: 'deck-counts' }, h('span', { class: 'ki-badge run' }, 'aus'))
+        : h('div', { class: 'deck-counts' }, vlDone(deck, g) ? doneBadge() : null, todoBadge(countTodos(g.notes)), ...suggestBadge(deck, [g]), stateBar(deck, g.notes))),
+    g.notes.length ? h('button', { type: 'button', class: 'icon-btn vl-switch', 'aria-pressed': String(!isOff(g.notes)), onclick: () => toggleVL(deck, g),
+      'aria-label': isOff(g.notes) ? 'VL einschalten' : 'VL ausschalten',
+      title: isOff(g.notes) ? 'VL wieder einschalten (Fragen bekommen ihren Status von vorher)' : 'VL ausschalten, z. B. nicht klausurrelevant: Fragen grau, werden nicht abgefragt' }, '⏻') : null));
   if (ahead) rows.splice(ahead, 0, h('li', { class: 'vl-now', title: 'Darüber: VLs in der Zukunft' }, 'heute'));
   children.push(h('ul', { class: 'decks' }, ...rows));
   listView.show(children);
@@ -438,6 +531,7 @@ async function openVL(deck, day, focus, btn) {
   const restore = draft && (draft.text !== base || statesDiffer(new Map(Object.entries(draft.states || {})), states));
   ed = {
     deck, day, originals, base, draftKey: key,
+    wasDone: suggestions.ready ? vlDone(deck, { day, notes: originals }) : null, // für afterClose()
     states: restore && draft.states ? new Map([...states, ...Object.entries(draft.states)]) : new Map(states),
     statesBase: states,
     renames: new Map(restore && draft.renames ? Object.entries(draft.renames) : []), // neuer Titel → alter Titel
@@ -835,6 +929,7 @@ function closeEditor({ discard = false } = {}) {
   }
   ed.conflicts.destroy();
   ed.check?.destroy();
+  afterClose(ed, ed.check?.settled());
   ed.cm?.destroy();
   detachLecture();
   setSlidesContext(null);
@@ -1278,6 +1373,7 @@ export default {
     root = _root;
     ui = _ui;
     core = ui.core;
+    suggestions = createSuggestions(core);
     listEl = h('div', { class: 'study-list' });
     editEl = h('div', { class: 'study-edit', hidden: true });
     // nicht neu zeichnen, während eine VL geöffnet wird oder im Titel-Feld getippt wird
@@ -1364,6 +1460,10 @@ export default {
       }
       if (e.key.length === 1 && (filter || e.key !== ' ')) { e.preventDefault(); setFilter(filter + e.key); }
     });
+
+    // Vorschläge: sobald der Vault lesbar ist und wenn man zur App zurückkommt (evtl. per Sync Neues da)
+    core.on('status', ({ needsPermission }) => { if (!suggestions.ready && !needsPermission && !root.hidden && !ed) loadSuggestions(); });
+    document.addEventListener('visibilitychange', () => { if (!document.hidden && !root.hidden && !ed) loadSuggestions(true); });
 
     let queued = false;
     core.on('change', () => {

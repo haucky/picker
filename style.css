@@ -801,6 +801,26 @@ img.img-big { max-width: 100%; }
 
 /* Stapel/VL ohne offene Fragen: leicht grüner Hintergrund, ✦ als kleine Fee mit Sternenstaub */
 .deck.all-set { background: linear-gradient(90deg, color-mix(in srgb, var(--ready) 10%, transparent), transparent 75%); }
+/* Ausgeschaltete VL */
+.vl-switch { color: var(--muted); opacity: .6; flex: 0 0 auto; }
+.vl-switch:hover { opacity: 1; }
+.deck-row.off { background: color-mix(in srgb, var(--muted) 16%, transparent); }
+.deck-row.off .deck-title, .deck-row.off .vl-title { color: var(--muted); font-weight: 400; }
+/* Abgehakt (auch keine Todos und Vorschläge mehr): golden mit Pokal */
+.deck.finished { background: linear-gradient(90deg, color-mix(in srgb, var(--yellow) 22%, transparent), color-mix(in srgb, var(--yellow) 5%, transparent)); box-shadow: inset 3px 0 0 var(--yellow); border-radius: 8px; padding-left: 10px; }
+.done-badge {
+  padding: 1px 8px; border-radius: 10px; font-weight: 700; font-size: .8rem; color: var(--text);
+  background: linear-gradient(105deg, color-mix(in srgb, var(--yellow) 30%, transparent) 40%, color-mix(in srgb, var(--yellow) 75%, transparent) 50%, color-mix(in srgb, var(--yellow) 30%, transparent) 60%) 100% 0 / 300% 100%;
+  animation: gold-shine 6s ease-in-out infinite;
+}
+@keyframes gold-shine { 0%, 60% { background-position: 100% 0; } 100% { background-position: 0 0; } }
+.ki-badge { padding: 1px 8px; border-radius: 10px; font-weight: 600; font-size: .8rem; color: var(--violet); background: color-mix(in srgb, var(--violet) 14%, transparent); }
+.ki-badge.run { color: var(--muted); background: var(--surface); }
+.deck-progress { display: flex; align-items: center; gap: 12px; color: var(--muted); font-size: .85rem; white-space: nowrap; }
+.progress-bar { flex: 1; height: 7px; border-radius: 4px; overflow: hidden; background: var(--line); }
+.progress-bar > span { display: block; height: 100%; border-radius: 4px; background: var(--yellow); }
+.deck-trophy { display: flex; align-items: center; gap: 12px; padding: 12px; border: 2px solid var(--yellow); border-radius: 12px; background: color-mix(in srgb, var(--yellow) 14%, transparent); }
+.trophy { font-size: 2rem; }
 .fairy { position: relative; display: inline-block; width: 14px; height: 14px; line-height: 14px; text-align: center; }
 .fairy-star {
   display: inline-block; color: var(--ready); font-size: .9rem;
@@ -830,7 +850,7 @@ img.img-big { max-width: 100%; }
   100% { opacity: 0; transform: translate(var(--dx), var(--dy)) scale(0); }
 }
 @media (prefers-reduced-motion: reduce) {
-  .fairy-star, .fairy-dust { animation: none; }
+  .fairy-star, .fairy-dust, .done-badge { animation: none; }
 }
 
 /* VL wird geöffnet (Dateien werden eingelesen) */

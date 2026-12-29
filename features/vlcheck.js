@@ -82,6 +82,107 @@ export function mergeMemos(own, others, reqId) {
 /** Schlüssel der VL in den Dateinamen (Fach + Datum). */
 export const checkKey = (deck, day) => `${deck.name.normalize('NFC').replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '')}_${dayToIso(day)}`;
 
+/* ---------- Offene Vorschläge je VL (Übersichten in Study) ---------- */
+
+/** Jetziger Titel einer Frage aus der Anfrage: umbenannt, per Vorschlag geändert oder von Hand umgetippt. */
+function currentTitle(text, req, memo, title, renamed = (t) => t) {
+  const now = renamed(title);
+  const known = now !== title ? now : renamed(memo.titel?.[title] ?? title);
+  const list = text ? blocks(text) : [];
+  if (!list.length || list.some((b) => b.title === known)) return known;
+  // von Hand umgetippt: die ähnlichste Frage, die es bei der Anfrage noch nicht gab
+  const old = new Set((req?.notizen || []).map((n) => n.frage));
+  const best = list.filter((b) => !old.has(b.title)).map((b) => ({ t: b.title, v: similar(b.title, known) })).sort((a, b) => b.v - a.v)[0];
+  return best?.v >= 0.6 ? best.t : known;
+}
+
+/** Ist ein nicht entschiedener Vorschlag noch nötig? Nein, wenn die Person ihn selbst erledigt hat (Titel geändert, Tippfehler weg, Beleg da). */
+function stillOpen(text, s, title) {
+  if (s.art === 'titel') return title === s.frage;
+  if (s.art === 'tippfehler') return !!locate(text, s, title);
+  if (s.art === 'beleg') return belegSpot(text, s, title) != null;
+  return true;
+}
+
+/**
+ * Liest alle Anfragen, Antworten und Entscheidungen aus Picker/KI/, um je VL zu zählen, was noch offen ist – mit denselben
+ * Regeln wie im Editor. load() → true, wenn sich etwas geändert hat; `ready` = einmal gelesen (vorher weiß man nichts).
+ */
+export function createSuggestions(core) {
+  const files = new Map();  // Dateiname → { stamp, data }
+  const counts = new Map(); // Schlüssel → { stamp, open }
+  let vls = null;           // Schlüssel → { req, res, memos, stamp }
+  let sig = '';
+  let last = Promise.resolve(false);
+
+  async function scan() {
+    let entries = [];
+    try {
+      let d = core.vault;
+      if (!d) return false;
+      for (const name of DIR) d = await d.getDirectoryHandle(name);
+      for await (const e of d.entries()) if (/^(anfrage|antwort|gemerkt)-.+\.json$/.test(e[0])) entries.push(e);
+    } catch (err) {
+      if (err.name !== 'NotFoundError') return false; // z. B. noch kein Zugriff: später nochmal
+      entries = [];
+    }
+    await Promise.all(entries.map(async ([name, handle]) => {
+      try {
+        const file = await handle.getFile();
+        const stamp = `${file.lastModified}/${file.size}`;
+        if (files.get(name)?.stamp !== stamp) files.set(name, { stamp, data: JSON.parse(await file.text()) });
+      } catch { /* wird gerade geschrieben oder ist weg: alter Stand bleibt bis zum nächsten Mal */ }
+    }));
+    const there = new Set(entries.map(([name]) => name));
+    for (const name of files.keys()) if (!there.has(name)) files.delete(name);
+    const next = new Map();
+    for (const name of [...files.keys()].sort()) {
+      const [, what, key] = /^(anfrage|antwort|gemerkt)-(.+?)(?:@.*)?\.json$/.exec(name.normalize('NFC'));
+      const { stamp, data } = files.get(name);
+      if (!next.has(key)) next.set(key, { req: null, res: null, memos: [], stamp: '' });
+      const vl = next.get(key);
+      vl.stamp += `${name}:${stamp};`;
+      if (what === 'anfrage') vl.req = data; else if (what === 'antwort') vl.res = data; else vl.memos.push(data);
+    }
+    const now = [...next.values()].map((v) => v.stamp).join('');
+    const changed = !vls || now !== sig;
+    vls = next;
+    sig = now;
+    return changed;
+  }
+
+  return {
+    get ready() { return !!vls; },
+    load() { return (last = last.then(scan, scan)); },
+    /**
+     * Stand einer VL: { status: 'nie' | 'aus' (ausgeblendet) | 'angefragt' | 'arbeitet' | 'fehler' | 'fertig', open: offene
+     * Vorschläge } oder null (noch nicht gelesen). `stamp` steht für den Stand der Notizen, `text()` liefert sie als Dokument.
+     */
+    get(deck, day, stamp, text) {
+      if (!vls) return null;
+      const key = day == null ? null : checkKey(deck, day);
+      const vl = vls.get(key);
+      if (!vl?.req) return { status: 'nie', open: [] };
+      const { req, res } = vl;
+      const memo = mergeMemos({}, vl.memos, req.id);
+      if (memo.gesehen === req.id) return { status: 'aus', open: [] };
+      if (res?.id !== req.id) return { status: 'angefragt', open: [] };
+      if (res.status !== 'fertig') return { status: res.status, open: [] };
+      const mark = vl.stamp + stamp;
+      if (counts.get(key)?.mark !== mark) {
+        const left = res.vorschlaege.filter((s) => s && !memo.entschieden[s.id]);
+        const doc = left.length ? text() : '';
+        counts.set(key, { mark, open: left.filter((s) => stillOpen(doc, s, currentTitle(doc, req, memo, s.frage))) });
+      }
+      return { status: 'fertig', open: counts.get(key).open };
+    },
+  };
+}
+
+/** „3 Korrekturen · 2 Tippfehler · 5 Belege“ für eine Liste von Vorschlägen. */
+export const describe = (list) => [...KINDS, { art: 'frage', one: 'neue Frage', many: 'neue Fragen' }, { art: 'beleg', one: 'Beleg', many: 'Belege' }]
+  .map((k) => [list.filter((s) => kindOf(s) === k.art).length, k]).filter(([n]) => n).map(([n, k]) => plural(n, k.one, k.many)).join(' · ');
+
 /* ---------- Stelle im Text finden und Änderung berechnen (ohne DOM) ---------- */
 
 let lastBlocks = []; // je Tastendruck fragen viele Vorschläge nach demselben Text (beim Tippen: alter und neuer Stand)
@@ -310,22 +411,12 @@ export function createVLCheck(ui, opts) {
   /* ----- Stand ----- */
 
   /** Jetziger Titel einer Frage aus der Anfrage; `memo.titel` kennt angenommene neue Titel auch nach dem Speichern noch. */
-  const titleNow = (title) => {
-    const now = opts.titleNow(title);
-    const known = now !== title ? now : opts.titleNow(memo.titel?.[title] ?? title);
-    const list = cm ? blocks(cm.value) : [];
-    if (!list.length || list.some((b) => b.title === known)) return known;
-    // von Hand umgetippt: die ähnlichste Frage, die es bei der Anfrage noch nicht gab
-    const old = new Set((req?.notizen || []).map((n) => n.frage));
-    const best = list.filter((b) => !old.has(b.title)).map((b) => ({ t: b.title, v: similar(b.title, known) })).sort((a, b) => b.v - a.v)[0];
-    return best?.v >= 0.6 ? best.t : known;
-  };
+  const titleNow = (title) => currentTitle(cm?.value ?? '', req, memo, title, opts.titleNow);
 
   const undecided = () => (res?.status === 'fertig' ? res.vorschlaege.filter((s) => !memo.entschieden[s.id]) : []);
   /** Offene Änderungen im Text; was die Person inzwischen selbst erledigt hat (Titel geändert, Tippfehler weg), fällt weg. */
   const open = () => undecided().filter((s) => KINDS.some((k) => k.art === s.art)
-    && (s.art !== 'titel' || titleNow(s.frage) === s.frage)
-    && (s.art !== 'tippfehler' || !cm || locate(cm.value, s, titleNow(s.frage))));
+    && (!cm || stillOpen(cm.value, s, titleNow(s.frage))));
   const typos = () => open().filter((s) => s.art === 'tippfehler');
   const changes = () => open().filter((s) => s.art !== 'tippfehler');
   const kinds = (list) => KINDS.map((k) => [list.filter((s) => kindOf(s) === k.art).length, k]).filter(([n]) => n).map(([n, k]) => plural(n, k.one, k.many)).join(' · ');
@@ -959,6 +1050,8 @@ export function createVLCheck(ui, opts) {
       }
       saveMemo();
     },
+    /** Wartet, bis die letzte Entscheidung geschrieben ist. */
+    settled: () => writing,
     destroy() { closed = true; barWatch.disconnect(); clearTimeout(timer); document.removeEventListener('keydown', onKey, true); active = null; paintFoot(); document.body.classList.remove('vlc-fragen'); cm = null; },
   };
 }
