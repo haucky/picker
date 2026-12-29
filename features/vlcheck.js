@@ -96,17 +96,16 @@ function currentTitle(text, req, memo, title, renamed = (t) => t) {
   return best?.v >= 0.6 ? best.t : known;
 }
 
-/** Ist ein nicht entschiedener Vorschlag noch nötig? Nein, wenn die Person ihn selbst erledigt hat (Titel geändert, Tippfehler weg, Beleg da). */
+/** Ist ein nicht entschiedener Vorschlag noch nötig? Nein, wenn die Person ihn selbst erledigt hat (Titel geändert, Tippfehler weg). */
 function stillOpen(text, s, title) {
   if (s.art === 'titel') return title === s.frage;
   if (s.art === 'tippfehler') return !!locate(text, s, title);
-  if (s.art === 'beleg') return belegSpot(text, s, title) != null;
   return true;
 }
 
 /**
- * Liest alle Anfragen, Antworten und Entscheidungen aus Picker/KI/, um je VL zu zählen, was noch offen ist – mit denselben
- * Regeln wie im Editor. load() → true, wenn sich etwas geändert hat; `ready` = einmal gelesen (vorher weiß man nichts).
+ * Liest alle Anfragen, Antworten und Entscheidungen aus Picker/KI/, um je VL zu zählen, was noch zu prüfen ist – mit denselben
+ * Regeln wie im Editor, aber ohne Belege und Tippfehler (die nimmt man ohne Prüfen an, sie sind keine Arbeit). load() → true, wenn sich etwas geändert hat; `ready` = einmal gelesen (vorher weiß man nichts).
  */
 export function createSuggestions(core) {
   const files = new Map();  // Dateiname → { stamp, data }
@@ -173,7 +172,7 @@ export function createSuggestions(core) {
       if (res.status !== 'fertig') return { status: res.status, open: [] };
       const mark = vl.stamp + stamp;
       if (counts.get(key)?.mark !== mark) {
-        const left = res.vorschlaege.filter((s) => s && !memo.entschieden[s.id]);
+        const left = res.vorschlaege.filter((s) => s && !['beleg', 'tippfehler'].includes(s.art) && !memo.entschieden[s.id]);
         const doc = left.length ? text() : '';
         counts.set(key, { mark, open: left.filter((s) => stillOpen(doc, s, currentTitle(doc, req, memo, s.frage))) });
       }
@@ -182,8 +181,8 @@ export function createSuggestions(core) {
   };
 }
 
-/** „3 Korrekturen · 2 Tippfehler · 5 Belege“ für eine Liste von Vorschlägen. */
-export const describe = (list) => [...KINDS, { art: 'frage', one: 'neue Frage', many: 'neue Fragen' }, { art: 'beleg', one: 'Beleg', many: 'Belege' }, { art: 'rueckmeldung', one: 'Rückmeldung', many: 'Rückmeldungen' }]
+/** „3 Korrekturen · 2 Ergänzungen · 1 neue Frage“ für eine Liste von Vorschlägen. */
+export const describe = (list) => [...KINDS, { art: 'frage', one: 'neue Frage', many: 'neue Fragen' }, { art: 'rueckmeldung', one: 'Rückmeldung', many: 'Rückmeldungen' }]
   .map((k) => [list.filter((s) => kindOf(s) === k.art).length, k]).filter(([n]) => n).map(([n, k]) => plural(n, k.one, k.many)).join(' · ');
 
 /* ---------- Stelle im Text finden und Änderung berechnen (ohne DOM) ---------- */
