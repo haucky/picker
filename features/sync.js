@@ -14,7 +14,7 @@ import { PROMPTS_PATH, parsePrompts } from './prompts.js';
 import { contextOf } from './studydoc.js';
 import {
   FILE as EMBED_FILE, DEFAULT_MODEL, embedModel, setEmbedModel, parseStore, updateStore, similarPairs, sameQuestion,
-  judgedSame, seedJudged, judgedJSON, resetVectors, RELATED_MINS, relatedMin, setRelatedMin,
+  judgedSame, seedJudged, judgedJSON, resetVectors, work, RELATED_MINS, relatedMin, setRelatedMin,
 } from './similar.js';
 
 const SHOW_ENTRIES = 30;
@@ -243,7 +243,7 @@ function similarSection() {
     h('div', { class: 'btn-row' }, btn),
     h('p', { class: 'hint left' },
       'Am Computer mit lokalem Server (oben): berechnet für jede Frage (Dateiname) einen Vektor, speichert sie in ' +
-      `Picker/${EMBED_FILE} (danach nur Neues und Geändertes) und zeigt die ähnlichsten Fragenpaare. „Mit Sprachmodell ` +
+      `Picker/${EMBED_FILE} (danach nur Neues und Geändertes, das holt die App auch von selbst beim Start nach) und zeigt die ähnlichsten Fragenpaare. „Mit Sprachmodell ` +
       'prüfen“ lässt das schnelle Modell entscheiden, ob zwei Fragen wirklich dasselbe fragen. „Verwandt ab“: ab welcher ' +
       'Ähnlichkeit gespeicherte Fragen im VL-Editor (↔ N) und auf der Review-Rückseite als verwandt gezeigt werden (geht auch ' +
       'ohne Server; am Handy, sobald Obsidian Sync die Datei übertragen hat: „Andere Dateitypen synchronisieren“ einschalten). Einrichtung: README, „Ähnliche Fragen“.'),
@@ -258,7 +258,8 @@ async function runSimilar(btn) {
     if (!core.fsStuck) ui.toast('Zugriff auf den Vault wurde nicht erlaubt.', 4000);
     return;
   }
-  simRunning = true;
+  if (work.busy) return ui.toast('Neue Fragen werden gerade im Hintergrund berechnet – gleich nochmal', 4000);
+  simRunning = work.busy = true;
   btn.disabled = true;
   const status = h('p', { class: 'hint left' }, 'Lade gespeicherte Vektoren …');
   simBox.replaceChildren(status);
@@ -284,7 +285,7 @@ async function runSimilar(btn) {
   } catch (err) {
     simBox.replaceChildren(h('div', { class: 'notice err' }, h('strong', {}, 'Fehlgeschlagen'), h('p', {}, err.message)));
   } finally {
-    simRunning = false;
+    simRunning = work.busy = false;
     btn.disabled = false;
   }
 }
@@ -297,7 +298,8 @@ async function runSimilar(btn) {
 async function judgePairs(btn, status) {
   if (simAbort) { simAbort.abort(); return; } // zweiter Klick = Abbrechen
   if (simRunning) return;
-  simRunning = true;
+  if (work.busy) { ui.toast('Neue Fragen werden gerade im Hintergrund berechnet – gleich nochmal', 4000); return; }
+  simRunning = work.busy = true;
   simAbort = new AbortController();
   const { signal } = simAbort;
   btn.textContent = 'Abbrechen';
@@ -307,6 +309,7 @@ async function judgePairs(btn, status) {
   const t0 = Date.now();
   let done = 0;
   try {
+    simStore = parseStore(await core.readAppFile(EMBED_FILE), embedModel()); // evtl. inzwischen im Hintergrund ergänzt
     status.textContent = 'Gebe Speicher frei …';
     await unloadLocal(embedModel());
     if (localModel('good') !== localModel('fast')) await unloadLocal(localModel('good'));
@@ -325,7 +328,7 @@ async function judgePairs(btn, status) {
   } finally {
     try { await save(); } catch { /* Zwischenstand bleibt im Speicher */ }
     simAbort = null;
-    simRunning = false;
+    simRunning = work.busy = false;
     renderPairs(status);
   }
 }

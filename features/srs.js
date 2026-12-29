@@ -650,14 +650,17 @@ const BEFORE_FIELD = 'review-state-vorher'; // Status vor dem Ausschalten, damit
 
 const before = (text) => { const v = parseFrontmatter(text)[BEFORE_FIELD]; return STATES.includes(v) ? v : null; };
 
-/** Ausgeschaltete VL: alle Fragen „nicht abfragen“, und zwar über den Schalter (nur von Hand grau zählt nicht). */
-export const isOff = (notes) => notes.length > 0 && notes.every((n) => reviewState(n.text) === 'skip') && notes.some((n) => before(n.text));
+/**
+ * Ausgeschaltete VL: über den Schalter (nur von Hand grau zählt nicht) alle Fragen „nicht abfragen“; beim Ausschalten
+ * aktiv gelassene dürfen bereit sein. Kommt eine offene oder rote dazu, zählt die VL wieder.
+ */
+export const isOff = (notes) => notes.length > 0 && notes.every((n) => ['skip', 'ready'].includes(reviewState(n.text))) && notes.some((n) => before(n.text));
 
-/** Frage ausschalten (nicht abfragen, Status gemerkt; Lernstand bleibt). */
-export function switchOff(text) {
+/** Frage ausschalten (nicht abfragen, Status gemerkt; Lernstand bleibt). Mit `keepActive` werden bereite weiter abgefragt. */
+export function switchOff(text, keepActive = false) {
   const st = reviewState(text);
   if (st === 'skip' && before(text)) return text;
-  return setFrontmatterFields(setReviewState(text, 'skip'), { [BEFORE_FIELD]: st });
+  return setFrontmatterFields(keepActive && st === 'ready' ? text : setReviewState(text, 'skip'), { [BEFORE_FIELD]: st });
 }
 
 /** Wieder einschalten: gemerkter Status (ohne gemerkten bleibt sie, wie sie ist). */

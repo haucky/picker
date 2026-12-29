@@ -4,7 +4,7 @@
 // dasselbe fragen, entscheidet ein Sprachmodell (sameQuestion, Stufe „schnell“). Nur Logik; Oberfläche in Settings
 // (sync.js) und im Editor (conflicts.js).
 import { isConfig } from './srs.js';
-import { localUrl, chat } from './llm.js';
+import { localUrl, localOn, chat } from './llm.js';
 import { isStreamsConfig } from './streamsdoc.js';
 import { PROMPTS_PATH } from './prompts.js';
 
@@ -172,6 +172,37 @@ export function vectors(core) {
     shared = loadStore(core).catch(() => null).then((st) => { if (!st) sharedAt = Date.now(); return st; });
   }
   return shared;
+}
+
+/** Wird gerade berechnet oder geprüft (Settings oder autoUpdate)? Beide schreiben dieselbe Datei. */
+export const work = { busy: false };
+
+const AUTO_KEY = 'embed-auto-at';           // localStorage: wann zuletzt still nachberechnet wurde
+const AUTO_EVERY = 60 * 60 * 1000;          // höchstens stündlich: jedes Mal überträgt Obsidian Sync die ganze Datei
+
+/**
+ * Vektoren neuer und umbenannter Fragen still nachberechnen (am Computer, beim Start und beim Zurückkehren). Nur mit
+ * eingeschaltetem lokalem Server und wenn schon einmal in den Settings berechnet wurde; läuft Ollama nicht, passiert
+ * nichts. Gibt die Zahl der berechneten Vektoren zurück.
+ */
+export async function autoUpdate(core) {
+  if (work.busy || !localOn() || !core.vault || core.needsPermission || core.syncing || !core.notes.size) return 0;
+  if (Date.now() - Number(get(AUTO_KEY, '0')) < AUTO_EVERY) return 0;
+  work.busy = true;
+  try {
+    const model = embedModel();
+    const store = parseStore(await core.readAppFile(FILE), model);
+    if (!Object.keys(store.items).length) return 0;
+    if (!questionNotes(core.list()).some((n) => store.items[n.path]?.[0] !== n.title)) return 0; // alles da: nichts schreiben
+    const { computed } = await updateStore(store, core.list(), { model, save: (st) => core.writeAppFile(FILE, JSON.stringify(st)) });
+    set(AUTO_KEY, String(Date.now()));
+    resetVectors();
+    return computed;
+  } catch {
+    return 0; // Ollama aus o. Ä.: beim nächsten Mal
+  } finally {
+    work.busy = false;
+  }
 }
 
 /** Nach dem Berechnen: neu laden. */

@@ -141,21 +141,34 @@ function vlDone(deck, g) {
 /** VLs, die zählen (ohne ausgeschaltete). */
 const activeVLs = (groups) => groups.filter((g) => !isOff(g.notes));
 
-/** Ganze VL aus- bzw. einschalten: alle Fragen „nicht abfragen“ bzw. zurück auf ihren Status von vorher. */
-async function toggleVL(deck, g) {
+const countActive = (notes) => notes.filter((n) => reviewState(n.text) === 'ready').length;
+
+/** ⏻ einer VL: einschalten; ausschalten, bei schon aktiven Fragen erst nach der Wahl, was mit ihnen passiert. */
+function switchVL(deck, g, btn) {
+  const n = isOff(g.notes) ? 0 : countActive(g.notes);
+  if (!n) { toggleVL(deck, g); return; }
+  const item = (label, keep) => h('button', { type: 'button', class: 'qmenu-item', role: 'menuitem', onclick: () => { closeMenu(); toggleVL(deck, g, keep); } }, label);
+  popMenu(btn.getBoundingClientRect(), (box) => box.replaceChildren(
+    h('div', { class: 'qmenu-label' }, `VL ausschalten – ${n === 1 ? '1 Frage ist' : n + ' Fragen sind'} schon aktiv`),
+    item(n === 1 ? 'Auch deaktivieren' : `Alle ${n} auch deaktivieren`, false),
+    item('Aktiv lassen (weiter im Review)', true)));
+}
+
+/** Ganze VL aus- bzw. einschalten: alle Fragen „nicht abfragen“ (mit `keepActive` ohne die bereiten) bzw. zurück auf ihren Status von vorher. */
+async function toggleVL(deck, g, keepActive = false) {
   if (busy) return;
   if (loadDraft(draftKey(deck, g.day))) { ui.toast('In dieser VL ist noch ein ungespeicherter Entwurf – erst öffnen und speichern', 4000); return; }
   const off = isOff(g.notes);
   busy = true;
   let failed = null;
   for (const n of g.notes) {
-    try { await core.update(n.path, (text) => (off ? switchOn(text) : switchOff(text))); } catch (err) { failed = err; break; }
+    try { await core.update(n.path, (text) => (off ? switchOn(text) : switchOff(text, keepActive))); } catch (err) { failed = err; break; }
   }
   busy = false;
   renderList();
   listView.flush();
   if (failed) ui.toast('Nicht alle Fragen geändert: ' + failed.message, 5000);
-  else ui.toast(`VL vom ${dayLabel(g.day)} ${off ? 'wieder eingeschaltet' : 'ausgeschaltet – ihre Fragen werden nicht abgefragt'}`, 3500);
+  else ui.toast(`VL vom ${dayLabel(g.day)} ${off ? 'wieder eingeschaltet' : keepActive ? 'ausgeschaltet – aktive Fragen bleiben im Review' : 'ausgeschaltet – ihre Fragen werden nicht abgefragt'}`, 3500);
 }
 
 const RUNNING = { angefragt: 'angefragt', arbeitet: 'arbeitet …', fehler: 'Fehler' };
@@ -385,9 +398,9 @@ function renderDeck(deck, notes) {
         h('div', { class: 'deck-title' }, dayLabel(g.day),
           deck.titles.get(g.day) ? h('span', { class: 'vl-title' }, ' · ' + deck.titles.get(g.day)) : null),
         h('div', { class: 'deck-sub' }, plural(g.notes.length, 'Frage', 'Fragen'))),
-      isOff(g.notes) ? h('div', { class: 'deck-counts' }, h('span', { class: 'ki-badge run' }, 'aus'))
+      isOff(g.notes) ? h('div', { class: 'deck-counts' }, h('span', { class: 'ki-badge run' }, 'aus' + (countActive(g.notes) ? ` · ${countActive(g.notes)} aktiv` : '')))
         : h('div', { class: 'deck-counts' }, vlDone(deck, g) ? doneBadge() : null, todoBadge(countTodos(g.notes)), ...suggestBadge(deck, [g]), stateBar(deck, g.notes))),
-    g.notes.length ? h('button', { type: 'button', class: 'icon-btn vl-switch', 'aria-pressed': String(!isOff(g.notes)), onclick: () => toggleVL(deck, g),
+    g.notes.length ? h('button', { type: 'button', class: 'icon-btn vl-switch', 'aria-pressed': String(!isOff(g.notes)), onclick: (e) => switchVL(deck, g, e.currentTarget),
       'aria-label': isOff(g.notes) ? 'VL einschalten' : 'VL ausschalten',
       title: isOff(g.notes) ? 'VL wieder einschalten (Fragen bekommen ihren Status von vorher)' : 'VL ausschalten, z. B. nicht klausurrelevant: Fragen grau, werden nicht abgefragt' }, '⏻') : null));
   if (ahead) rows.splice(ahead, 0, h('li', { class: 'vl-now', title: 'Darüber: VLs in der Zukunft' }, 'heute'));

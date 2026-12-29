@@ -13,6 +13,7 @@ import { createPrompts } from './features/prompts.js';
 import { createTagIndex } from './features/tags.js';
 import { installSlides } from './features/slides.js';
 import { installFinder } from './features/finder.js';
+import { autoUpdate } from './features/similar.js';
 
 // Neue Feature-Module hier eintragen: { id, title, mount(root, ui), show?(), hide?() }
 // Diary fasst Taggen und Streams zusammen (eigener Umschalter, siehe features/diary.js).
@@ -292,8 +293,20 @@ async function init() {
   }
   showApp();
   core.setStatus(core.countLabel());
+  let synced = core.syncMeta?.lastSync; // letzter Abgleich vor diesem Start
   core.sync();
   core.watchPermission();
+  if (desktop) {
+    // Vektoren neuer Fragen still nachberechnen, sobald der Abgleich durch ist (und beim Zurückkehren zur App)
+    let timer = 0;
+    const later = () => { clearTimeout(timer); timer = setTimeout(() => autoUpdate(core), 5000); };
+    core.on('status', () => {
+      if (core.syncing || core.syncMeta?.lastSync === synced) return;
+      synced = core.syncMeta?.lastSync;
+      later();
+    });
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) later(); });
+  }
 }
 
 /**
