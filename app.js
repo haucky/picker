@@ -298,8 +298,9 @@ async function init() {
   core.watchPermission();
   if (desktop) {
     // Vektoren neuer Fragen still nachberechnen, sobald der Abgleich durch ist (und beim Zurückkehren zur App)
+    const updateVectors = vectorBar();
     let timer = 0;
-    const later = () => { clearTimeout(timer); timer = setTimeout(() => autoUpdate(core), 5000); };
+    const later = () => { clearTimeout(timer); timer = setTimeout(updateVectors, 5000); };
     core.on('status', () => {
       if (core.syncing || core.syncMeta?.lastSync === synced) return;
       synced = core.syncMeta?.lastSync;
@@ -307,6 +308,39 @@ async function init() {
     });
     document.addEventListener('visibilitychange', () => { if (!document.hidden) later(); });
   }
+}
+
+/**
+ * Leiste oben, wenn neue Fragen Vektoren brauchen, Ollama aber nicht läuft (oder das Modell fehlt). Bleibt stehen, bis es
+ * klappt oder sie geschlossen wird (dann Ruhe bis zum nächsten Start). Gibt die Funktion zum Nachberechnen zurück.
+ */
+function vectorBar() {
+  const el = (tag, cls, text) => Object.assign(document.createElement(tag), { className: cls, textContent: text });
+  const bar = el('div', 'perm-bar info', '');
+  bar.hidden = true;
+  bar.setAttribute('role', 'status');
+  const text = el('span', '', '');
+  const retry = el('button', 'btn small', 'Nochmal versuchen');
+  const close = el('button', 'icon-btn', '×');
+  close.setAttribute('aria-label', 'Hinweis schließen');
+  let closed = false;
+  const run = async () => {
+    const res = await autoUpdate(core);
+    if (!res) return;
+    const n = res.missing === 1 ? '1 neue Frage hat' : `${res.missing} neue Fragen haben`;
+    text.textContent = (/nicht erreichbar/.test(res.error) ? 'Ollama läuft nicht' : res.error) + ` – ${n} noch keine verwandten Fragen.`;
+    bar.hidden = !res.error || closed;
+  };
+  retry.addEventListener('click', async () => {
+    retry.disabled = true;
+    await run();
+    retry.disabled = false;
+    if (bar.hidden) toast('Neue Fragen berechnet ✓');
+  });
+  close.addEventListener('click', () => { closed = true; bar.hidden = true; });
+  bar.append(text, retry, close);
+  document.body.prepend(bar);
+  return run;
 }
 
 /**

@@ -801,6 +801,8 @@ img.img-big { max-width: 100%; }
 
 /* Stapel/VL ohne offene Fragen: leicht grüner Hintergrund, ✦ als kleine Fee mit Sternenstaub */
 .deck.all-set { background: linear-gradient(90deg, color-mix(in srgb, var(--ready) 10%, transparent), transparent 75%); }
+.deck.has-exam { box-shadow: inset 3px 0 0 var(--violet); padding-left: 10px; }
+.exam-hint { color: var(--violet); font-size: .78rem; font-weight: 600; }
 /* Ausgeschaltete VL */
 .vl-switch { color: var(--muted); opacity: .6; flex: 0 0 auto; }
 .vl-switch:hover { opacity: 1; }

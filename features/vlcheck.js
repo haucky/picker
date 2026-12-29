@@ -155,7 +155,7 @@ export function createSuggestions(core) {
     get ready() { return !!vls; },
     load() { return (last = last.then(scan, scan)); },
     /**
-     * Stand einer VL: { status: 'nie' | 'aus' (ausgeblendet) | 'angefragt' | 'arbeitet' | 'fehler' | 'fertig', open: offene
+     * Stand einer VL: { status: 'nie' | 'aus' (Leiste ausgeblendet) | 'angefragt' | 'arbeitet' | 'fehler' | 'fertig', open: offene
      * Vorschläge } oder null (noch nicht gelesen). `stamp` steht für den Stand der Notizen, `text()` liefert sie als Dokument.
      */
     get(deck, day, stamp, text) {
@@ -165,7 +165,10 @@ export function createSuggestions(core) {
       if (!vl?.req) return { status: 'nie', open: [] };
       const { req, res } = vl;
       const memo = mergeMemos({}, vl.memos, req.id);
-      if (memo.gesehen === req.id) return { status: 'aus', open: [] };
+      // „Claude zu dieser VL“ zählt mit, bis sie gelöscht ist
+      const text0 = res?.id === req.id && res.status === 'fertig' ? res.nachricht : '';
+      const note = text0 && !vl.memos.some((m) => m.notizWeg === text0) ? [{ art: 'rueckmeldung' }] : [];
+      if (memo.gesehen === req.id) return { status: 'aus', open: note };
       if (res?.id !== req.id) return { status: 'angefragt', open: [] };
       if (res.status !== 'fertig') return { status: res.status, open: [] };
       const mark = vl.stamp + stamp;
@@ -174,13 +177,13 @@ export function createSuggestions(core) {
         const doc = left.length ? text() : '';
         counts.set(key, { mark, open: left.filter((s) => stillOpen(doc, s, currentTitle(doc, req, memo, s.frage))) });
       }
-      return { status: 'fertig', open: counts.get(key).open };
+      return { status: 'fertig', open: [...note, ...counts.get(key).open] };
     },
   };
 }
 
 /** „3 Korrekturen · 2 Tippfehler · 5 Belege“ für eine Liste von Vorschlägen. */
-export const describe = (list) => [...KINDS, { art: 'frage', one: 'neue Frage', many: 'neue Fragen' }, { art: 'beleg', one: 'Beleg', many: 'Belege' }]
+export const describe = (list) => [...KINDS, { art: 'frage', one: 'neue Frage', many: 'neue Fragen' }, { art: 'beleg', one: 'Beleg', many: 'Belege' }, { art: 'rueckmeldung', one: 'Rückmeldung', many: 'Rückmeldungen' }]
   .map((k) => [list.filter((s) => kindOf(s) === k.art).length, k]).filter(([n]) => n).map(([n, k]) => plural(n, k.one, k.many)).join(' · ');
 
 /* ---------- Stelle im Text finden und Änderung berechnen (ohne DOM) ---------- */

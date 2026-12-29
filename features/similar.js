@@ -182,24 +182,26 @@ const AUTO_EVERY = 60 * 60 * 1000;          // höchstens stündlich: jedes Mal 
 
 /**
  * Vektoren neuer und umbenannter Fragen still nachberechnen (am Computer, beim Start und beim Zurückkehren). Nur mit
- * eingeschaltetem lokalem Server und wenn schon einmal in den Settings berechnet wurde; läuft Ollama nicht, passiert
- * nichts. Gibt die Zahl der berechneten Vektoren zurück.
+ * eingeschaltetem lokalem Server und wenn schon einmal in den Settings berechnet wurde. Ergebnis: null (nichts zu tun)
+ * oder { missing: so viele fehlten, error: Text oder null (z. B. Ollama läuft nicht) }.
  */
 export async function autoUpdate(core) {
-  if (work.busy || !localOn() || !core.vault || core.needsPermission || core.syncing || !core.notes.size) return 0;
-  if (Date.now() - Number(get(AUTO_KEY, '0')) < AUTO_EVERY) return 0;
+  if (work.busy || !localOn() || !core.vault || core.needsPermission || core.syncing || !core.notes.size) return null;
+  if (Date.now() - Number(get(AUTO_KEY, '0')) < AUTO_EVERY) return null;
   work.busy = true;
+  let missing = 0;
   try {
     const model = embedModel();
     const store = parseStore(await core.readAppFile(FILE), model);
-    if (!Object.keys(store.items).length) return 0;
-    if (!questionNotes(core.list()).some((n) => store.items[n.path]?.[0] !== n.title)) return 0; // alles da: nichts schreiben
-    const { computed } = await updateStore(store, core.list(), { model, save: (st) => core.writeAppFile(FILE, JSON.stringify(st)) });
+    if (!Object.keys(store.items).length) return null;
+    missing = questionNotes(core.list()).filter((n) => store.items[n.path]?.[0] !== n.title).length;
+    if (!missing) return null; // alles da: nichts schreiben
+    await updateStore(store, core.list(), { model, save: (st) => core.writeAppFile(FILE, JSON.stringify(st)) });
     set(AUTO_KEY, String(Date.now()));
     resetVectors();
-    return computed;
-  } catch {
-    return 0; // Ollama aus o. Ä.: beim nächsten Mal
+    return { missing, error: null };
+  } catch (err) {
+    return missing ? { missing, error: err.message } : null;
   } finally {
     work.busy = false;
   }

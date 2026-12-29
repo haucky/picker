@@ -138,6 +138,16 @@ function vlDone(deck, g) {
   return !!s && !s.open.length && ['nie', 'aus', 'fertig'].includes(s.status);
 }
 
+/** Steht die Klausur noch an? */
+const examAhead = (deck) => deck.exam != null && deck.exam >= today();
+
+/** „🎓 26.01.2027 · in 28 Tagen“ */
+function examBadge(deck) {
+  if (!examAhead(deck)) return null;
+  const n = deck.exam - today();
+  return h('div', { class: 'exam-hint' }, `🎓 ${dayToGerman(deck.exam)} · ${n === 0 ? 'heute' : n === 1 ? 'morgen' : `in ${n} Tagen`}`);
+}
+
 /** VLs, die zählen (ohne ausgeschaltete). */
 const activeVLs = (groups) => groups.filter((g) => !isOff(g.notes));
 
@@ -204,7 +214,7 @@ async function afterClose({ deck, day, wasDone }, written) {
   const groups = groupByDay(core.list(), deck);
   const g = groups.find((x) => x.day === day);
   if (!g || !vlDone(deck, g)) return;
-  ui.toast(activeVLs(groups).every((x) => vlDone(deck, x)) ? `🏆 ${deck.name}: alles abgehakt! Ab jetzt nur noch Karten reviewen.` : `🏆 VL vom ${dayLabel(day)} abgehakt`, 5000);
+  ui.toast(deck.exam != null && activeVLs(groups).every((x) => vlDone(deck, x)) ? `🏆 ${deck.name}: alles abgehakt! Ab jetzt nur noch Karten reviewen.` : `🏆 VL vom ${dayLabel(day)} abgehakt`, 5000);
 }
 
 /* ---------- Übersicht: Stapel ---------- */
@@ -255,7 +265,9 @@ function renderList() {
       `Die Fächer stehen in ${CONFIG_PATH}. Dort ist noch keins mit „tag:“ eingetragen – leg eins an:`));
     newDeckOpen = true;
   } else {
-    const shown = ds.map((d, i) => ({ d, i })).filter(({ d }) => matches(d.name + ' #' + d.tag));
+    // Fächer mit Klausur zuerst (die nächste oben), der Rest wie in Review.md
+    const shown = ds.map((d, i) => ({ d, i })).filter(({ d }) => matches(d.name + ' #' + d.tag))
+      .sort((a, b) => (examAhead(a.d) ? a.d.exam : Infinity) - (examAhead(b.d) ? b.d.exam : Infinity) || a.i - b.i);
     if (markDeck != null && !filter) { kbdNav = true; active = Math.max(0, shown.findIndex((x) => x.i === markDeck)); }
     markDeck = null;
     if (filter) children.push(filterBar(shown.length, ds.length));
@@ -268,11 +280,12 @@ function renderList() {
       const all = groups.flatMap((g) => g.notes);
       const on = activeVLs(groups);
       const done = on.filter((g) => vlDone(d, g)).length;
-      const complete = done > 0 && done === on.length;
-      return bindDeckMenu(h('li', { title: 'Rechtsklick: Klausur, neue Karten pro Tag …' }, h('button', { type: 'button', class: 'deck' + (complete ? ' finished' : allSet(all) ? ' all-set' : '') + activeCls(k), onclick: () => openDeck(i) },
+      const complete = d.exam != null && done > 0 && done === on.length; // Fortschritt und Gold nur mit Klausur
+      return bindDeckMenu(h('li', { title: 'Rechtsklick: Klausur, neue Karten pro Tag …' }, h('button', { type: 'button', class: 'deck' + (examAhead(d) ? ' has-exam' : '') + (complete ? ' finished' : allSet(all) ? ' all-set' : '') + activeCls(k), onclick: () => openDeck(i) },
         h('div', { class: 'deck-main' },
           h('div', { class: 'deck-title' }, d.name),
-          h('div', { class: 'deck-sub' }, '#' + d.tag + (done && !complete ? ` · 🏆 ${done} von ${on.length}` : ''))),
+          examBadge(d),
+          h('div', { class: 'deck-sub' }, '#' + d.tag + (d.exam != null && done && !complete ? ` · 🏆 ${done} von ${on.length}` : ''))),
         h('div', { class: 'deck-counts' },
           complete ? doneBadge() : null,
           todoBadge(countTodos(on.flatMap((g) => g.notes))),
@@ -367,7 +380,7 @@ function renderDeck(deck, notes) {
   }
   children.push(pastVL(deck, groups));
   const on = activeVLs(groups);
-  if (suggestions.ready && on.length && !filter) children.push(progressBox(on.filter((g) => vlDone(deck, g)).length, on.length));
+  if (deck.exam != null && suggestions.ready && on.length && !filter) children.push(progressBox(on.filter((g) => vlDone(deck, g)).length, on.length));
 
   const open = [];
   for (const g of on) {
