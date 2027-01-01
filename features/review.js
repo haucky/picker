@@ -1,6 +1,8 @@
 // Feature: Notizen wiederholen – Spaced Repetition (Stapel aus Review.md, Stand in der Frontmatter wie beim
 // Obsidian-Plugin) und feste Intervalle (#review/weekly, #review/3m, …). Vorderseite = Dateiname, Rückseite = Inhalt.
 import { parseTags } from '../core.js';
+import { readAsks } from './cardask.js';
+import { reviewChat } from './cardchat.js';
 import { h, stableView, copyQuestionLink } from './dom.js';
 import { renderMarkdown } from './markdown.js';
 import {
@@ -928,7 +930,8 @@ function renderCard() {
   }
 
   const ctx = mdContext(note.path);
-  const { back, answers, count } = splitAnswers(cardBody(note.text));
+  const { back } = splitAnswers(cardBody(note.text));
+  const { rest: answers, count } = readAsks(note.text); // ohne die Fragen an Claude, die stehen im Chat
   const parts = [
     header,
     endspurt(),
@@ -937,8 +940,8 @@ function renderCard() {
     session.renaming ? renameBox(card, note) : h('div', { class: 'card-front-row' },
       h('button', { type: 'button', class: 'card-front', onclick: () => ui.openNote(note.path),
         oncontextmenu: (e) => { e.preventDefault(); cardMenu(card, note, { left: e.clientX, top: e.clientY, bottom: e.clientY }); } }, note.title + '?'),
-      h('button', { type: 'button', class: 'icon-btn card-rename', 'aria-label': 'Frage umbenennen', title: 'Frage umbenennen (Lernstand bleibt)',
-        onclick: () => { session.renaming = true; renderCard(); } }, '✎')),
+      h('button', { type: 'button', class: 'icon-btn card-rename', 'aria-label': 'Karte bearbeiten oder aufteilen', title: 'Karte bearbeiten oder in mehrere aufteilen (Lernstand bleibt)',
+        onclick: () => splitByHand(card) }, '✎')),
   ];
   const expected = expectedItems(note.tags); // #n/4: so viele Punkte soll die Antwort haben
   if (expected) parts.push(h('div', { class: 'card-expected' }, `${expected} Punkte erwartet`));
@@ -967,7 +970,8 @@ function renderCard() {
         h('summary', {}, `Deine Antworten (${count})`),
         renderMarkdown(answers.replace(/^::(\d{2}\.\d{2}\.\d{4})::\s*$/gm, '#### $1'), ctx)));
     }
-    after.push(backlinkBox(note), relatedBox(note));
+    if (session.chat?.path !== card.path) session.chat = { path: card.path, open: false };
+    after.push(reviewChat(ui, note, ctx, session.chat, renderCard), backlinkBox(note), relatedBox(note));
     after.push(ratingRow(card, note));
     if (stepped && !session.revealed) {
       const blocks = makeSteps(backEl);
@@ -1089,6 +1093,30 @@ async function renameCard(card, value) {
   session.renaming = false;
   renderCard();
   return null;
+}
+
+/** Karte im Fragen-Editor bearbeiten oder von Hand aufteilen; danach geht es an derselben Karte weiter, neue kommen ans Ende der Sitzung. */
+async function splitByHand(card) {
+  if (busy) return;
+  await writesIdle();
+  const old = card.path;
+  const ok = openCollection(ui, [old], { split: { onSaved: ({ path, created, deleted }) => {
+    if (!session) return;
+    for (const c of session.queue) if (c.path === old) c.path = path;
+    for (const e of session.history) if (e.path === old) e.path = path;
+    const gone = deleted.includes(path);
+    if (gone) {
+      const i = session.queue.indexOf(card);
+      session.queue = session.queue.filter((c, k) => c.path !== path || k < i); // schon Bewertetes davor bleibt gezählt
+      session.revealed = false;
+    }
+    enqueue(...buildCards(created.map((p) => core.get(p)).filter(Boolean), decks(), today()));
+    session.answering = session.renaming = false;
+    renderCard();
+    const n = created.length;
+    ui.toast(n ? `Aufgeteilt ✓ ${n} neue ${n === 1 ? 'Karte' : 'Karten'} am Ende dieser Sitzung` + (gone ? ' · alte im Papierkorb' : '') : gone ? 'Karte im Papierkorb' : 'Gespeichert ✓', 4000);
+  } } });
+  if (!ok) ui.toast('Diese Karte lässt sich nicht im Fragen-Editor öffnen.', 4000);
 }
 
 /**

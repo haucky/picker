@@ -12,7 +12,7 @@ import { keepBackup, getBackup, dropBackup, backupTime, createSteps } from './ba
 import { bindDeckMenu } from './deckmenu.js';
 import { setSlidesContext, toggleSlides, refreshSlideList, openSlideFile, fileLabel } from './slides.js';
 import { acceptFiles, createFilesPanel, filesOfDay } from './slidefiles.js';
-import { createVLCheck, createSuggestions, describe } from './vlcheck.js';
+import { createVLCheck, sharedSuggestions, describe } from './vlcheck.js';
 import { createSwarm } from './swarm.js';
 import {
   CONFIG_PATH, parseDecks, inDeck, isConfig, today, dayToGerman, reviewState, nextReviewState, countStates, setVLTitle,
@@ -130,8 +130,14 @@ async function loadSuggestions(force = false) {
 }
 
 /** Vorschläge zu einer VL (Gruppe aus groupByDay), null = noch nicht gelesen. */
-const suggestionsFor = (deck, g) => suggestions.get(deck, g.day, g.notes.map((n) => `${n.path}:${n.mtime}:${n.size}`).join('|'),
-  () => buildDoc(g.notes, baseTags(g.notes.map((n) => n.text), deck.tag, g.day)));
+function suggestionsFor(deck, g) {
+  const s = suggestions.get(deck, g.day, g.notes.map((n) => `${n.path}:${n.mtime}:${n.size}`).join('|'),
+    () => buildDoc(g.notes, baseTags(g.notes.map((n) => n.text), deck.tag, g.day)));
+  // Claudes Antworten auf Fragen an einzelnen Karten: ungelesen oder mit offenen Änderungen (zu finden auf Home)
+  const own = new Set(g.notes.map((n) => n.path));
+  const cards = s ? suggestions.cards().filter((c) => own.has(c.note.path)).flatMap((c) => [...(c.unread ? [{ art: 'kartenantwort' }] : []), ...c.open]) : [];
+  return cards.length ? { ...s, open: [...s.open, ...cards] } : s;
+}
 
 /** VL abgehakt: alle Fragen bereit (oder „nicht abfragen“), kein Todo, kein offener Vorschlag und keine laufende Anfrage. */
 function vlDone(deck, g) {
@@ -1416,7 +1422,7 @@ export default {
     root = _root;
     ui = _ui;
     core = ui.core;
-    suggestions = createSuggestions(core);
+    suggestions = sharedSuggestions(core);
     listEl = h('div', { class: 'study-list' });
     editEl = h('div', { class: 'study-edit', hidden: true });
     // nicht neu zeichnen, während eine VL geöffnet wird oder im Titel-Feld getippt wird

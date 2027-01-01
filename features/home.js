@@ -14,11 +14,15 @@ import { entryParts } from './streamsdoc.js';
 import { renderMarkdown } from './markdown.js';
 import study from './study.js';
 import { createSearch } from './search.js';
+import { inboxEl, readWatch } from './cardchat.js';
+import { sharedSuggestions } from './vlcheck.js';
 
 let ui, core, root, view, search, content;
 const openPins = new Set(); // aufgeklappte angepinnte Fragen (Pfad), bleibt beim Neuzeichnen
 const drafts = new Map();   // angefangene Antworten (Pfad → Text)
 let saving = false;
+let watch = null; // Lebenszeichen des Watchers
+const LOOK_EVERY = 15000;
 
 const PIN = 'pinned';
 const PIN_RECENT = 'pinned/recent-answer';
@@ -157,6 +161,8 @@ function render() {
     return;
   }
 
+  children.push(inboxEl(ui, watch));
+
   // Wichtige Todos: eingeklappt (nehmen sonst viel Platz); die Überschrift zeigt, wie viele ganz dringend sind
   const items = importantTodos();
   const urgent = items.filter((it) => it.prio >= 3).length;
@@ -178,7 +184,17 @@ function render() {
     children.push(h('h2', { class: 'section' }, `Angepinnt (${pins.length})`),
       h('ul', { class: 'pin-list' }, ...pins.map((p) => pinCard(p, day))));
   }
-  view.show(children);
+  view.show(children.filter(Boolean));
+}
+
+/** Antworten von Claude und (am Computer) das Lebenszeichen des Watchers nachsehen; Punkt am Tab, solange etwas ungelesen ist. */
+async function lookForAnswers() {
+  if (document.hidden || !core.vault) return;
+  const store = sharedSuggestions(core);
+  await store.load();
+  watch = await readWatch(ui);
+  document.querySelector('#tabs [data-id="home"]')?.classList.toggle('has-news', store.cards().some((c) => c.unread));
+  if (!root.hidden && !content.hidden) view.request(render);
 }
 
 /* ---------- Anleitung ---------- */
@@ -232,6 +248,11 @@ export default {
     search.bar.classList.add('with-help');
     search.bar.prepend(h('button', { type: 'button', class: 'icon-btn help-btn', 'aria-label': 'Anleitung', title: 'Anleitung: alle Funktionen und Syntax', onclick: openHelp }, '?'));
 
+    setInterval(lookForAnswers, LOOK_EVERY);
+    document.addEventListener('visibilitychange', lookForAnswers);
+    document.addEventListener('chat-closed', lookForAnswers);
+    core.on('status', ({ needsPermission }) => { if (!needsPermission && !sharedSuggestions(core).ready) lookForAnswers(); });
+
     let queued = false;
     core.on('change', () => {
       if (root.hidden || queued || content.hidden) return;
@@ -243,5 +264,6 @@ export default {
   show() {
     search.refresh();
     if (!content.hidden) render();
+    lookForAnswers();
   },
 };

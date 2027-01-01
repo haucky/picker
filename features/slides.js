@@ -4,12 +4,12 @@
 // Review) öffnet sie wieder hier. Die Folien liegen im Vault im Ordner „ILIAS“. Absolute Pfade kennt der Browser nicht:
 // Von einem Pfad zählt deshalb der Teil hinter „/ILIAS/“ – so gilt er auch auf dem Handy.
 // Text markieren oder ▭ aufziehen ergibt einen Link auf genau diese Stelle (pdfmark.js); nur über ihn ist sie gelb zu sehen.
-import { h, SLIDES_ROOT, SLIDE_EVENT } from './dom.js';
+import { h, SLIDE_EVENT } from './dom.js';
 import {
   finderMenu, partsBelowRoot, extOf, stem, KIND, rootHandle, resolve, loadFiles, daysOf, assignedBy, allFiles, isSlides, linkedFiles,
   dragFile, changeFiles, dayText, installSlideFiles,
 } from './slidefiles.js';
-import { markToHash, hashToMark, mergeRects } from './pdfmark.js';
+import { hashToMark, mergeRects, pdfHref } from './pdfmark.js';
 
 const LAST_KEY = 'slides-last';       // localStorage: zuletzt offene Datei je VL
 const WIDTH_KEY = 'slides-width';     // localStorage: Breite in % des Fensters
@@ -34,9 +34,7 @@ export function fileLabel(name) {
 
 /** Markdown-Link auf Seite `page` der Datei (Teile unterhalb des ILIAS-Ordners): kurz „Folie 9“ (oder `text`), ohne Seite der Dateiname; `mark` = markierte Stelle. */
 export function slideLink(parts, page, word = 'Folie', text = null, mark = null) {
-  const href = [SLIDES_ROOT, ...parts].join('/').normalize('NFC');
-  const enc = encodeURI(href).replace(/[()#?]/g, (c) => '%' + c.charCodeAt(0).toString(16).toUpperCase());
-  return `[${text ? text : page ? `${word} ${page}` : fileLabel(parts.at(-1))}](${enc}${page ? '#page=' + page + markToHash(mark) : ''})`;
+  return `[${text ? text : page ? `${word} ${page}` : fileLabel(parts.at(-1))}](${pdfHref(parts, page, mark)})`;
 }
 
 /** Ziel eines Folien-Links → { parts, page, mark }. */
@@ -227,7 +225,7 @@ async function openFile(parts, page = null, mark = null) {
   head();
   body.replaceChildren(message(h('p', {}, 'Lädt …')));
   try {
-    const root = await rootHandle();
+    const root = await rootHandle(parts);
     if (my !== run) return;
     if (!root) { showAccess(() => openFile(parts, page, mark)); return; }
     const handle = await resolve(root, parts);

@@ -11,6 +11,15 @@ export function hashToMark(hash) {
   return rects.length ? rects : null;
 }
 
+/** Eigener Ordner im Vault für PDFs, die nicht aus ILIAS kommen; ihre Teile beginnen mit SOURCES_PART (so heißt nie ein Ordner). */
+export const SOURCES = 'Quellen';
+export const SOURCES_PART = SOURCES + '/';
+/** Teile einer Datei (unterhalb von ILIAS oder mit SOURCES_PART vorn) → Pfad ab Vault. */
+export const pdfPath = (parts) => (parts[0] === SOURCES_PART ? [SOURCES, ...parts.slice(1)] : ['ILIAS', ...parts]).join('/');
+/** Link-Ziel auf eine Seite, `mark` = markierte Stelle. */
+export const pdfHref = (parts, page, mark = null) => encodeURI(pdfPath(parts).normalize('NFC')).replace(/[()#?]/g, (c) => '%' + c.charCodeAt(0).toString(16).toUpperCase())
+  + (page ? '#page=' + page + markToHash(mark) : '');
+
 const union = (a, b) => {
   const x = Math.min(a[0], b[0]);
   const y = Math.min(a[1], b[1]);

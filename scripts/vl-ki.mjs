@@ -7,9 +7,15 @@
 //   bild <key> <nr> <seite>   eine Seite der Quelle <nr> als PNG (für Folien, die vor allem aus Bildern bestehen)
 //   fertig <key>              prüft .vl-ki/<key>/vorschlaege.json und nachricht.md und schickt beides an die PWA
 //   fehler <key> <text>       meldet der PWA, dass es nicht geklappt hat
+// Dazu Fragen zu einzelnen Karten („- ?? …“ in einem Antwort-Block, features/cardask.js), die ohne Anfrage beantwortet werden.
+// „warten“ sucht sie in den Notizen und legt je Frage .vl-ki/karte_<id>/auftrag.md an. Danach:
+//   quelle <key> <pfad>       PDF aus ILIAS/ oder Quellen/ als Quelle dazunehmen (Text nach quellen/NN.txt)
+//   karte <key> <pfad>        eine andere Uni-Karte dazunehmen, um sie zu ändern
+//   antworten <key>           prüft antwort.md (und vorschlaege.json), schreibt die Antwort unter die Frage
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
@@ -20,7 +26,9 @@ const MAX = { ergaenzung: 40, frage: 8 }; // Ergänzungen: nur Notbremse, die Me
 const MAX_WUNSCH = { ergaenzung: 60, frage: 30 }; // mit Zusatz der Person („gern mehr Fragen“)
 // Aufgaben (Kennungen wie TASKS in features/vlcheck.js) und welche Arten von Einträgen sie liefern; Regeln: vl-watch.md
 // gemeinsam mit der PWA; als data:-URL, weil Node .js-Dateien ohne package.json nicht als ES-Modul lädt
-const { mergeRects } = await import('data:text/javascript,' + encodeURIComponent(fs.readFileSync(path.join(HERE, '../features/pdfmark.js'), 'utf8')));
+const shared = (name) => import('data:text/javascript,' + encodeURIComponent(fs.readFileSync(path.join(HERE, '../features', name), 'utf8')));
+const { mergeRects, pdfHref, SOURCES, SOURCES_PART } = await shared('pdfmark.js');
+const { readAsks, openAsks, insertReply, beforeAnswers } = await shared('cardask.js');
 const AUFGABEN = { pruefen: ['titel', 'korrektur', 'ergaenzung', 'tippfehler', 'frage'], belege: ['beleg'] };
 const aufgabenVon = (req) => (req.aufgaben || ['pruefen']).filter((x) => AUFGABEN[x]); // leer = nur ??-Fragen und Zusatz
 const aufgabenText = (req) => aufgabenVon(req).join(', ') || 'keine (nur ??-Fragen beantworten' + (req.wunsch ? ' und den Zusatz erfüllen)' : ')');
@@ -81,17 +89,216 @@ function job(key) {
 
 const pdf = (...a) => execFileSync('osascript', ['-l', 'JavaScript', path.join(HERE, 'pdf-lesen.js'), ...a.map(String)], { encoding: 'utf8', maxBuffer: 1 << 28 });
 
+/* ---------- Fragen zu einzelnen Karten ---------- */
+
+const CARD_EVERY = 10000;             // so oft die Notizen durchsehen (nur geänderte werden gelesen)
+const CARD_QUIET = 60000;             // erst, wenn an der Karte so lange nichts mehr gespeichert wurde
+const CARD_MAX = 8;                   // je Runde; der Rest kommt danach
+const CARD_KEEP = 30 * 864e5;         // erledigte Dateien so lange behalten
+const MAX_ANTWORT = 2000;             // Zeichen ohne Link-Ziele
+const isCard = (key) => /^karte_[0-9a-f]+$/.test(key);
+const seen = new Map();               // Pfad → { mtime, asks }
+
+/** Alle Notizen (Pfade ab Vault), ohne Folien, App-Dateien und versteckte Ordner. */
+function notePaths(vault, rel = '') {
+  return fs.readdirSync(path.join(vault, rel), { withFileTypes: true }).flatMap((e) => {
+    if (e.name.startsWith('.') || e.name === 'node_modules') return [];
+    const p = rel ? `${rel}/${e.name}` : e.name;
+    if (e.isDirectory()) return ['ILIAS', 'Picker', SOURCES].includes(p) ? [] : notePaths(vault, p);
+    return e.isFile() && e.name.toLowerCase().endsWith('.md') ? [p] : [];
+  });
+}
+
+/** Unbeantwortete Fragen in Antwort-Blöcken, älteste Karte zuerst: [{ pfad, frage }]. */
+function waitingCards(vault) {
+  const out = [];
+  for (const pfad of notePaths(vault)) {
+    try {
+      const file = path.join(vault, pfad);
+      const { mtimeMs } = fs.statSync(file);
+      if (seen.get(pfad)?.mtime !== mtimeMs) seen.set(pfad, { mtime: mtimeMs, asks: openAsks(fs.readFileSync(file, 'utf8')) });
+      if (Date.now() - mtimeMs < CARD_QUIET) continue;
+      for (const a of seen.get(pfad).asks) out.push({ pfad, frage: a.frage, at: mtimeMs });
+    } catch { /* gerade umbenannt oder gelöscht */ }
+  }
+  return out.sort((a, b) => a.at - b.at).slice(0, CARD_MAX);
+}
+
+const titleOf = (pfad) => path.basename(pfad).replace(/\.md$/i, '');
+/** Notiz → { tags, body (ohne Kopf und Antworten) }; body so, wie ihn der Editor der PWA zeigt. */
+function cardParts(text) {
+  const rest = text.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n').replace(/^---\n[\s\S]*?\n---[ \t]*(?:\n|$)/, '');
+  const head = /^(?:[ \t]*#[^\s#].*(?:\n|$))?/.exec(rest)[0];
+  return { tags: head.match(/#[^\s#]+/g) || [], body: beforeAnswers(rest.slice(head.length)).replace(/^(?:[ \t]*\n)+/, '').trimEnd() };
+}
+const isUni = (tags) => tags.some((t) => /^#uni(\/|$)/i.test(t));
+const toNotiz = (pfad, text) => ({ frage: titleOf(pfad), antwort: cardParts(text).body, pfad });
+const numbered = (n) => [`<<<KARTE ${n.pfad}>>> ${n.frage}?`, ...n.antwort.split('\n').map((l, i) => `${i + 1}| ${l}`), ''].join('\n');
+
+/** Stapel aus Review.md, zu dem die Tags gehören: { name, zeilen }. */
+function deckFor(vault, tags) {
+  let text = '';
+  try { text = fs.readFileSync(path.join(vault, 'Review.md'), 'utf8'); } catch { /* ohne Stapel */ }
+  const low = tags.map((t) => t.toLowerCase());
+  return text.split(/^## /m).slice(1).map((s) => { const [name, ...zeilen] = s.split(/\r?\n/); return { name: name.trim(), zeilen }; })
+    .find((d) => d.zeilen.some((l) => { const m = /^- tags?:\s*(.+)$/.exec(l); return m && m[1].toLowerCase().split(/[\s,]+/).filter(Boolean).some((t) => low.some((x) => x === t || x.startsWith(t + '/'))); }));
+}
+
+function prepareCards(vault, asks) {
+  const ready = asks.map(({ pfad, frage }) => {
+    const text = fs.readFileSync(path.join(vault, pfad), 'utf8');
+    const { tags } = cardParts(text);
+    const uni = isUni(tags);
+    const key = 'karte_' + createHash('sha1').update(pfad.normalize('NFC') + '\n' + frage).digest('hex').slice(0, 12);
+    const dir = path.join(WORK, key);
+    fs.rmSync(dir, { recursive: true, force: true });
+    fs.mkdirSync(dir, { recursive: true });
+    const notiz = toNotiz(pfad, text);
+    const req = { v: 1, id: String(Date.now()), at: Date.now(), aufgaben: ['pruefen'], karte: { pfad, frage }, notizen: [notiz],
+      andere: fs.readdirSync(path.dirname(path.join(vault, pfad))).filter((n) => n.endsWith('.md')).map((n) => titleOf(n.normalize('NFC'))) };
+    writeJSON(path.join(dir, 'meta.json'), { vault, key, uni, req, quellen: [] });
+    const deck = uni && deckFor(vault, tags);
+    const iso = tags.map((t) => /^#date\/(\d{4})\/(\d\d)\/(\d\d)/.exec(t)).filter(Boolean).map((m) => m.slice(1).join('-'))[0];
+    const answers = text.replace(/\r\n?/g, '\n').slice(beforeAnswers(text.replace(/\r\n?/g, '\n')).length).trim();
+    fs.writeFileSync(path.join(dir, 'auftrag.md'), [
+      `# Frage zu einer ${uni ? 'UNI' : 'PERSÖNLICHEN'} Karte`, '',
+      '## Die Frage (beantworten)', ...frage.split('\n').map((l) => '> ' + l), '',
+      uni ? `Uni-Karte: Du darfst im Vault (${vault}) alles lesen, was zur Uni gehört (Karten mit #uni/…, ILIAS/, Quellen/).`
+        : 'Persönliche Karte: Aus dem Vault NUR diese Karte verwenden. Online suchen nur mit allgemeinen Begriffen, ohne Namen und Sätze aus der Karte.', '',
+      ...(deck ? [`Fach: ${deck.name}${iso ? `, VL vom ${iso}` : ''}`, ...deck.zeilen.filter((l) => /^- folien:/.test(l) || (iso && l.includes(iso))), ''] : []),
+      '## Karte (Zeilen nummeriert; „12| “ gehört nicht zum Text)', '', `Tags: ${tags.join(' ')}`, numbered(notiz),
+      '## Bisherige Antworten und Gespräch', '', answers, '',
+    ].join('\n'));
+    return `- ${key} (${uni ? 'Uni' : 'persönlich'}): ${titleOf(pfad)}? → ${path.relative(process.cwd(), dir) || '.'}/auftrag.md`;
+  });
+  console.log(`KARTENFRAGEN ${ready.length}\n${ready.join('\n')}\nRegeln: „Fragen zu Karten“ in .claude/commands/vl-watch.md. Je Frage: antwort.md (und bei Bedarf vorschlaege.json) in ihren Ordner, danach: node scripts/vl-ki.mjs antworten <key>`);
+}
+
+/** Auftrag zu einer Kartenfrage samt Pfad innerhalb des Vaults. */
+function cardJob(key, pfad) {
+  const j = job(key);
+  if (!isCard(key)) die('Das ist keine Kartenfrage');
+  if (pfad == null) return j;
+  const vault = fs.realpathSync(j.meta.vault);
+  const abs = path.resolve(vault, pfad.replace(/^~/, os.homedir()));
+  let real;
+  try { real = fs.realpathSync(abs); } catch { die(`Gibt es nicht: ${pfad}`); }
+  if (!real.startsWith(vault + path.sep)) die('Der Pfad liegt nicht im Vault');
+  return { ...j, parts: path.relative(vault, real).split(path.sep).map((x) => x.normalize('NFC')) };
+}
+const saveMeta = ({ dir, meta }) => writeJSON(path.join(dir, 'meta.json'), meta);
+
+function quelle() {
+  const j = cardJob(args[0], args.slice(1).join(' ') || die('Pfad fehlt'));
+  const [top, ...rest] = j.parts;
+  if (top !== SOURCES && !(top === 'ILIAS' && j.meta.uni)) die(j.meta.uni ? 'Nur PDFs aus ILIAS/ oder Quellen/' : 'Bei persönlichen Karten nur PDFs aus Quellen/');
+  const parts = top === SOURCES ? [SOURCES_PART, ...rest] : rest;
+  let q = j.meta.quellen.find((x) => x.parts.join('/') === parts.join('/'));
+  try { q ||= addSource(j.meta.vault, j.dir, j.meta.quellen, parts); } catch (err) { die('Nicht lesbar: ' + String(err.stderr || err.message).trim().split('\n').at(-1)); }
+  saveMeta(j);
+  console.log(`Quelle ${q.nr} (${q.worte.length} Seiten, ${q.zeichen} Zeichen${q.zeichen < q.worte.length * 60 ? ', KAUM TEXT → Seiten als Bild ansehen' : ''}) → ${path.relative(process.cwd(), j.dir)}/quellen/${String(q.nr).padStart(2, '0')}.txt`);
+}
+
+function karte() {
+  const j = cardJob(args[0], args.slice(1).join(' ') || die('Pfad fehlt'));
+  if (!j.meta.uni) die('Bei persönlichen Karten nur die eine Karte');
+  const pfad = j.parts.join('/');
+  const text = pfad.endsWith('.md') ? fs.readFileSync(path.join(j.meta.vault, pfad), 'utf8') : die('Keine Karte');
+  if (!isUni(cardParts(text).tags)) die('Das ist keine Uni-Karte');
+  const notiz = toNotiz(pfad, text);
+  const there = j.meta.req.notizen.find((n) => n.frage === notiz.frage);
+  if (there && there.pfad !== pfad) die('Eine Karte mit diesem Titel ist schon dabei');
+  if (!there) { j.meta.req.notizen.push(notiz); saveMeta(j); }
+  console.log(numbered(notiz));
+}
+
+/** {Quelle:Seite} oder {Quelle:Seite|Zitat} im Text der Antwort → kurze Links auf die Stelle im PDF. */
+function withLinks(text, quellen, errors) {
+  const refs = [];
+  const marked = text.replace(/\{(\d+):(\d+)(?:\|([^{}]+))?\}/g, (all, nr, seite, zitat) => {
+    const f = quellen.find((q) => q.nr === +nr);
+    const err = (m) => errors.push(`antwort.md ${all}: ${m}`);
+    if (!f?.worte[seite - 1]) { err('Quelle oder Seite gibt es nicht'); return all; }
+    refs.push(withSpot({ parts: f.parts, seite: +seite }, zitat, err));
+    return `\u0000${refs.length - 1}\u0000`;
+  });
+  setMarks(refs, quellen);
+  return marked.replace(/\u0000(\d+)\u0000/g, (_, i) => `[(p.${refs[i].seite})](${pdfHref(refs[i].parts, refs[i].seite, refs[i].mark)})`);
+}
+
+function antworten() {
+  const { dir, meta, ki } = cardJob(args[0]);
+  const { req, quellen } = meta;
+  let text = '';
+  try { text = fs.readFileSync(path.join(dir, 'antwort.md'), 'utf8').trim(); } catch { /* fehlt */ }
+  const errors = [];
+  if (!text) errors.push('antwort.md fehlt');
+  if (text.replace(/\]\([^)]*\)/g, ']').length > MAX_ANTWORT) errors.push(`antwort.md: höchstens ${MAX_ANTWORT} Zeichen`);
+  if (/^\s*(`{3}|~{3}|\||#{1,6}\s|::|>|\d+[.)]\s)/m.test(text)) errors.push('antwort.md: nur Absätze und eingerückte „- “-Punkte, keine Überschriften, Tabellen, Zitate, Nummern oder Codeblöcke');
+  if (/^\s*(?:[-*+]\s+)?(\?\?|→)/m.test(text)) errors.push('antwort.md: keine Zeile mit „??“ oder „→“ beginnen');
+  let list = [];
+  const file = path.join(dir, 'vorschlaege.json');
+  if (fs.existsSync(file)) try { list = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (err) { errors.push('vorschlaege.json nicht lesbar: ' + err.message); }
+  const reply = withLinks(text, quellen, errors);
+  const res = check(list, meta);
+  errors.push(...res.errors);
+  if (errors.length) die('Noch nicht abgeschickt, bitte korrigieren:\n- ' + errors.join('\n- '));
+  // die Karte kann inzwischen umbenannt sein: dann dort, wo die Frage jetzt steht
+  const has = (p) => { try { return openAsks(fs.readFileSync(path.join(meta.vault, p), 'utf8')).some((a) => a.frage === req.karte.frage); } catch { return false; } };
+  const pfad = has(req.karte.pfad) ? req.karte.pfad : notePaths(meta.vault).find(has);
+  if (!pfad) { console.log('Die Frage steht nicht mehr offen in einer Karte – Antwort verworfen. Weiter.'); return; }
+  const note = path.join(meta.vault, pfad);
+  const now = fs.readFileSync(note, 'utf8');
+  if (pfad !== req.karte.pfad) { const n = req.notizen[0]; if (res.out.some((s) => s.frage === n.frage)) for (const s of res.out) if (s.frage === n.frage) s.frage = titleOf(pfad); n.pfad = pfad; n.frage = titleOf(pfad); req.karte.pfad = pfad; }
+  fs.writeFileSync(note, insertReply(now, req.karte.frage, reply.split('\n')));
+  // erst die Antwort, dann die Anfrage: so sieht die PWA nie eine ohne die andere
+  writeJSON(path.join(ki, `antwort-${meta.key}.json`), { id: req.id, status: 'fertig', at: Date.now(), nachricht: '', quellen: quellen.map(({ nr, parts, worte }) => ({ nr, parts, worte })), vorschlaege: res.out });
+  const { andere, ...rest } = req;
+  writeJSON(path.join(ki, `anfrage-${meta.key}.json`), rest);
+  console.log(`Beantwortet: ${titleOf(pfad)}?${res.out.length ? ` (${res.out.length} Änderungen vorgeschlagen)` : ''}`);
+}
+
+/** Dateien zu Kartenfragen löschen, die lange gelesen und ganz entschieden sind. Die Antwort steht ja in der Karte. */
+function tidyCards(ki) {
+  const names = fs.readdirSync(ki);
+  for (const n of names) {
+    const key = /^antwort-(karte_[0-9a-f]+)\.json$/.exec(n)?.[1];
+    const res = key && readJSON(path.join(ki, n));
+    if (!res?.at || Date.now() - res.at < CARD_KEEP) continue;
+    const memos = names.filter((x) => x.startsWith(`gemerkt-${key}@`));
+    const done = decided(ki, key, res.id);
+    if (!memos.some((x) => readJSON(path.join(ki, x))?.gelesen) || (res.vorschlaege || []).some((s) => !done[s.id])) continue;
+    for (const x of [n, `anfrage-${key}.json`, ...memos]) fs.rmSync(path.join(ki, x), { force: true });
+  }
+}
+
 /* ---------- warten ---------- */
 
 function openRequest(ki) {
   const names = fs.existsSync(ki) ? fs.readdirSync(ki).filter((n) => /^anfrage-[\p{L}\p{N}_-]+\.json$/u.test(n.normalize('NFC'))) : [];
   return names.map((n) => ({ key: n.normalize('NFC').slice(8, -5), req: readJSON(path.join(ki, n)) }))
     .filter(({ key, req }) => {
-      if (!req?.id) return false;
+      if (!req?.id || isCard(key)) return false;
       const res = readJSON(path.join(ki, `antwort-${key}.json`));
       return res?.id !== req.id || res.status === 'arbeitet'; // „arbeitet“ von einer beendeten Sitzung: noch einmal
     })
     .sort((a, b) => a.req.at - b.req.at)[0];
+}
+
+/** PDF (Teile wie in der PWA: unterhalb von ILIAS, oder „Quellen/“ und dahinter) lesen und als nächste Quelle ablegen. */
+function addSource(vault, dir, quellen, parts, folien = false) {
+  const own = parts[0] === SOURCES_PART;
+  const root = fs.realpathSync(path.join(vault, own ? SOURCES : 'ILIAS'));
+  const file = fs.realpathSync(path.join(root, ...(own ? parts.slice(1) : parts)));
+  if (!file.startsWith(root + path.sep)) throw new Error(`liegt nicht im Ordner ${path.basename(root)}`);
+  const text = pdf('text', file);
+  const nr = quellen.length + 1;
+  fs.mkdirSync(path.join(dir, 'quellen'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'quellen', `${String(nr).padStart(2, '0')}.txt`), text);
+  const worte = [...text.matchAll(/^=== Seite \d+ \((Folie|S\.)\)$/gm)].map((m) => m[1]);
+  const q = { nr, parts, folien: !!folien || worte[0] === 'Folie', file, worte, zeichen: text.length };
+  quellen.push(q);
+  return q;
 }
 
 function prepare(vault, ki, { key, req }) {
@@ -99,19 +306,11 @@ function prepare(vault, ki, { key, req }) {
   fs.rmSync(dir, { recursive: true, force: true });
   fs.mkdirSync(path.join(dir, 'quellen'), { recursive: true });
   // Folien erkennt die PWA nur am Namen; „5. Termin.pdf“ verrät erst das Querformat
-  const root = fs.realpathSync(path.join(vault, 'ILIAS'));
   const quellen = [];
   const probleme = [];
   for (const d of req.dateien || []) {
     try {
-      const file = fs.realpathSync(path.join(root, ...d.parts));
-      if (!file.startsWith(root + path.sep)) throw new Error('liegt nicht im ILIAS-Ordner');
-      const text = pdf('text', file);
-      const nr = quellen.length + 1;
-      const ziel = path.join(dir, 'quellen', `${String(nr).padStart(2, '0')}.txt`);
-      fs.writeFileSync(ziel, text);
-      const worte = [...text.matchAll(/^=== Seite \d+ \((Folie|S\.)\)$/gm)].map((m) => m[1]);
-      quellen.push({ nr, parts: d.parts, folien: !!d.folien || worte[0] === 'Folie', file, worte, zeichen: text.length });
+      addSource(vault, dir, quellen, d.parts, d.folien);
     } catch (err) {
       probleme.push(`${d.parts.at(-1)}: ${String(err.message).split('\n').at(-1)}`);
     }
@@ -156,9 +355,20 @@ function warten() {
       }
       process.exit(0);
     }
+    if (Date.now() - scanned > CARD_EVERY) {
+      scanned = Date.now();
+      const asks = waitingCards(vault);
+      if (asks.length) {
+        beat({ status: 'arbeitet', key: 'karten' });
+        prepareCards(vault, asks);
+        process.exit(0);
+      }
+    }
     if (Date.now() - last > 4000) { beat(); last = Date.now(); }
     setTimeout(tick, 1000);
   };
+  let scanned = 0;
+  try { tidyCards(ki); } catch (err) { console.error('Aufräumen: ' + err.message); }
   tick();
 }
 
@@ -166,9 +376,9 @@ function warten() {
 
 const FRAGE_RE = /(?:^|\s)\?\?[ \t]*(?![?#\s])\S/; // wie claudeAsk() in features/studydoc.js
 const indent = (l) => /^\s*/.exec(l)[0].replace(/\t/g, '  ').length;
-/** Noch ohne Antwort (= die Zeile darunter beginnt nicht mit „→“): [{ frage, zeile }]. */
+/** Noch ohne Antwort und nicht in einem Antwort-Block, den beantwortet der Watcher an der Karte (= die Zeile darunter beginnt nicht mit „→“): [{ frage, zeile }]. */
 const offeneFragen = (req) => (req.notizen || []).flatMap((n) => n.antwort.split('\n').flatMap((l, i, all) =>
-  (FRAGE_RE.test(l) && !/^\s*(?:[-*+]\s+)?→/.test(all[i + 1] || '') ? [{ frage: n.frage, zeile: l }] : [])));
+  (i < beforeAnswers(n.antwort).split('\n').length && FRAGE_RE.test(l) && !/^\s*(?:[-*+]\s+)?→/.test(all[i + 1] || '') ? [{ frage: n.frage, zeile: l }] : [])));
 
 /* ---------- fertig ---------- */
 
@@ -355,6 +565,9 @@ function fertig() {
 
 if (cmd === 'warten') warten();
 else if (cmd === 'fertig') fertig();
+else if (cmd === 'quelle') quelle();
+else if (cmd === 'karte') karte();
+else if (cmd === 'antworten') antworten();
 else if (cmd === 'bild') {
   const { dir, meta } = job(args[0]);
   const q = meta.quellen.find((x) => x.nr === +args[1]) || die('Diese Quelle gibt es nicht');
@@ -363,5 +576,6 @@ else if (cmd === 'bild') {
   } catch (err) { die(String(err.stderr || err.message).trim().split('\n').at(-1)); }
 } else if (cmd === 'fehler') {
   const { meta, ki } = job(args[0]);
+  if (isCard(meta.key)) die('Kartenfragen immer beantworten; geht es nicht, das in antwort.md sagen und „antworten“ aufrufen');
   if (stillWanted(ki, meta)) writeJSON(path.join(ki, `antwort-${meta.key}.json`), { id: meta.req.id, status: 'fehler', at: Date.now(), text: args.slice(1).join(' ') || 'Unbekannter Fehler' });
-} else die('Aufruf: vl-ki.mjs warten [vault] | bild <key> <nr> <seite> | fertig <key> | fehler <key> <text>');
+} else die('Aufruf: vl-ki.mjs warten [vault] | bild <key> <nr> <seite> | fertig <key> | fehler <key> <text> | quelle <key> <pfad> | karte <key> <pfad> | antworten <key>');

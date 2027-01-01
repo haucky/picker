@@ -15,11 +15,13 @@ import { createQuestionEditor, createIssues, questionLines } from './qeditor.js'
 import {
   buildDoc, parseDoc, roundtripIssues, setContent, setTagLine, tagLineTags, dayOfNote, newNoteText, studyOrder, titleProblem,
 } from './studydoc.js';
-import { reviewState, nextReviewState, setReviewState, parseDecks, isConfig, srState, resetLearning } from './srs.js';
+import { reviewState, nextReviewState, setReviewState, parseDecks, isConfig, srState, resetLearning, copyLearning } from './srs.js';
 import { renameNote, checkTitle } from './rename.js';
 import { createSteps, keepBackup } from './backup.js';
 import { openPeek } from './peek.js';
 import study from './study.js';
+import { beforeAnswers } from './cardask.js';
+import { createVLCheck } from './vlcheck.js';
 import { isStreamsConfig } from './streamsdoc.js';
 import { PROMPTS_PATH } from './prompts.js';
 
@@ -156,19 +158,24 @@ function dropDraft() { try { localStorage.removeItem(DRAFT_KEY); } catch { /* eg
  * onSaved({ created, deleted }) }. Der Editor startet dann mit den vorgeschlagenen Fragen statt der alten (die beim
  * Speichern in den Papierkorb kommt); neue Fragen bekommen Ordner und Tags der alten und den Status `state`.
  * Nach dem Speichern schließt er und ruft onSaved auf; Zurück verwirft den Vorschlag.
+ * `check`: Schlüssel einer Kartenfrage (cardchat.js) – zeigt Claudes Änderungsvorschläge dazu wie im VL-Editor; die gefragte
+ * Karte steht vorn, neue Fragen bekommen ihren Ordner und ihre Tags.
+ * `split` (nur mit einer Notiz, aus dem Review): { onSaved({ path, created, deleted }) } – Karte von Hand aufteilen. Eigene
+ * Antworten sind ausgeblendet und bleiben bei der alten Karte; neue Fragen übernehmen Status und Lernstand. Speichern schließt.
  */
-export function openCollection(ui, paths, { keepOrder = false, proposal = null } = {}) {
-  return open(ui, paths, keepOrder, proposal);
+export function openCollection(ui, paths, { keepOrder = false, proposal = null, check = null, split = null } = {}) {
+  return open(ui, paths, keepOrder, proposal, check, split);
 }
 
-function open(ui, paths, keepOrder, proposal) {
+function open(ui, paths, keepOrder, proposal, checkKey, split) {
   if (view) closeView({ force: true });
   const core = ui.core;
   const ds = decks(core);
   const notes = paths.map((p) => core.get(p)).filter(Boolean);
   if (!keepOrder) notes.sort((a, b) => (dayOfNote(a) ?? Infinity) - (dayOfNote(b) ?? Infinity) || a.title.localeCompare(b.title, 'de'));
   // Notizen, deren Inhalt eine Zeile hat, die als Frage gelten würde, könnten nicht sauber zurückgeschrieben werden
-  const skipped = notes.filter((n) => roundtripIssues([n], tagLineTags(n.text)).length);
+  const shown = (n) => ({ title: n.title, text: split ? beforeAnswers(n.text) : n.text });
+  const skipped = notes.filter((n) => roundtripIssues([shown(n)], tagLineTags(n.text)).length);
   const usable = notes.filter((n) => !skipped.includes(n));
   if (!usable.length) { ui.toast('Diese Notizen lassen sich hier nicht bearbeiten (Inhalt mit Frage-Zeilen).', 4000); return false; }
   const single = usable.length === 1 && !skipped.length;
@@ -178,9 +185,9 @@ function open(ui, paths, keepOrder, proposal) {
   usable.forEach((n, i) => {
     const tags = tagLineTags(n.text);
     entries.set(i + 1, { id: i + 1, path: n.path, title: n.title, text: n.text, folder: n.path.includes('/') ? n.path.slice(0, n.path.lastIndexOf('/')) : '',
-      tags, tagsBase: tags, color: i % COLORS, parent: null });
+      tags, tagsBase: tags, color: i % COLORS, parent: null, tail: split ? n.text.slice(beforeAnswers(n.text).length).trim() : '' });
   });
-  const parts = usable.map((n) => buildDoc([{ title: n.title, text: n.text }], tagLineTags(n.text)));
+  const parts = usable.map((n) => buildDoc([shown(n)], tagLineTags(n.text)));
   const base = parts.join('\n');
   const starts = [];
   let pos = 0;
@@ -197,7 +204,7 @@ function open(ui, paths, keepOrder, proposal) {
   }
 
   // Entwurf derselben Auswahl wiederherstellen (Text, Zuordnung, neue Fragen, Tags, Status)
-  const key = usable.map((n) => n.path).join('\n');
+  const key = (split ? 'aufteilen\n' : '') + usable.map((n) => n.path).join('\n');
   const draft = loadDraft();
   if (!proposal && draft && draft.key === key && draft.text !== base) {
     text = draft.text;
@@ -217,24 +224,49 @@ function open(ui, paths, keepOrder, proposal) {
   const issues = createIssues((line) => v.cm.jumpToLine(line));
   const save = h('button', { type: 'button', class: 'btn small', onclick: () => saveAll() }, 'Speichern');
   const count = h('span', { class: 'count' });
+  const check = checkKey ? createVLCheck(ui, {
+    key: checkKey,
+    items: () => parseDoc(v.cm.value).items,
+    state: () => 'open',
+    titleNow: (title) => {
+      const e = [...entries.values()].find((x) => x.path && x.title === title);
+      const line = e && v.cm && [...assignment()].find(([, id]) => id === e.id)?.[0];
+      return line == null ? title : questionLines(v.cm.value.split('\n')).find((q) => q.line === line)?.title ?? title;
+    },
+    rename: (from, value) => {
+      const next = value.trim().replace(/\?+$/, '').trim();
+      const problem = titleProblem(next);
+      if (problem) { ui.toast(problem, 4000); return false; }
+      const lines = v.cm.value.split('\n');
+      const qs = questionLines(lines);
+      if (next !== from && qs.some((q) => q.title === next)) { ui.toast('Diese Frage gibt es hier schon', 4000); return false; }
+      const hit = qs.find((q) => q.title === from);
+      if (!hit) return true;
+      const at = lines.slice(0, hit.line).reduce((n, l) => n + l.length + 1, 0);
+      v.cm.view.dispatch({ changes: { from: at, to: at + from.length, insert: next } });
+      return true;
+    },
+    save: async () => false,
+  }) : null;
   const el = h('section', { class: 'collection-view', role: 'dialog', 'aria-label': 'Gemeinsam bearbeiten' },
     h('header', { class: 'bar' },
       h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Zurück', onclick: () => history.back() }, '←'),
-      h('div', { class: 'bar-title' }, h('h1', { class: 'ellipsis' }, proposal?.title || (single ? 'Frage' : 'Gemeinsam bearbeiten')), h('div', { class: 'bar-sub' }, count)),
-      single && !proposal ? h('button', { type: 'button', class: 'icon-btn coll-more', 'aria-label': 'Mehr', title: 'In VL öffnen, als Datei bearbeiten …',
+      h('div', { class: 'bar-title' }, h('h1', { class: 'ellipsis' }, proposal?.title || (split ? 'Bearbeiten oder aufteilen' : checkKey ? 'Vorschläge von Claude' : single ? 'Frage' : 'Gemeinsam bearbeiten')), h('div', { class: 'bar-sub' }, count)),
+      single && !proposal && !split ? h('button', { type: 'button', class: 'icon-btn coll-more', 'aria-label': 'Mehr', title: 'In VL öffnen, als Datei bearbeiten …',
         onclick: (ev) => moreMenu(ev.currentTarget.getBoundingClientRect()) }, '⋯') : null,
       save),
-    proposal ? h('p', { class: 'path' }, proposal.note) : single ? null : h('p', { class: 'path' }, 'Jede Frage bleibt ihre Datei (Nummer am Rand). Frage umschreiben = umbenennen, Frage löschen = Papierkorb, ' +
+    proposal ? h('p', { class: 'path' }, proposal.note) : split ? h('p', { class: 'path' }, 'Neue Zeile mit „?“ am Ende = neue Karte mit denselben Tags und demselben Lernstand.'
+      + (entries.get(1).tail ? ' Deine Antworten sind ausgeblendet und bleiben bei der alten Karte.' : '')) : single || checkKey ? null : h('p', { class: 'path' }, 'Jede Frage bleibt ihre Datei (Nummer am Rand). Frage umschreiben = umbenennen, Frage löschen = Papierkorb, ' +
       'neue Frage = Ordner und Tags der Frage darüber. Nummer antippen = Tags/VL ändern. Punkt antippen = Review-Status, ' +
       'lang drücken bzw. Rechtsklick = Menü.'),
     skipped.length ? h('div', { class: 'notice' }, h('strong', {}, 'Nicht im Editor: '),
       skipped.map((n) => n.title + '?').join(', '), ' – ihr Inhalt hat Zeilen, die als Frage gelten würden.') : null,
-    issues.errors, issues.warnings, host);
+    issues.errors, issues.warnings, check?.bar, host);
   document.body.append(el);
   document.body.classList.add('collection-open');
 
   const v = { el, ui, core, ds, entries, field, states, statesBase, base, key, issues, save, count, cm: null,
-    newState: proposal?.state || 'open', onSaved: proposal?.onSaved || null };
+    check, checkKey, split, newState: proposal?.state || (split ? statesBase.get(1) : 'open'), onSaved: proposal?.onSaved || null };
   view = v;
 
   const assignment = () => assign(v.cm.view.state, field, entries);
@@ -263,8 +295,10 @@ function open(ui, paths, keepOrder, proposal) {
       if (hit) openPeek(ui, hit, { label: 'Verlinkt' }); else ui.toast(`„${target}“ nicht gefunden`);
     },
     resolveImage: (link) => ui.resolveImage(link, usable[0].path),
-    extensions: [field],
+    extensions: check ? [field, check.extension] : [field],
   });
+  check?.attach(v.cm);
+  if (check) host.addEventListener('focusin', (e) => { if (!e.target.closest('.vlc-neu, .vlc-beleg, .vlc-hier-btn, .vlc-text')) check.stop(); });
   v.cm.refresh();
 
   /**
@@ -286,11 +320,12 @@ function open(ui, paths, keepOrder, proposal) {
         if (map.has(q.line)) continue;
         const above = [...map].filter(([l]) => l < q.line).sort((a, b) => b[0] - a[0])[0];
         const below = [...map].filter(([l]) => l > q.line).sort((a, b) => a[0] - b[0])[0];
-        const parent = entries.get((above || below || [])[1]) || [...entries.values()].find((e) => e.path) || null;
+        const parent = (checkKey && entries.get(1)) || entries.get((above || below || [])[1]) || [...entries.values()].find((e) => e.path) || null;
         const id = nextId++;
         // Reihenfolge (study-order) richtet sich nach der Datei-Frage, an der die neue hängt
         const anchor = parent && !parent.path ? parent.parent : parent?.id ?? null;
-        entries.set(id, { id, path: null, title: q.title, text: null, folder: parent ? parent.folder : '', tags: parent ? [...parent.tags] : [],
+        entries.set(id, { id, path: null, title: q.title, text: null, folder: parent ? parent.folder : '', tags: parent ? parent.tags.filter((t) => !split || !/^n\/\d+$/i.test(t)) : [], // #n/4 (erwartete Punkte) gilt nur für die alte
+         
           tagsBase: [], color: parent ? parent.color : 0, parent: anchor });
         v.states.set(id, v.newState);
         map.set(q.line, id);
@@ -464,7 +499,7 @@ function open(ui, paths, keepOrder, proposal) {
   v.update = update;
   lastUi = ui;
   // Verlaufseintrag mit allem, was zum Wiederherstellen nötig ist (Zurück aus VL/Datei-Editor kommt hierher)
-  v.nav = { collection: true, paths: usable.map((n) => n.path), tab: ui.activeTab?.() };
+  v.nav = { collection: true, paths: usable.map((n) => n.path), tab: ui.activeTab?.(), check: checkKey };
   history.pushState(v.nav, '');
   if (proposal) adoptNew(); // vorgeschlagene Fragen als neue Fragen übernehmen
   update();
@@ -488,11 +523,14 @@ function closeView({ force = false } = {}) {
     if (!confirm('Ungespeicherte Änderungen verwerfen?\n\n(Sie bleiben als Sicherung erhalten.)')) return false;
     keepBackup('collection:' + view.key, { text: view.cm.value });
     dropDraft();
+    view.check?.discarded();
   }
   closeMenu();
+  view.check?.destroy();
   view.cm.destroy();
   view.el.remove();
   document.body.classList.remove('collection-open');
+  if (view.check) view.check.settled().catch(() => {}).then(() => document.dispatchEvent(new Event('suggestions-closed'))); // Chat an der Karte
   view = null;
   return true;
 }
@@ -508,7 +546,7 @@ window.addEventListener('popstate', (e) => {
       const now = history.state;
       if (view || !now || !now.collection || !now.paths || now.paths.join('\n') !== st.paths.join('\n')) return;
       if (now.tab) lastUi.selectTab(now.tab);
-      reopen(lastUi, now.paths);
+      reopen(lastUi, now.paths, now.check);
     });
     return;
   }
@@ -565,11 +603,12 @@ async function saveAll() {
       const order = Number.isFinite(po) ? +(po + 0.01 * (creates.filter((c) => c.parent === e.parent).length + 1)).toFixed(4) : null;
       const own = new Set(e.tags.map((t) => t.toLowerCase()));
       const tags = [...e.tags, ...it.tags.filter((t) => !own.has(t.toLowerCase()))];
-      creates.push({ e, path, parent: e.parent, title: it.title, text: newNoteText(tags, it.body, order, v.states.get(e.id) || 'open') });
+      const fresh = newNoteText(tags, it.body, order, v.states.get(e.id) || 'open');
+      creates.push({ e, path, parent: e.parent, title: it.title, text: v.split && parent?.text ? copyLearning(parent.text, fresh) : fresh });
       continue;
     }
     if (!it) { deletes.push(e); continue; }
-    let text = setContent(e.text, it.body);
+    let text = setContent(e.text, [it.body, e.tail].filter(Boolean).join('\n\n'));
     if (!sameTags(e.tags, e.tagsBase)) text = setTagLine(text, e.tags);
     const own = new Set(e.tags.map((t) => t.toLowerCase()));
     const extra = it.tags.filter((t) => !own.has(t.toLowerCase()));
@@ -654,20 +693,29 @@ async function saveAll() {
     v.onSaved({ created: creates.filter((c) => c.e.path).map((c) => c.path), deleted: deletes.map((e) => e.path) });
     return;
   }
+  if (v.split) {
+    dropDraft();
+    closeView({ force: true });
+    history.back();
+    v.split.onSaved({ path: entries.get(1).path, created: creates.filter((c) => c.e.path).map((c) => c.path), deleted: deletes.map((e) => e.path) });
+    return;
+  }
   // neu aufbauen: übrige und neue Fragen mit frischem Stand, in der Reihenfolge des Dokuments
   dropDraft();
   const order = items.map((it) => entries.get(it.id)).filter((e) => e && e.path).map((e) => e.path);
   const tab = v.nav.tab;
+  v.check?.saved(); // braucht die Umbenennungen noch
+  await v.check?.settled();
   closeView({ force: true });
-  history.replaceState({ collection: true, paths: order, tab }, '');
-  if (order.length) reopen(ui, order); else history.back();
+  history.replaceState({ collection: true, paths: order, tab, check: v.checkKey }, '');
+  if (order.length) reopen(ui, order, v.checkKey); else history.back();
   ui.toast(`Gespeichert ✓ ${summary}`, 4000);
 }
 
 /** Nach dem Speichern dieselbe Auswahl neu öffnen, ohne einen weiteren Verlaufseintrag. */
-function reopen(ui, paths) {
+function reopen(ui, paths, check = null) {
   const push = history.pushState;
   history.pushState = () => {};
-  try { openCollection(ui, paths, { keepOrder: true }); } finally { history.pushState = push; }
+  try { openCollection(ui, paths, { keepOrder: true, check }); } finally { history.pushState = push; }
   if (view) history.replaceState(view.nav, ''); // Eintrag auf den neuen Stand (z. B. umbenannte Pfade)
 }

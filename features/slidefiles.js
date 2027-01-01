@@ -3,6 +3,7 @@
 // ziehen (aus der Folien-Liste oder dem Finder), ⊕ in der Liste oder „VL zuordnen …“ in der Fach-Übersicht. Dort stehen
 // auch alle Dateien ohne VL, damit keine vergessen wird; `- ohne-vl: Pfad` nimmt Dateien und Ordner davon aus.
 import { h, popMenu, closeMenu, SLIDES_ROOT } from './dom.js';
+import { SOURCES, SOURCES_PART, pdfPath } from './pdfmark.js';
 import { isoToDay, dayToIso, dayToGerman, isConfig, parseDecks, setDeckFiles } from './srs.js';
 
 const DRAG_TYPE = 'application/x-picker-slide';
@@ -15,6 +16,7 @@ export function installSlideFiles(_ui) { ui = _ui; core = ui.core; }
 /** Pfad (absolut oder ab „ILIAS/“) → Teile unterhalb des ILIAS-Ordners; null, wenn „ILIAS“ nicht vorkommt. */
 export function partsBelowRoot(path) {
   const parts = path.trim().split('/').filter(Boolean);
+  if (parts[0] === SOURCES && !path.trim().startsWith('/')) return [SOURCES_PART, ...parts.slice(1)];
   const i = parts.indexOf(SLIDES_ROOT);
   return i < 0 ? null : parts.slice(i + 1);
 }
@@ -55,8 +57,9 @@ export const KIND = { pdf: 'pdf', mp3: 'audio', m4a: 'audio', wav: 'audio', mp4:
 /* ---------- Zugriff auf den ILIAS-Ordner ---------- */
 
 /** Ordner „ILIAS“ im Vault; null ohne Vault-Zugriff (fragt bei Bedarf – das geht nur direkt nach einem Klick). */
-export async function rootHandle() {
+export async function rootHandle(parts = []) {
   if (!(await core.hasPermission(true))) return null;
+  if (parts[0] === SOURCES_PART) return core.vault; // resolve() geht dann über „Quellen“
   try {
     return await core.vault.getDirectoryHandle(SLIDES_ROOT);
   } catch (err) {
@@ -68,6 +71,8 @@ export async function rootHandle() {
 /** Datei bzw. Ordner unterhalb von `dir`; Umlaute können auf der Platte anders zusammengesetzt sein (NFD). */
 export async function resolve(dir, parts) {
   let cur = dir;
+  const top = parts[0] === SOURCES_PART ? SOURCES : SLIDES_ROOT;
+  if (top === SOURCES) parts = [SOURCES, ...parts.slice(1)];
   for (const [i, part] of parts.entries()) {
     const want = part.normalize('NFC');
     let next = null;
@@ -75,7 +80,7 @@ export async function resolve(dir, parts) {
       if (name.normalize('NFC') === want) { next = handle; break; }
     }
     if (!next || (next.kind !== 'directory' && i < parts.length - 1)) {
-      throw new Error(`„${part}“ gibt es im Ordner ${SLIDES_ROOT} nicht (mehr)`);
+      throw new Error(`„${part}“ gibt es im Ordner ${top} nicht (mehr)`);
     }
     cur = next;
   }
@@ -118,7 +123,7 @@ export function finderMenu(el, parts, after) {
     popMenu({ left: e.clientX, bottom: e.clientY - 4 }, (box) => box.replaceChildren(
       h('button', { type: 'button', class: 'qmenu-item', role: 'menuitem', title: 'Öffnet kurz Obsidian (Plugin „Picker Changelog“ ab 1.2)', onclick: () => {
         closeMenu();
-        const path = [SLIDES_ROOT, ...parts].join('/');
+        const path = pdfPath(parts);
         window.location.href = `obsidian://picker-finder?vault=${encodeURIComponent(core.vault.name)}&file=${encodeURIComponent(path)}`;
         if (after) backFromFinder = after;
       } }, 'Im Finder zeigen')));

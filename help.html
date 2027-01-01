@@ -318,6 +318,19 @@
     <li><b>Blättern:</b> ohne Fokus springt <kbd>Tab</kbd> / <kbd>Shift</kbd>+<kbd>Tab</kbd> von Frage zu Frage.</li>
   </ul>
 
+  <h3 id="aufteilen">Karte im Review aufteilen <span class="new">NEU</span></h3>
+  <p><b>✎</b> neben der Frage öffnet die Karte im Editor. Schreib eine neue Zeile mit <b>?</b> am Ende: Alles darunter wird eine eigene Karte, mit denselben Tags und demselben Lernstand. Nach dem Speichern machst du an derselben Karte weiter, die neuen kommen am Ende der Sitzung dran. Deine Antworten und der Chat bleiben bei der alten Karte. Die Fragezeile ändern benennt die Karte um (schnell geht das auch über langes Drücken bzw. Rechtsklick auf die Frage).</p>
+
+  <h3 id="kartenfragen">Fragen an Claude zu einer Karte <span class="new">NEU</span></h3>
+  <p>Beim Wiederholen fällt dir etwas auf? Nach dem Aufdecken <b>?? Frage an Claude stellen</b> antippen, schreiben, weiter wiederholen. Claude antwortet von selbst, sobald am Computer der Watcher läuft (<code>/vl-watch</code>).</p>
+  <ul>
+    <li><b>Mitteilung auf Home:</b> Antippen öffnet die Karte mit dem Gespräch, ohne Bewertung. Gelesene Antworten verschwinden; sind noch Änderungen offen, bleibt ein blasser Eintrag. Am Computer steht dort auch, wenn Fragen warten und der Watcher aus ist.</li>
+    <li><b>x Dateien ändern</b> in der Antwort öffnet alle betroffenen Karten in einem Editor, mit ▶ Durchgehen, Annehmen und Ablehnen wie bei einer VL. Danach speichern.</li>
+    <li><b>Abgehakt</b> ist eine VL erst, wenn jede Antwort zu ihren Karten gelesen und jede Änderung entschieden ist. Wartende Fragen stören nicht.</li>
+    <li><b>Quellen:</b> Folien, andere Uni-Karten und das Netz. Fragst du nach dem Original, legt Claude frei zugängliche PDFs in <code>Quellen/</code> ab und verlinkt die Stelle. Bei persönlichen Karten liest Claude aus dem Vault nur diese eine.</li>
+    <li><b>In der Notiz</b> steht es als <code>- ?? Frage</code> unter <code>::Datum::</code>, die Antwort eingerückt mit <code>→</code>. So kannst du auch in Obsidian fragen. Ein <code>??</code> im Mitschrieb selbst wartet weiter auf deine Anfrage zur ganzen VL.</li>
+  </ul>
+
   <h3 id="pruefen">Mitschrieb prüfen und Belege suchen mit Claude Code <span class="new">NEU</span></h3>
   <p>Anfragen am Computer, durchgehen auch am Handy. In einer VL auf <b>✦</b>, Aufgaben anhaken (auch beide zugleich), <b>Anfragen</b>. Läuft der Checker noch nicht, zeigt die App den Befehl fürs Terminal zum Kopieren (<code>cd ~/CODE/picker &amp;&amp; claude "/vl-watch"</code>).</p>
   <ul>
@@ -389,7 +402,7 @@
     <li><b>Reihenfolge:</b> erst <code>#review/first</code> (einstimmen), dann fällige und neue Lernkarten, zum Ausklingen die festen Intervalle.</li>
     <li><b>🎁 Belohnung:</b> unter der Bilanz eine Meditation aus deinen <code>#meditation</code>-Notizen, höchstens einmal am Tag. Gong zum Anfang, dann nach jeder Runde (Zeile <code>- Dauer: 120 s</code>), endlos; der Text verblasst nach dem ersten Gong (antippen zeigt ihn). Beenden → „Was hast du bemerkt?“ → Fertig setzt <code>#reviewed/</code> auf heute und hängt die Antwort an.</li>
     <li><b>Geschafft:</b> sind beide Ringe voll, fliegt der Ring in die Mitte, Konfetti, dann die Bilanz: Karten, neu, % gewusst, Tage gesichert, 🎯/🤔-Trefferquote der neuen Karten und <b>„Das konntest du heute nicht“</b> (antippen öffnet die Karte). Wer vorher aufhört, bekommt keine Bilanz. Die Trefferquote wird nirgends gespeichert.</li>
-    <li><b>✍️ Antwort notieren</b> hängt eine datierte eigene Antwort an. <b>✎</b> neben der Frage benennt um (Lernstand und Links bleiben).</li>
+    <li><b>✍️ Antwort notieren</b> hängt eine datierte eigene Antwort an. <b>✎</b> neben der Frage öffnet die Karte zum Bearbeiten, Umbenennen oder <a href="#aufteilen">Aufteilen</a> (Lernstand und Links bleiben).</li>
     <li>Links auf der Rückseite öffnen sich im Nebenfenster; <b>↩ Verlinkt in</b> zeigt unter der Antwort, welche Notizen auf die Karte verweisen; <b>Verwandte Fragen</b> stehen eingeklappt darunter.</li>
     <li><b>Frage antippen</b> oder (Computer) <b>Doppelklick auf die Rückseite</b> öffnet die Karte zum Bearbeiten.</li>
   </ul>

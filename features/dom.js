@@ -75,7 +75,7 @@ export function openSlideLink(href) {
   document.dispatchEvent(new CustomEvent(SLIDE_EVENT, { detail: href }));
   return true;
 }
-export const isSlideLink = (href) => href.startsWith(SLIDES_ROOT + '/');
+export const isSlideLink = (href) => href.startsWith(SLIDES_ROOT + '/') || /^Quellen\/.+\.pdf(#|$)/i.test(href); // Quellen/: PDFs, die Claude geholt hat
 
 /** Kurzbefehl für „Suchen …“ (finder.js), wie er auf diesem Gerät heißt. */
 export const FINDER_KEY = /Mac|iPhone|iPad/.test(navigator.userAgentData?.platform || navigator.platform || navigator.userAgent)

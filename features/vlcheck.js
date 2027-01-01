@@ -10,9 +10,10 @@ import { EditorView, Decoration, WidgetType, StateField, StateEffect } from '../
 import { h, openSlideLink } from './dom.js';
 import { renderMarkdown } from './markdown.js';
 import { questionLines } from './qeditor.js';
-import { claudeAsk, parseQuestion, parseDayLine, groupByDay } from './studydoc.js';
+import { claudeAsk, parseQuestion, parseDayLine, groupByDay, buildDoc, tagLineTags } from './studydoc.js';
 import { dayToIso } from './srs.js';
 import { slideLink, fileLabel } from './slides.js';
+import { readAsks, beforeAnswers } from './cardask.js';
 import { loadFiles, allFiles, linkedFiles, daysOf, isSlides } from './slidefiles.js';
 
 const DIR = ['Picker', 'KI'];       // synct mit (Obsidian Sync: andere Dateitypen)
@@ -22,7 +23,7 @@ const SLOW_POLL = 20000;             // fertig: ab und zu nachsehen, was das and
 const DEVICE_KEY = 'vlcheck-geraet'; // localStorage: Name dieses Geräts in gemerkt-<key>@<gerät>.json
 const WATCH_FRESH = 15000;           // so alt darf das Lebenszeichen des wartenden Skripts sein
 const STUCK = 20 * 60 * 1000;        // so lange „arbeitet“ → vermutlich hängt es
-const START = 'cd ~/CODE/picker && claude "/vl-watch"'; // startet die Claude-Seite im Terminal
+export const START = 'cd ~/CODE/picker && claude "/vl-watch"'; // startet die Claude-Seite im Terminal
 /** Aufgaben im ✦-Menü. Eine neue braucht hier einen Eintrag, dazu ihre Arten in scripts/vl-ki.mjs und Regeln in vl-watch.md. */
 const TASKS = [
   { id: 'pruefen', label: 'Mitschrieb prüfen', hint: 'Korrekturen (auch an der Frage selbst), Ergänzungen und fehlende Fragen' },
@@ -35,6 +36,7 @@ const wishes = () => { try { const l = JSON.parse(localStorage.getItem(WISH_KEY)
 const keepWish = (w) => { try { localStorage.setItem(WISH_KEY, JSON.stringify([w, ...wishes().filter((x) => x !== w)].slice(0, WISHES))); } catch { /* egal */ } };
 const pageLink = (q) => slideLink(q.parts, q.seite, q.wort, `(p.${q.seite})`, q.mark);
 /** Arten von Änderungen im Text, in der Reihenfolge der Anzeige. */
+const HREF_RE = /\(((?:ILIAS|Quellen)\/.*)\)$/; // Ziel in einem Link aus pageLink()
 const KINDS = [
   { art: 'titel', icon: '✎', one: 'Umformulierung', many: 'Umformulierungen' },
   { art: 'korrektur', icon: '≠', one: 'Korrektur', many: 'Korrekturen' },
@@ -73,6 +75,7 @@ export function mergeMemos(own, others, reqId) {
     if (o.anfrage && o.anfrage !== reqId) continue;
     for (const [id, what] of Object.entries(o.entschieden || {})) if (!(id in memo.entschieden)) memo.entschieden[id] = what;
     for (const [a, b] of Object.entries(o.titel || {})) if (!(a in memo.titel)) memo.titel[a] = b;
+    if (o.gelesen) memo.gelesen = true; // Antwort auf eine Kartenfrage
     if (reqId && o.gesehen === reqId) memo.gesehen = reqId;
     if (o.notizWeg && !memo.notizWeg) memo.notizWeg = o.notizWeg;
   }
@@ -107,12 +110,13 @@ function stillOpen(text, s, title) {
  * Liest alle Anfragen, Antworten und Entscheidungen aus Picker/KI/, um je VL zu zählen, was noch zu prüfen ist – mit denselben
  * Regeln wie im Editor, aber ohne Belege und Tippfehler (die nimmt man ohne Prüfen an, sie sind keine Arbeit). load() → true, wenn sich etwas geändert hat; `ready` = einmal gelesen (vorher weiß man nichts).
  */
-export function createSuggestions(core) {
+function createSuggestions(core) {
   const files = new Map();  // Dateiname → { stamp, data }
   const counts = new Map(); // Schlüssel → { stamp, open }
   let vls = null;           // Schlüssel → { req, res, memos, stamp }
   let sig = '';
   let last = Promise.resolve(false);
+  let cardList = null;
 
   async function scan() {
     let entries = [];
@@ -150,9 +154,56 @@ export function createSuggestions(core) {
     return changed;
   }
 
+  const load = () => (last = last.then(scan, scan));
+
+  /** Notiz zu einem Eintrag der Anfrage, auch nach einer angenommenen neuen Frage. */
+  const noteOf = (n, memo) => core.get(n.pfad) || core.get(n.pfad.replace(/[^/]*$/, '') + memo.titel?.[n.frage] + '.md') || null;
+
   return {
     get ready() { return !!vls; },
-    load() { return (last = last.then(scan, scan)); },
+    load,
+    /**
+     * Beantwortete Kartenfragen (features/cardchat.js): [{ key, note, ask, at, unread, open (offene Vorschläge), notes (Karten mit
+     * offenen Vorschlägen, die gefragte zuerst) }], neueste zuerst. Ist die Frage aus der Karte gelöscht, fehlt sie auch hier.
+     */
+    cards() {
+      if (cardList) return cardList;
+      setTimeout(() => { cardList = null; }); // Übersichten fragen beim Zeichnen für jede VL danach
+      const out = [];
+      for (const [key, { req, res, memos }] of vls || []) {
+        if (!key.startsWith('karte_') || !req?.karte || res?.id !== req.id) continue;
+        const memo = mergeMemos({}, memos, req.id);
+        const has = (n) => n && n.text.includes('??') && readAsks(n.text).asks.find((a) => a.antwort != null && a.frage === req.karte.frage);
+        const own = noteOf(req.notizen[0], memo);
+        const note = has(own) ? own : core.list().find(has);
+        if (!note) continue;
+        const left = memo.gesehen === req.id ? [] : (res.vorschlaege || []).filter((s) => !memo.entschieden[s.id]);
+        const open = [];
+        const notes = new Set([note]);
+        for (const s of left) {
+          const entry = req.notizen.find((n) => n.frage === s.frage);
+          const target = s.art === 'frage' ? note : entry === req.notizen[0] ? note : entry && noteOf(entry, memo);
+          if (!target || !stillOpen(buildDoc([target], tagLineTags(target.text)), s, target.title)) continue; // gelöscht oder selbst erledigt
+          open.push(s);
+          notes.add(target);
+        }
+        out.push({ key, id: req.id, note, ask: has(note), at: res.at, unread: !memo.gelesen, open, notes: [...notes] });
+      }
+      return (cardList = out.sort((a, b) => b.at - a.at));
+    },
+    /** Antwort als gelesen merken (in der Entscheidungsdatei dieses Geräts). */
+    async markRead({ key, id }, desktop) {
+      let d = core.vault;
+      for (const name of DIR) d = await d.getDirectoryHandle(name, { create: true });
+      const handle = await d.getFileHandle(`gemerkt-${key}@${deviceName(desktop)}.json`, { create: true });
+      let memo = {};
+      try { memo = JSON.parse(await (await handle.getFile()).text()); } catch { /* neu */ }
+      const w = await handle.createWritable();
+      await w.write(JSON.stringify({ entschieden: {}, verworfen: [], ...memo, anfrage: id, gelesen: true }, null, 1));
+      await w.close();
+      await load();
+      cardList = null;
+    },
     /**
      * Stand einer VL: { status: 'nie' | 'aus' (Leiste ausgeblendet) | 'angefragt' | 'arbeitet' | 'fehler' | 'fertig', open: offene
      * Vorschläge } oder null (noch nicht gelesen). `stamp` steht für den Stand der Notizen, `text()` liefert sie als Dokument.
@@ -181,8 +232,12 @@ export function createSuggestions(core) {
   };
 }
 
+let shared = null;
+/** Ein Bestand für die ganze App (Study, Home, Review). */
+export const sharedSuggestions = (core) => (shared ||= createSuggestions(core));
+
 /** „3 Korrekturen · 2 Ergänzungen · 1 neue Frage“ für eine Liste von Vorschlägen. */
-export const describe = (list) => [...KINDS, { art: 'frage', one: 'neue Frage', many: 'neue Fragen' }, { art: 'rueckmeldung', one: 'Rückmeldung', many: 'Rückmeldungen' }]
+export const describe = (list) => [...KINDS, { art: 'frage', one: 'neue Frage', many: 'neue Fragen' }, { art: 'rueckmeldung', one: 'Rückmeldung', many: 'Rückmeldungen' }, { art: 'kartenantwort', one: 'ungelesene Antwort (auf Home)', many: 'ungelesene Antworten (auf Home)' }]
   .map((k) => [list.filter((s) => kindOf(s) === k.art).length, k]).filter(([n]) => n).map(([n, k]) => plural(n, k.one, k.many)).join(' · ');
 
 /* ---------- Stelle im Text finden und Änderung berechnen (ohne DOM) ---------- */
@@ -204,6 +259,7 @@ function findBlocks(text) {
   return qs.map((q, k) => {
     let stop = k + 1 < qs.length ? qs[k + 1].line : lines.length;
     for (let i = q.line + 1; i < stop; i++) if (parseDayLine(lines[i])) stop = i;
+    for (let i = q.line + 1; i < stop; i++) if (/^::\d{2}\.\d{2}\.\d{4}::\s*$/.test(lines[i])) stop = i; // eigene Antworten bleiben unberührt
     let last = stop - 1;
     while (last > q.line && !lines[last].trim()) last--;
     const from = Math.min(starts[q.line] + lines[q.line].length + 1, text.length);
@@ -253,7 +309,7 @@ export function belegSpot(text, s, title = s.frage) {
     if (best?.v >= 0.5) hit = best.x;
   }
   if (!hit) return null;
-  const has = s.quellen.every((q) => hit.l.includes(/\((ILIAS.*)\)$/.exec(pageLink(q))[1]));
+  const has = s.quellen.every((q) => hit.l.includes(HREF_RE.exec(pageLink(q))[1]));
   if (has) return null;
   const ask = claudeAsk(hit.l); // „Aussage ?? Frage“: der Beleg gehört zur Aussage
   return hit.at + (ask < 0 ? hit.l.length : hit.l.slice(0, ask).trimEnd().length);
@@ -313,8 +369,8 @@ function mdNodes(md) {
   return md.split('\n').flatMap((line, i) => {
     const [, indent, bullet, rest] = /^(\s*)([-*+] )?(.*)$/.exec(line);
     const depth = Math.min(2, Math.floor(indent.replace(/\t/g, '  ').length / 2));
-    const parts = rest.split(/(\[[^\]]*\]\(ILIAS\/[^)]*\))/).filter(Boolean).map((p) => {
-      const m = /^\[([^\]]*)\]\((ILIAS\/[^)]*)\)$/.exec(p);
+    const parts = rest.split(/(\[[^\]]*\]\((?:ILIAS|Quellen)\/[^)]*\))/).filter(Boolean).map((p) => {
+      const m = /^\[([^\]]*)\]\(((?:ILIAS|Quellen)\/[^)]*)\)$/.exec(p);
       return m ? h('span', { class: 'vlc-link', contenteditable: 'false', 'data-md': p, onclick: () => openSlideLink(m[2]) }, m[1]) : p;
     });
     return [i ? '\n' : '', indent, ...(bullet ? [h('span', { class: `cm-bullet cm-bullet-${depth}` }, '•◦▪'[depth]), ' '] : []), ...parts].filter(Boolean);
@@ -338,13 +394,13 @@ function nodesMd(root) {
 /* ---------- Editor ---------- */
 
 /**
- * opts: { deck, day, items() → [{ title, body }], state(title), titleNow(alterTitel) → jetziger Titel, rename(alt, neu) → true, wenn es ging, save() → true, wenn
+ * opts: { deck, day (oder `key`: Vorschläge zu einer Kartenfrage, dann ohne Anfragen), items() → [{ title, body }], state(title), titleNow(alterTitel) → jetziger Titel, rename(alt, neu) → true, wenn es ging, save() → true, wenn
  * alles gespeichert ist }. Gibt { extension, bar, note (Rückmeldung von Claude), attach(cm), start(), saved(), discarded(), destroy() } zurück.
  */
 export function createVLCheck(ui, opts) {
   const { core } = ui;
   const { deck, day } = opts;
-  const key = checkKey(deck, day);
+  const key = opts.key || checkKey(deck, day);
   const bar = h('div', { class: 'vlc-bar', hidden: true });
   const note = h('section', { class: 'vlc-note', hidden: true, 'aria-label': 'Rückmeldung von Claude' });
   let cm = null;
@@ -665,7 +721,7 @@ export function createVLCheck(ui, opts) {
     const hist = h('button', { type: 'button', class: 'vlc-hist', title: 'Letzte Zusätze', 'aria-label': 'Letzte Zusätze', 'aria-expanded': 'false', disabled: !wishes().length,
       onclick: () => { old.hidden = !old.hidden; hist.setAttribute('aria-expanded', String(!old.hidden)); } }, '↺');
     requestAnimationFrame(grow); // Höhe erst messbar, wenn das Menü steht
-    const asks = opts.items().reduce((n, it) => n + it.body.split('\n').filter((l, i, all) => claudeAsk(l) >= 0 && !/^\s*(?:[-*+]\s+)?→/.test(all[i + 1] || '')).length, 0);
+    const asks = opts.items().reduce((n, it) => n + beforeAnswers(it.body).split('\n').filter((l, i, all) => claudeAsk(l) >= 0 && !/^\s*(?:[-*+]\s+)?→/.test(all[i + 1] || '')).length, 0);
     const sync = () => {
       go.disabled = !chosen().length && !wish.value.trim() && !asks;
       go.title = go.disabled ? 'Aufgabe anhaken, Zusatz schreiben oder „?? Frage“ in den Mitschrieb' : '';
@@ -898,7 +954,7 @@ export function createVLCheck(ui, opts) {
     foot.replaceChildren(
       h('span', { class: 'vlc-pos' }, `${i + 1} / ${list.length}`),
       h('div', { class: 'vlc-why' }, h('span', {}, s.grund || `${s.alt} → ${s.neu}`), h('small', {}, `${LABEL[kindOf(s)]}${s.quellen.length ? ' · ' : ''}`,
-        ...s.quellen.map((q) => btn(`${q.wort} ${q.seite}`, `${fileLabel(q.parts.at(-1))} daneben öffnen`, () => openSlideLink(/\((ILIAS.*)\)$/.exec(pageLink(q))[1]), 'vlc-src')),
+        ...s.quellen.map((q) => btn(`${q.wort} ${q.seite}`, `${fileLabel(q.parts.at(-1))} daneben öffnen`, () => openSlideLink(HREF_RE.exec(pageLink(q))[1]), 'vlc-src')),
         s.wissen ? ' · Allgemeinwissen, steht nicht in deinen Dateien' : ''),
       stale ? h('small', { class: 'vlc-stale' }, `Die Stelle in „${s.frage}?“ hast du inzwischen geändert. Vorschlag: ${s.neu}`) : null),
       h('div', { class: 'vlc-btns' },
@@ -976,7 +1032,7 @@ export function createVLCheck(ui, opts) {
       const { s } = this;
       const hold = (e) => e.preventDefault(); // Cursor bleibt, wo er ist
       return h('span', { class: 'vlc-beleg' }, ...s.quellen.map((q) => h('button', { type: 'button', class: 'vlc-page', onmousedown: hold,
-        title: `${fileLabel(q.parts.at(-1))} · ${q.wort} ${q.seite}`, onclick: () => openSlideLink(/\((ILIAS.*)\)$/.exec(pageLink(q))[1]) }, `(p.${q.seite})`)),
+        title: `${fileLabel(q.parts.at(-1))} · ${q.wort} ${q.seite}`, onclick: () => openSlideLink(HREF_RE.exec(pageLink(q))[1]) }, `(p.${q.seite})`)),
       h('button', { type: 'button', class: 'vlc-x', title: 'Diesen Beleg verwerfen', 'aria-label': 'Beleg verwerfen', onmousedown: hold, onclick: () => dropBeleg(s) }, '×'));
     }
   }

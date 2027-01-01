@@ -1635,10 +1635,10 @@ body.slides-open .toast { z-index: 27; } /* Meldungen über den Folien */
 .vlc-bar .link { min-height: 32px; }
 .vlc-err { color: var(--red); }
 /* Prüfmodus: nur die aktuelle Stelle hell, unten die Leiste */
-body.vlc-pruefen .study-edit .cm-line { opacity: .35; transition: opacity .2s; }
-body.vlc-pruefen .study-edit .cm-line.vlc-now { opacity: 1; }
-body.vlc-pruefen .study-edit .vlc-neu { opacity: .35; }
-body.vlc-hier .study-edit .cm-line, body.vlc-hier .study-edit .vlc-neu { opacity: 1; }
+body.vlc-pruefen :is(.study-edit, .collection-view) .cm-line { opacity: .35; transition: opacity .2s; }
+body.vlc-pruefen :is(.study-edit, .collection-view) .cm-line.vlc-now { opacity: 1; }
+body.vlc-pruefen :is(.study-edit, .collection-view) .vlc-neu { opacity: .35; }
+body.vlc-hier :is(.study-edit, .collection-view) .cm-line, body.vlc-hier :is(.study-edit, .collection-view) .vlc-neu { opacity: 1; }
 /* links neben der Frage: gibt es Vorschläge dazu? Je Art eine Zeile, ohne den Text zu verschieben */
 .md-editor .vlc-hier-line { position: relative; }
 .vlc-hier-col { position: absolute; user-select: none; -webkit-user-select: none; right: 100%; top: 0; margin-right: 8px; display: flex; flex-direction: column; align-items: flex-end; font-weight: 400; }
@@ -1702,8 +1702,8 @@ body.vlc-pruefen .toast { bottom: calc(120px + env(safe-area-inset-bottom)); }
 .md-editor .vlc-neu.gap { padding-top: 1.6em; }
 .vlc-q { position: relative; font-weight: 600; }
 .vlc-act { position: absolute; right: 100%; top: 0; height: 1.6em; margin-right: 8px; display: flex; align-items: center; gap: 4px; }
-body.vlc-fragen.slides-open .study-edit .md-editor { padding-left: 58px; } /* neben den Folien ist kein Rand frei */
-@media (max-width: 899px) { body.vlc-fragen .study-edit .md-editor { padding-left: 58px; } }
+body.vlc-fragen.slides-open :is(.study-edit, .collection-view) .md-editor { padding-left: 58px; } /* neben den Folien ist kein Rand frei */
+@media (max-width: 899px) { body.vlc-fragen :is(.study-edit, .collection-view) .md-editor { padding-left: 58px; } }
 .vlc-q small { margin-left: 6px; font-weight: 400; color: var(--muted); }
 .md-editor .vlc-neu .cm-dot { border-color: var(--violet); pointer-events: none; }
 .vlc-ok, .vlc-no { width: 26px; height: 26px; padding: 0; border: 1px solid var(--line); border-radius: 50%; background: transparent; font: 600 .95rem/1 system-ui, sans-serif; cursor: pointer; vertical-align: middle; }
@@ -1786,3 +1786,39 @@ body.vlc-fragen.slides-open .study-edit .md-editor { padding-left: 58px; } /* ne
 .med-btns { display: flex; gap: 18px; align-items: center; justify-content: center; width: 100%; }
 .med-btns .btn { width: auto; padding: 0 28px; background: #000; border-color: #444; color: #c8c8c8; }
 .med-btns .link { color: #606060; }
+
+/* ---------- Gespräch mit Claude an einer Karte (cardchat.js) ---------- */
+.chat { display: flex; flex-direction: column; gap: 4px; padding: 4px 0 10px; }
+.chat-day { align-self: center; margin: 10px 0 4px; font-size: .78rem; color: var(--muted); }
+.bubble { max-width: 86%; padding: 9px 14px; border-radius: 18px; overflow-wrap: anywhere; }
+.bubble.me { align-self: flex-end; background: #2176ae; color: #fff; border-bottom-right-radius: 5px; white-space: pre-wrap; }
+.bubble.ai { align-self: flex-start; background: color-mix(in srgb, #8f93ff 24%, var(--bg)); border-bottom-left-radius: 5px; }
+.bubble.ai p { margin: 0 0 .5em; }
+.bubble.ai p:last-child { margin-bottom: 0; }
+.bubble.ai ul { margin: 0 0 .5em; padding-left: 1.2em; }
+.chat-wait { align-self: flex-end; font-size: .78rem; color: var(--muted); }
+.chat-files { display: flex; justify-content: space-between; gap: 12px; width: 100%; min-height: 44px; margin-top: 8px; padding: 8px 14px; border: 1px solid var(--violet); border-radius: 12px; background: var(--bg); color: var(--violet); font: inherit; font-weight: 600; cursor: pointer; align-items: center; }
+.chat-compose { display: flex; gap: 8px; align-items: flex-end; }
+.chat-compose textarea { flex: 1; min-width: 0; min-height: 44px; max-height: 140px; padding: 9px 14px; border: 1px solid var(--line); border-radius: 20px; background: var(--surface); color: var(--text); font: inherit; resize: none; }
+.chat-send { flex: none; width: 44px; height: 44px; border: 0; border-radius: 50%; background: #2176ae; color: #fff; font-size: 1.15rem; cursor: pointer; }
+.chat-send:disabled { opacity: .35; cursor: default; }
+.card-chat summary { gap: 10px; }
+body.chat-open { overflow: hidden; }
+.chat-view { display: flex; flex-direction: column; padding-bottom: 0; }
+.chat-view > * { width: 100%; }
+.chat-view > .card-frame { flex: 1 0 auto; }
+.chat-foot { position: sticky; bottom: 0; padding: 10px 0 calc(10px + env(safe-area-inset-bottom)); background: var(--bg); border-top: 1px solid var(--line); }
+@media (min-width: 900px) { body.slides-open .chat-view { right: var(--slides-w, 50vw); } }
+.inbox { margin-bottom: 18px; }
+.notis { display: flex; flex-direction: column; gap: 2px; border-radius: 18px; overflow: hidden; }
+.noti { display: flex; gap: 12px; width: 100%; padding: 12px 14px; border: 0; background: var(--surface); color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.noti.read { opacity: .75; }
+.noti-icon { flex: none; display: grid; place-items: center; width: 34px; height: 34px; border-radius: 50%; background: var(--violet); color: #fff; }
+.noti.read .noti-icon { background: transparent; color: var(--violet); }
+.noti-text { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 2px; }
+.noti-top { display: flex; justify-content: space-between; gap: 10px; width: 100%; font-size: .78rem; color: var(--muted); }
+.noti-top span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.noti-sub { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; font-size: .9rem; color: var(--text-2); }
+.inbox-off { margin-top: 8px; }
+.tab.has-news::after { content: ''; display: inline-block; width: 7px; height: 7px; margin-left: 5px; border-radius: 50%; background: var(--violet); vertical-align: middle; }
+@media print { .chat-view { display: none; } }

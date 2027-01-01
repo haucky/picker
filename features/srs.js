@@ -118,6 +118,13 @@ export function resetLearning(text, day = today()) {
   return setReviewState(setFrontmatterFields(text, clear), st === 'open' ? 'ready' : st);
 }
 
+/** Lernstand von `from` in die neue Karte `to` übernehmen (Aufteilen). Ohne Verlauf (sonst zählte er beim Training doppelt) und ohne sr-start (Tageslimit). */
+export function copyLearning(from, to) {
+  const fm = parseFrontmatter(from);
+  const set = Object.fromEntries([...Object.values(FSRS), ...SM2].filter((k) => fm[k] != null).map((k) => [k, String(fm[k])]));
+  return Object.keys(set).length ? setFrontmatterFields(to, set) : to;
+}
+
 /**
  * Nächster Stand nach einer Bewertung (`response`: again | hard | good | easy) am Tag `day`.
  * opts: { retention (Ziel-Erinnerung, 0.95), exam: { day, retention } (Klausur dieses Stapels, noch nicht vorbei),
@@ -754,10 +761,21 @@ export function setCardBack(text, back) {
 /** Hängt eine Antwort wie das Snippet („New Answer“) ans Dateiende an. */
 export function appendAnswer(text, answer, day) {
   const nl = text.includes('\r\n') ? '\r\n' : '\n';
-  const lines = answer.trim().split(/\r?\n/);
-  const item = '- ' + lines.join(nl + '  ');
+  // „?? …“ (Frage an Claude, cardask.js) wird ein eigener Punkt
+  const item = answer.trim().split(/\r?\n/).reduce((out, l, i) => {
+    const ask = /^\s*(?:[-*+]\s+)?(\?\?.*)$/.exec(l);
+    return out + (i ? nl : '') + (ask ? '- ' + ask[1] : (i ? '  ' : '- ') + l);
+  }, '');
   const base = text.replace(/\s+$/, '');
   return base + nl + nl + `::${dayToGerman(day)}::` + nl + item + nl;
+}
+
+/** Frage an Claude anhängen („- ?? …“), unter die heutige Datumszeile, wenn sie schon die letzte ist. */
+export function appendAsk(text, frage, day) {
+  const last = [...text.matchAll(/^::(\d{2}\.\d{2}\.\d{4})::\s*$/gm)].at(-1);
+  if (last?.[1] !== dayToGerman(day)) return appendAnswer(text, '?? ' + frage.trim(), day);
+  const nl = text.includes('\r\n') ? '\r\n' : '\n';
+  return text.replace(/\s+$/, '') + nl + '- ?? ' + frage.trim().split(/\r?\n/).join(nl + '  ') + nl;
 }
 
 /** Text ohne Frontmatter und ohne Tag-Zeile am Anfang. */
